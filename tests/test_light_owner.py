@@ -49,42 +49,42 @@ class DepositTests(unittest.TestCase):
         # Block 10 holds the funding, and block 11 makes it two deep at the clock's time 110.
         client = Client(learned(chain, GENESIS, 0, 130))
         node = Node(chain, {FUNDING_TX: (10, PAID)})
-        early = deposit(client, None, node, TERMS, FUNDING_TX, 15, 10)
+        early = deposit(client, None, node, TERMS, FUNDING_TX, 15, 20)
         self.assertEqual((early.step, early.wake_at), ("wait", 25))
         self.assertIn("deep enough for 20 of the 30", early.reason)
-        last = deposit(Client(learned(chain, GENESIS, 0, 139)), None, node, TERMS, FUNDING_TX, 15, 10)
+        last = deposit(Client(learned(chain, GENESIS, 0, 139)), None, node, TERMS, FUNDING_TX, 15, 20)
         self.assertEqual((last.step, last.wake_at), ("wait", 16))
         late = Client(learned(chain, GENESIS, 0, 140))
-        step = deposit(late, None, node, TERMS, FUNDING_TX, 15, 10)
+        step = deposit(late, None, node, TERMS, FUNDING_TX, 15, 20)
         self.assertEqual((step.step, step.method, step.evidence), ("register", "register", b"proof of " + FUNDING_TX))
-        self.assertEqual(deposit(late, record(), node, TERMS, FUNDING_TX, 15, 10).step, "registered")
+        self.assertEqual(deposit(late, record(), node, TERMS, FUNDING_TX, 15, 20).step, "registered")
 
     def test_it_pays_only_into_a_vault_that_follows_the_node_and_runs(self):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300))
-        self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 10).step, "pay")
+        self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 20).step, "pay")
         # The client's tip is not on the node's chain, or nobody has called the vault for long.
         other = grow(GENESIS, 31, salt=1)
         for node, expected in ((Node(other, {}), "wait"), (Node(grow(chain, 1), {}), "pay")):
-            self.assertEqual(deposit(client, None, node, TERMS, None, 20, 10).step, expected)
-        self.assertIn("no relayer", deposit(client, None, Node(chain, {}), TERMS, None, 21, 10).reason)
+            self.assertEqual(deposit(client, None, node, TERMS, None, 20, 20).step, expected)
+        self.assertIn("no relayer", deposit(client, None, Node(chain, {}), TERMS, None, 21, 20).reason)
 
     def test_it_refuses_what_the_vault_cannot_take(self):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 400))
         wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])
-        self.assertEqual(deposit(client, None, Node(chain, {FUNDING_TX: (10, wrong)}), TERMS, FUNDING_TX, 20, 10).step,
+        self.assertEqual(deposit(client, None, Node(chain, {FUNDING_TX: (10, wrong)}), TERMS, FUNDING_TX, 20, 20).step,
                          "refused")
         long = Node(chain, {FUNDING_TX: (10, PAID)}, coinbase=light_owner.LONGEST_FUNDING + 2)
-        step = deposit(client, None, long, TERMS, FUNDING_TX, 20, 10)
+        step = deposit(client, None, long, TERMS, FUNDING_TX, 20, 20)
         self.assertEqual(step.step, "refused")
         self.assertIn("too long", step.reason)
         # Not on the node's chain yet, or not in the client's best chain.
         self.assertIn("does not hold the transaction", deposit(client, None, Node(chain, {}), TERMS, FUNDING_TX, 20,
-                                                               10).reason)
+                                                               20).reason)
         branch = grow(chain, 3, salt=2, at=8)
         forked = Node(branch, {FUNDING_TX: (10, PAID)})
-        self.assertEqual(deposit(Client(learned(chain, branch, 8, 400)), None, forked, TERMS, FUNDING_TX, 20, 10).step,
+        self.assertEqual(deposit(Client(learned(chain, branch, 8, 400)), None, forked, TERMS, FUNDING_TX, 20, 20).step,
                          "wait")
 
 

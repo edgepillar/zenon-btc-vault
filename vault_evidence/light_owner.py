@@ -60,6 +60,8 @@ class Settled:
 
 # The regtest fixture's, in contract-light-client/src/regtest.rs.
 FUNDING, REFUND = Settled(2, 30), Settled(7, 60)
+# Two hours without an input: twice the longest that a relayer leaves mainnet's rules without one.
+QUIET = 720
 
 
 def vault_key(txid, vout):
@@ -100,12 +102,13 @@ class Step:
                 "evidence": known(self.evidence, bytes.hex), "at": self.at, "wakeAt": known(self.wake_at, str)}
 
 
-def _follows(client, node, momentum, patience):
-    """Waits for a client that follows the node's chain, and that somebody keeps running."""
+def _follows(client, node, momentum, quiet):
+    """Waits for a client that follows the node's chain, and that has had an input within `quiet` Momentums. The state
+    that the caller reads can lie some minutes behind."""
     tip = client.tip
     if node.height < tip.height or node.hash(tip.height) != tip.hash:
         raise Wait(f"The client's tip {tip.height} is not on the node's chain")
-    if momentum - client.last > 2 * patience:
+    if momentum - client.last > quiet:
         raise Wait(f"No input has reached the client since Momentum {client.last}, so no relayer seems to keep it")
 
 
@@ -128,13 +131,14 @@ def _settled(client, node, height, settled, momentum):
                wake_at=momentum + settled.delay - deep)
 
 
-def deposit(client, record, node, terms, txid, momentum, patience, settled=FUNDING):
-    """The owner's next step towards a deposit. `record` is the vault's record for the output, `txid` the funding's
-    in the contract's byte order, or None before the owner's wallet has made it, and `patience` the client's."""
+def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING):
+    """The owner's next step towards a deposit. `record` is the vault's record for the output, and `txid` the funding's
+    in the contract's byte order, or None before the owner's wallet has made it. After `quiet` Momentums without an
+    input nobody seems to keep the client running."""
     if record is not None:
         return Step("registered", "The vault holds the deposit")
     try:
-        _follows(client, node, momentum, patience)
+        _follows(client, node, momentum, quiet)
         if txid is None:
             return Step("pay", "The client follows the node's chain, so the bitcoin can go out")
         found = node.find(txid)
@@ -244,7 +248,7 @@ def main():
         momentum = asked["momentum"]
         if args.way == "deposit":
             terms = _terms(asked["terms"])
-            step = deposit(client, record, node, terms, txid, momentum, rules.get("patience", 10), settled)
+            step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled)
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:

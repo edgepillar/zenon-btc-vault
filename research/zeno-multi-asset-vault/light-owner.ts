@@ -12,8 +12,8 @@ import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 
 export interface LightOwnerConfig {
   zenon: ZenonConfig
-  // rules are those of the contract's module that shape the owner's calls, the regtest fixture's by default: the client's
-  // patience, how many final blocks share a kept hash, and how deep and for how long a block has to have been.
+  // rules are those of the contract's module that shape the owner's calls, the regtest fixture's by default: how many
+  // final blocks share a kept hash, and how deep and for how long a block has to have been.
   vault: { contract: string; interface: string; rules?: LightRules }
   // The key of the account that the deposit belongs to.
   key: KeyConfig
@@ -25,10 +25,12 @@ export interface LightOwnerConfig {
   plasmaLimit: string
   // The height from which the node looks for the owner's transactions.
   from?: number
+  // After how many Momentums without an input nobody seems to keep the client running, 720 by default. Then no bitcoin
+  // and no deposit goes out.
+  quiet?: number
 }
 
 export interface LightRules {
-  patience: number
   kept: number
   settled: { depth: number; delay: number }
 }
@@ -62,15 +64,15 @@ export function checkLightOwner(config: LightOwnerConfig, fail: (message: string
   checkCommon(config, fail)
   checkNode(config.bitcoin, fail)
   const { rules } = config.vault
-  if (rules !== undefined && !(isInteger(rules.patience, 1) && isInteger(rules.kept, 1) &&
-    isInteger(rules.settled?.depth, 1) && isInteger(rules.settled?.delay, rules.patience + 1))) {
-    fail("needs the client's patience, how many blocks share a kept hash, and a depth and a delay above the patience")
+  if (rules !== undefined && !(isInteger(rules.kept, 1) && isInteger(rules.settled?.depth, 1) && isInteger(rules.settled?.delay, 1))) {
+    fail("needs how many blocks share a kept hash, and the depth and the delay that a block has to have been")
   }
   if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
     fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
   }
   if (config.from !== undefined && !isInteger(config.from, 0)) fail("needs the height from which to look as a whole number")
+  if (config.quiet !== undefined && !isInteger(config.quiet, 1)) fail("needs a number of Momentums without an input")
 }
 
 // Asks a decision until it has every value that it needs, which `read` fetches by key.
@@ -113,7 +115,7 @@ export function lightIO(
         "vault_evidence.light_owner", "--rpc-port", String(rpcPort), "--cookie", cookie, way,
       ], JSON.stringify({
         ...input, momentum: Number(state.vault.momentum), values: known, from: config.from ?? 0,
-        ...(rules === undefined ? {} : { rules }),
+        ...(rules === undefined ? {} : { rules }), ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
       })), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
     },
     wait: waiter(client),

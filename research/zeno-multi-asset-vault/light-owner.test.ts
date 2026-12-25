@@ -10,12 +10,12 @@ const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
   vault: {
     contract: "ab".repeat(32), interface: "btc_vault_light_mainnet.interface.json",
-    rules: { patience: 360, kept: 8, settled: { depth: 144, delay: 2_160 } },
+    rules: { kept: 8, settled: { depth: 144, delay: 2_160 } },
   },
   key: { file: "owner.key.json", passwordFile: "owner.password", index: 0, address: `z1q${"q".repeat(37)}` },
   repository: "/opt/zenon-btc-vault",
   bitcoin: { rpcPort: 8332, cookie: "/var/lib/bitcoind/.cookie" },
-  intervalMs: 60_000, plasmaLimit: "2000000", from: 979_000,
+  intervalMs: 60_000, plasmaLimit: "2000000", from: 979_000, quiet: 360,
 }
 const DEPOSIT: LightDepositConfig = {
   ...COMMON,
@@ -30,9 +30,10 @@ const REFUND: LightRefundConfig = { ...COMMON, deposit: { txid: "aa".repeat(32),
 // Each of these replaces a part that both configurations have.
 const WRONG: object[] = [
   { plasmaLimit: "1999999" }, { plasmaLimit: "2e6" }, { intervalMs: 0 }, { from: -1 }, { from: 0.5 }, { repository: "" },
+  { quiet: 0 },
   { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
   ...[
-    { patience: 0 }, { kept: 0 }, { settled: { depth: 0, delay: 2_160 } }, { settled: { depth: 144, delay: 360 } }, { settled: undefined },
+    { kept: 0 }, { settled: { depth: 0, delay: 2_160 } }, { settled: { depth: 144, delay: 0 } }, { settled: undefined },
   ].map((change) => ({ vault: { ...DEPOSIT.vault, rules: { ...COMMON.vault.rules, ...change } } })),
 ]
 

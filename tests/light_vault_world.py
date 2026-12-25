@@ -141,7 +141,7 @@ class World:
         paid = SimpleNamespace(paid_by=lambda _: True)
         while True:
             step = self.read(lambda client: light_owner.deposit(client, None, node, paid, self.vault.txid, self.now,
-                                                                RULES.patience))
+                                                                2 * RULES.patience))
             if step.step == "register":
                 break
             assert step.step == "wait" and step.wake_at > self.now, step
