@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use btc_light_client::{LightClient, Momentum, Rules};
 use sha2::{Digest, Sha256};
-use vault_spv::{ChainPoint, Network, WitnessProof, compact_header, split_evidence};
+use vault_spv::{ChainPoint, Network, TxProof, WitnessProof, compact_header, split_evidence};
 use zeno_contract::{AssetId, ContractId, Hash32};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256};
 
@@ -445,44 +445,55 @@ fn hash256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(Sha256::digest(bytes)).into()
 }
 
-/// The large block with a coinbase of so many bytes, and the proof of the refund
-/// in it without that coinbase.
-fn longer_coinbase(length: usize) -> ([u8; 80], Vec<u8>, Vec<u8>) {
-    let bytes = [bytes("large_block"), bytes("large_refund")];
-    let [block, proof] = &bytes;
-    let whole = WitnessProof::decode(proof).expect("a proof");
-    // One more output with a long script behind the others, before the lock time.
-    let (rest, lock_time) = whole.coinbase.split_last_chunk::<4>().expect("a lock time");
-    let mut coinbase = rest.to_vec();
+/// A coinbase with one more output, whose script makes it so many bytes long.
+fn lengthened(coinbase: &[u8], length: usize) -> Vec<u8> {
+    let (rest, lock_time) = coinbase.split_last_chunk::<4>().expect("a lock time");
+    let mut longer = rest.to_vec();
     let outputs = 4 + 1 + 36 + 1 + usize::from(rest[41]) + 4;
     assert!(rest[outputs] < 0xfc, "The count takes one byte");
-    coinbase[outputs] += 1;
-    // Its length takes three bytes up to 65,535, and five above.
-    let wide = length - whole.coinbase.len() - 8 > 0x1_0000 + 5;
-    let script = length - whole.coinbase.len() - 8 - if wide { 5 } else { 3 };
-    coinbase.extend([0; 8]);
+    longer[outputs] += 1;
+    // The script's length takes three bytes up to 65,535, and five above.
+    let wide = length - coinbase.len() - 8 > 0x1_0000 + 5;
+    let script = length - coinbase.len() - 8 - if wide { 5 } else { 3 };
+    longer.extend([0; 8]);
     if wide {
-        coinbase.push(0xfe);
-        coinbase.extend((script as u32).to_le_bytes());
+        longer.push(0xfe);
+        longer.extend((script as u32).to_le_bytes());
     } else {
-        coinbase.push(0xfd);
-        coinbase.extend((script as u16).to_le_bytes());
+        longer.push(0xfd);
+        longer.extend((script as u16).to_le_bytes());
     }
-    coinbase.extend(std::iter::repeat_n(0x51, script));
-    coinbase.extend(lock_time);
-    assert_eq!(coinbase.len(), length);
+    longer.extend(std::iter::repeat_n(0x51, script));
+    longer.extend(lock_time);
+    assert_eq!(longer.len(), length);
+    longer
+}
 
-    let siblings = whole.coinbase_branch.chunks(32);
-    let root = siblings.fold(hash256(&coinbase), |node, sibling| {
-        hash256(&[&node, sibling].concat())
-    });
-    let mut header: [u8; 80] = block[..].try_into().expect("a header");
+/// The node above a coinbase and the siblings of a part of its branch.
+fn over(coinbase: &[u8], siblings: &[u8]) -> [u8; 32] {
+    let join = |node: [u8; 32], sibling: &[u8]| hash256(&[&node, sibling].concat());
+    siblings.chunks(32).fold(hash256(coinbase), join)
+}
+
+/// The header with this Merkle root, mined again.
+fn mined_with(header: &[u8], root: [u8; 32]) -> [u8; 80] {
+    let mut header: [u8; 80] = header.try_into().expect("a header");
     header[36..68].copy_from_slice(&root);
     // Regtest's target leaves the hash's highest bit free.
     while hash256(&header)[31] > 0x7f {
         let nonce = u32::from_le_bytes(header[76..].try_into().expect("4 bytes"));
         header[76..].copy_from_slice(&(nonce + 1).to_le_bytes());
     }
+    header
+}
+
+/// The large block with a coinbase of so many bytes, and the proof of the refund
+/// in it without that coinbase.
+fn longer_coinbase(length: usize) -> ([u8; 80], Vec<u8>, Vec<u8>) {
+    let (block, proof) = (bytes("large_block"), bytes("large_refund"));
+    let whole = WitnessProof::decode(&proof).expect("a proof");
+    let coinbase = lengthened(whole.coinbase, length);
+    let header = mined_with(&block, over(&coinbase, whole.coinbase_branch));
     let start = 9 + 2 * whole.branch.len() + 32;
     let rest = &proof[start + 2 + whole.coinbase.len()..];
     let proof = [&proof[..start], &[0, 0], rest].concat();
@@ -776,6 +787,36 @@ fn large_refund(fixture: &Fixture) {
     report(&name, &domain.refund(owner, &evidence));
 }
 
+/// A deposit whose funding lies in a block with a coinbase of 2,560 bytes, the
+/// longest for which `vault_evidence.light_owner` registers one.
+fn longest_funding(fixture: &Fixture) {
+    let length = 2_560;
+    let mut domain = Domain::new("btc_vault_light");
+    let owner = domain.owner;
+    let proof = &fixture.funding[4 + 2 + 80..];
+    let whole = TxProof::decode(proof).expect("a proof");
+    let coinbase = lengthened(whole.coinbase, length);
+    let root = over(&coinbase, whole.coinbase_branch);
+    let block = mined_with(&fixture.first[3], root);
+    // The funding's branch has the coinbase below the node where both meet.
+    let level = 32 * whole.index.ilog2() as usize;
+    let mut branch = whole.branch.to_vec();
+    branch[level..level + 32].copy_from_slice(&over(&coinbase, &whole.coinbase_branch[..level]));
+    let start = 9 + 2 * branch.len();
+    let size = (length as u16).to_be_bytes();
+    let rest = &proof[start + 2 + whole.coinbase.len()..];
+    let start = &proof[..start - branch.len()];
+    let proof = [start, &branch, &size, &coinbase, rest].concat();
+    let mut headers = fixture.first[..3].to_vec();
+    headers.push(block);
+    headers.extend(chain_on(&block, 4, 2));
+    domain.relay(0, &headers).assert_success();
+    domain.wait(30);
+    let evidence = evidence(&headers, 4, 4, &proof);
+    let receipt = domain.register(owner, (ZNN, fixture.payout_sats), &evidence);
+    report("register beside a coinbase of 2,560 bytes", &receipt);
+}
+
 #[test]
 fn what_each_call_costs() {
     let fixture = fixture();
@@ -796,6 +837,8 @@ fn what_each_call_costs() {
         "register",
         &domain.register(owner, deposit, &fixture.funding),
     );
+
+    longest_funding(&fixture);
 
     let mut chain = Chain {
         domain: Domain::new("btc_vault_light"),

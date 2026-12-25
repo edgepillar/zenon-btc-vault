@@ -892,6 +892,7 @@ than that one.
 | `relay` with four blocks, and four steps of the root | 1,045,189 | 1,506,794 |
 | `tick` | 445,043 | 784,509 |
 | `register` | 1,148,176 | 1,533,930 |
+| `register` beside a coinbase of 2,560 bytes | 1,395,200 | 1,783,634 |
 | `authorize` | 439,712 | 775,650 |
 | `refund` | 1,140,550 | 1,524,502 |
 | `refund` from a block that the root has passed, with seven headers | 1,204,619 | 1,568,165 |
@@ -945,10 +946,11 @@ What speaks for the runtime all the same:
   rest. The depositor then sends the coinbase with `coinbase` first, in pieces
   of up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
   A coinbase as long as a block allows takes 125 calls of 1.64 million gas each,
-  so a miner can no longer lock a deposit in custody. A funding in such a block
-  cannot be registered, and its depositor takes the bitcoin back with the CSV
-  refund. The largest coinbase of the sample has 1.9 KB. `contract-spv` takes up
-  to 65,535 bytes in a call in chunks.
+  so a miner can no longer lock a deposit in custody. A deposit has no such way,
+  since it comes with the proof of its funding. Beside a coinbase of more than
+  2,560 bytes the owner's program registers none, and the depositor takes the
+  bitcoin back with the CSV refund. The largest coinbase of the sample has 1.9
+  KB. `contract-spv` takes up to 65,535 bytes in a call in chunks.
 
 [`light_relayer.py`](../../vault_evidence/light_relayer.py) decides what a
 relayer sends. It hands the node's chain over, answers a branch that the node
