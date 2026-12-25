@@ -364,13 +364,14 @@ def choose(views, lag_alert=3):
     return chosen, alerts
 
 
-def prove(rpc, txid, root, kept, witness, apart=False):
-    """The height of the block that holds a transaction, and the evidence for it that the contract takes while the
-    client's root is at `root`: the block's header, or below the root the headers up to one whose hash the client
-    keeps. With `apart` a witness proof leaves out the block's coinbase, which `coinbase_of` gives."""
+def prove(rpc, txid, root, kept, witness, apart=False, height=None):
+    """The height of the block that holds a transaction, which the caller may know, and the evidence for it that the
+    contract takes while the client's root is at `root`: the block's header, or below the root the headers up to one
+    whose hash the client keeps. With `apart` a witness proof leaves out the block's coinbase, which `coinbase_of` gives."""
     require(root >= 0 and kept > 0, "Expected the root's height and how many blocks share a kept hash")
     require(witness or not apart, "Only a witness proof leaves its coinbase out")
-    height = find_transaction(rpc, txid, 0, rpc.call("getblockcount"))
+    if height is None:
+        height = find_transaction(rpc, txid, 0, rpc.call("getblockcount"))
     top = height if height >= root else min(root, -(-height // kept) * kept)
     chain = Chain.from_rpc(rpc, height, top, headers=True, whole={height})
     proof = witness_proof(chain, txid, apart) if witness else tx_proof(chain, txid)

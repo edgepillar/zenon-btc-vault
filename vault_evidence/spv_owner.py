@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from regtest import require
 from vault_evidence.spv_evidence import (
-    REGTEST, Chain, NotInBlocks, Parameters, find_transaction, prove, room, stored_checkpoints)
+    REGTEST, Chain, NotInBlocks, Parameters, find_one, prove, room, stored_checkpoints)
 from vault_evidence.spv_relayer import block_work
 
 
@@ -95,17 +95,25 @@ def prove_found(view, vault, call, confirmations, what):
     return prove(chain, call, stored, txid=txid, vault=vault.parameters)
 
 
-def height_of(rpc, txid, vout, low, tip):
-    """The height of a transaction's block. As long as nobody has spent its output `vout`, every node knows where it is.
-    Otherwise a node with a transaction index names the block, and one without is asked for each block's transactions
-    from the tip down to `low`."""
-    unspent = rpc.call("gettxout", txid[::-1].hex(), vout, False)
-    if unspent:
-        height = rpc.call("getblockheader", unspent["bestblock"])["height"] - unspent["confirmations"] + 1
-        if height > tip:
-            raise NotInBlocks("The transaction's block came after the tip was read")
-        return height
-    return find_transaction(rpc, txid, low, tip)
+def find(rpc, txids, low, tip, spends=None):
+    """The one of these transactions that the node's chain holds, and the height of its block, or None. No two of them
+    may fit one chain, as with the refunds of one output, whose txid and index are `spends`.
+
+    Every node knows its unspent outputs. So it knows a transaction's block while nobody has spent the first output, and
+    while nobody has spent `spends`, none of them is in a block. Only otherwise `find_one` looks, which without a
+    transaction index can read every block down to `low`."""
+    for txid in txids:
+        unspent = rpc.call("gettxout", txid[::-1].hex(), 0, False)
+        if unspent:
+            height = rpc.call("getblockheader", unspent["bestblock"])["height"] - unspent["confirmations"] + 1
+            # A block that came after the tip was read counts in the next round.
+            return (txid, height) if height <= tip else None
+    if spends is not None and rpc.call("gettxout", spends[0][::-1].hex(), spends[1], False):
+        return None
+    try:
+        return find_one(rpc, txids, low, tip)
+    except NotInBlocks:
+        return None
 
 
 def read_chain(rpc, vault, tip, found=None, also=()):

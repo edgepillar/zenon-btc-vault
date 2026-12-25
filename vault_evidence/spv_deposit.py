@@ -27,7 +27,7 @@ from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence import spv_owner, taproot
-from vault_evidence.spv_evidence import MAX_ADVANCE, ONE_SEND, OVERHEAD, REGTEST, NotInBlocks, Parameters
+from vault_evidence.spv_evidence import MAX_ADVANCE, ONE_SEND, OVERHEAD, REGTEST, Parameters
 from vault_evidence.spv_owner import Vault, Wait, hash_of, known
 
 
@@ -158,10 +158,7 @@ def read_view(rpc, vault, txid=None):
     if tip < vault.checkpoint:
         return None
     if txid is not None:
-        try:
-            found = txid, spv_owner.height_of(rpc, txid, 0, vault.first + 1, tip)
-        except NotInBlocks:
-            pass
+        found = spv_owner.find(rpc, [txid], vault.first + 1, tip)
     return spv_owner.read_chain(rpc, vault, tip, found)
 
 

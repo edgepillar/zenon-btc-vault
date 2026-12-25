@@ -111,7 +111,9 @@ async function main(configPath: string): Promise<void> {
         },
       }
     }),
-    decide: async (state) => await ask<Step>(config, "spv_refund", { ...state, refunds: config.refunds }),
+    decide: async (state) => await ask<Step>(config, "spv_refund", {
+      ...state, refunds: config.refunds, output: config.deposit,
+    }),
     pays: () => false,
     submit: async (step) => {
       const evidence = step.evidence === null ? undefined : Buffer.from(step.evidence, "hex")

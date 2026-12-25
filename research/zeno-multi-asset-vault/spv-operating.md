@@ -100,7 +100,7 @@ configuration for the vault above:
   can fuse QSR for the account and take it back.
 - **Its Bitcoin nodes.** Use at least two that find their peers in different
   ways. The relayer follows the heaviest chain that holds the vault's checkpoint
-  and says which node differs.
+  and says which node differs. It reads headers alone, so they may be pruned.
 - **An executor of your own** is optional. With one the relayer sees calls while
   nobody settles the domain, and answers in time. Its configuration has to name
   a pillar that does not settle this domain, or it halts at the first batch that
@@ -201,6 +201,11 @@ The refund key is the only way back to the bitcoin if no payout comes, so keep
 it safe. The program never asks for its secret. If the transaction does not pay
 what the program printed, no vault takes it, and the program says so. The
 bitcoin comes back with the refund key after the CSV delay.
+
+The owner's node may be pruned, and it needs no transaction index. It has to
+keep the block of the payment until the vault holds the deposit, and that of the
+refund until the vault has paid it back. With `prune=10000` a node keeps about a
+month of mainnet's blocks.
 
 ## An owner's refund
 
