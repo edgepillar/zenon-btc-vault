@@ -15,26 +15,37 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run at `e13d931` passed on 25 December 2026 in 58 minutes once the
+The latest run, at `b75dd24`, passed on 25 December 2026 in 77 minutes once the
+devnet was up. It was the first to end with a payout. After the depositor had
+got the first deposit back, Core mined another payment to the vault.
+[`light-release.ts`](light-release.ts), the program of whoever holds the
+cooperative key, watched from then on without a key of its own. It waited for
+the deposit and then for the depositor's authorization, and believed neither
+before Settlement had finalized its batch, which took some five minutes. Then it
+let the payout out: the payment lay in block 121, so a refund could not come
+before block 127. The cooperative key signed, and Core took the payout in block
+123. The second deposit took 746,414 gas. The relayer made 56 calls with
+41,817,000 gas and 1,179,580 for the dearest, as before.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51820121090/job/160204883026)
+
+The run before, at `e13d931`, passed on the same day in 58 minutes once the
 devnet was up. After Core had mined the heavier branch, Settlement's
 administrator paused the domain, and only then did the flow start the relayer
 again. The relayer told its operator with the alert `paused` until which
 Momentum the pause could last, and kept its answer to the branch back for three
 rounds. The administrator lifted the pause early, and the relayer sent the
 answer in the next round, in two pieces. All calls took the same gas as in the
-run before, whose receipt is still the one kept here. This run's own names no
-answers, since the flow counted them wrongly, which is corrected. Its log shows
-both.
+run before.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51756228323/job/160000528161)
 
-The run before, at `ab7bcc4`, passed on the same day in 58 minutes once the
+Another one, at `ab7bcc4`, passed on the same day in 58 minutes once the
 devnet was up. The first of the relayer's two Bitcoin nodes did not answer. It
 followed the second one, and each of its two processes told its operator with
 the alert `node-1-failed`. It raised no other alert. Its loop had changed for
 calls that need more gas than an input has, but every call took the same gas as
 in the run before: 45 calls of the relayer with 36,549,041 gas and 1,179,580 for
 the dearest, 745,643 for the deposit and 749,131 for the refund.
-[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51741091262/job/159951939382)
 
 An earlier run, at `4403570`, passed on the same day in 58 minutes once the

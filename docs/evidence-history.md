@@ -778,6 +778,11 @@ a branch waits for the relayer's answer.
 [2026-12-25 light vault pause manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-pause.json) ·
 [2026-12-25 light vault pause checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-pause)
 
+A sixty-fifth added the log of the first devnet run in which that vault's
+bitcoin is paid out.
+[2026-12-25 light vault payout manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-payout.json) ·
+[2026-12-25 light vault payout checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-payout)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
