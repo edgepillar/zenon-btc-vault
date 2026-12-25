@@ -8,13 +8,16 @@
 // only to a vault whose client follows the node's chain and that somebody keeps running. The owner alone can take it
 // back after the CSV delay, with the refund key.
 //
-// It ends with 0 once the vault holds the deposit, or before the transaction is there, once it has said what to pay.
+// With `authorize` it also takes the deposit's one authorization, which allows the payout of the bitcoin. An owner who wants
+// to wait with that starts it again later.
+//
+// It ends with 0 once the vault has what the owner wants, or before the transaction is there, once it has said what to pay.
 //
 //   tsx light-deposit.ts deposit.json
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
 import { ConfigError, isInteger, isText } from "./spv-client.js"
-import { follow, isHash, open, runProgram } from "./spv-owner.js"
+import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
 export interface LightDepositConfig extends LightOwnerConfig {
   // codeHash is the hash of the module that the owner has reviewed.
@@ -32,6 +35,8 @@ export interface LightDepositConfig extends LightOwnerConfig {
     cooperativeKey: string
     // The transaction that pays for it, as Bitcoin Core shows its txid, once the owner's wallet has made it.
     txid?: string
+    // Whether the owner allows the payout, no by default.
+    authorize?: boolean
   }
 }
 
@@ -65,6 +70,7 @@ export function parseDepositConfig(text: string): LightDepositConfig {
     fail("needs the payout's recipient, the refund key and another cooperative key")
   }
   if (deposit.txid !== undefined && !isHash(deposit.txid)) fail("needs the transaction's txid, or none before there is one")
+  if (deposit.authorize !== undefined && typeof deposit.authorize !== "boolean") fail("needs true or false for the authorization")
   return config
 }
 
@@ -75,26 +81,31 @@ async function main(configPath: string): Promise<void> {
   const { vault: { contract, codeHash }, deposit } = config
   const chain = await checkModule(client, config.network, contract, codeHash)
   const token = TOKENS[deposit.asset]
+  const asset = settlement.assetIdFromZts(token)
   const terms = {
-    chain, contract, owner: hex(key.address.getBytes()), asset: settlement.assetIdFromZts(token).toString(),
+    chain, contract, owner: hex(key.address.getBytes()), asset: asset.toString(),
     amount: deposit.amount, recipient: deposit.recipient, refundKey: deposit.refundKey, cooperativeKey: deposit.cooperativeKey,
   }
   const txid = deposit.txid ?? null
   console.log("LIGHT_DEPOSIT_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid }))
-  const io = lightIO(client, config, "deposit", { terms, deposit: { txid } }, txid === null ? null : recordKey(txid))
+  const held = { txid, authorize: deposit.authorize ?? false }
+  const io = lightIO(client, config, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
   const last = await follow<LightState, Step>({
     ...io,
     decide: async (state) => await io.decide(state) as Step,
     pays: ({ step }) => step === "register",
     submit: async (step) => {
+      const told = (record: object) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
       const evidence = Buffer.from(step.evidence ?? "", "hex")
       const amount = BigInt(deposit.amount)
-      const args = [
-        0n, key.address.toString(), ...[deposit.recipient, step.outputKey, deposit.refundKey].map((value) => Buffer.from(value, "hex")),
-        evidence,
-      ]
-      await client.call(step.method ?? "", args, evidence.length, (record) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record)),
-        { token, amount })
+      const [recipient, outputKey, refundKey] = [deposit.recipient, step.outputKey, deposit.refundKey]
+        .map((value) => Buffer.from(value, "hex"))
+      if (step.method === "authorize") {
+        await client.call("authorize", [reversed(txid ?? ""), 0n, asset.getBytes(), amount, recipient], 0, told)
+        return
+      }
+      const args = [0n, key.address.toString(), recipient, outputKey, refundKey, evidence]
+      await client.call(step.method ?? "", args, evidence.length, told, { token, amount })
     },
     log: ({ step, reason }) => console.log("LIGHT_DEPOSIT_STEP", JSON.stringify({ step, reason })),
   }, config.intervalMs)

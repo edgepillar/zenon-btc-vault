@@ -12,8 +12,9 @@ output's block deep enough for long enough. It pays the deposit back for a refun
 - `register`: the call that hands the deposit over, with the proof of its funding;
 - `wait`: with the reason, and the Momentum `wake_at` when that is known;
 - `registered`: the vault holds the deposit;
+- `authorize`: the call that allows the payout, for an owner who wants that, and `authorized` once the vault has it;
 - `refused`: the transaction does not pay what the vault expects, or its block has a coinbase too long for the call.
-  The owner takes the bitcoin back.
+  The owner takes the bitcoin back. Or the vault has paid the deposit back, and authorizes nothing any more.
 
 `refund` returns the next step towards the deposit's refund, once the owner has taken the bitcoin back:
 
@@ -132,12 +133,18 @@ def _settled(client, node, height, settled, momentum):
                wake_at=momentum + settled.delay - deep)
 
 
-def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING):
+def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING, authorize=False):
     """The owner's next step towards a deposit. `record` is the vault's record for the output, and `txid` the funding's
     in the contract's byte order, or None before the owner's wallet has made it. After `quiet` Momentums without an
-    input nobody seems to keep the client running."""
+    input nobody seems to keep the client running. With `authorize` the owner also allows the payout."""
     if record is not None:
-        return Step("registered", "The vault holds the deposit")
+        if not authorize:
+            return Step("registered", "The vault holds the deposit")
+        if record.state == AUTHORIZED:
+            return Step("authorized", "The vault has the owner's authorization of the payout")
+        if record.state == REFUNDED:
+            return Step("refused", "The vault has paid the deposit back, so it authorizes no payout")
+        return Step("authorize", "The vault holds the deposit", "authorize")
     try:
         _follows(client, node, momentum, quiet)
         if txid is None:
@@ -255,7 +262,8 @@ def main():
         momentum = asked["momentum"]
         if args.way == "deposit":
             terms = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY))
-            step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled)
+            step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled,
+                           held.get("authorize", False))
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:

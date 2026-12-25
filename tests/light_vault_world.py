@@ -29,7 +29,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.spv_vault_world import (
-    MOMENTUM, OWNER, RELAYER, SECOND, STRANGER, Branch, Fixture, Vault, end)
+    MOMENTUM, OWNER, RELAYER, SECOND, STRANGER, ZNN, Branch, Fixture, Vault, end)
 from regtest import RegtestError
 from vault_evidence import light_owner, light_relayer
 from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, shared
@@ -251,9 +251,13 @@ class Owner(Program):
             raw = world.fixture.raw
             arguments = bytes(4) + OWNER + raw("recipient") + raw("output_key") + raw("refund_key")
             more = {"deposit": int(world.fixture["payout_sats"])}
+        elif step["method"] == "authorize":
+            sats = int(world.fixture["payout_sats"]).to_bytes(8, "big")
+            arguments = txid + ZNN + sats + world.fixture.raw("recipient")
         else:
             arguments = txid + (step["at"].to_bytes(4, "big") if step["method"] == "coinbase" else b"")
-        receipt = world.call(OWNER, step["method"], arguments, bytes.fromhex(step["evidence"]), **more)
+        proof = None if step["evidence"] is None else bytes.fromhex(step["evidence"])
+        receipt = world.call(OWNER, step["method"], arguments, proof, **more)
         self.calls.append((step["method"], receipt["status"], receipt["abortCode"]))
         if receipt["status"] != "SUCCESS":
             # The state that it has read lies behind. The client follows another chain now, or a process that has been
@@ -421,6 +425,8 @@ class World(Domain):
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
         self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
+        # Whether the owner allows a payout. None comes, and the refund ends the authorization.
+        self.authorizes = seed % 2 == 0
         super().__init__(lambda: LightVault(program, directory), late)
         self.vault.expect(self.fixture)
         self.public, self.private = Branch(self.fixture.blocks[:]), None
@@ -454,7 +460,8 @@ class World(Domain):
         assert self.call(STRANGER, "relay", action.arguments)["status"] == "SUCCESS"
         node = OwnerNode(chain, 4, fixture.parts("admit")[1])
         self.owner = Owner(self, "deposit", lambda: node, {
-            "terms": None, "deposit": {"txid": self.vault.txid[::-1].hex()}, "quiet": 2 * RULES.patience + self.late})
+            "terms": None, "deposit": {"txid": self.vault.txid[::-1].hex(), "authorize": self.authorizes},
+            "quiet": 2 * RULES.patience + self.late})
         self.owner.start()
         while self.owner.process is not None:
             self.vault.momentum += 1
@@ -462,7 +469,9 @@ class World(Domain):
                 assert self.call(STRANGER, "tick")["status"] == "SUCCESS"
             self.owner.advance()
             assert self.now < 500, "The owner never registered"
-        assert (self.owner.calls, self.owner.last) == ([("register", "SUCCESS", 0)], "registered"), self.owner.calls
+        calls, last = (("register", "authorize"), "authorized") if self.authorizes else (("register",), "registered")
+        assert (self.owner.calls, self.owner.last) == (
+            [(method, "SUCCESS", 0) for method in calls], last), self.owner.calls
 
     def refund(self, chain, spare=False):
         """The refund that a chain holds, proven as the contract asks for it now, if the contract follows that chain.

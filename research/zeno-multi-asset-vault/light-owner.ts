@@ -40,7 +40,7 @@ export interface LightRules {
 }
 
 export interface LightStep extends OwnerStep {
-  step: "pay" | "register" | "wait" | "registered" | "refused" | "coinbase" | "refund" | "refunded" | "unknown"
+  step: "pay" | "register" | "wait" | "registered" | "authorize" | "authorized" | "refused" | "coinbase" | "refund" | "refunded" | "unknown"
   // For `coinbase`: the byte at which its piece, the evidence, starts.
   at: number | null
 }
