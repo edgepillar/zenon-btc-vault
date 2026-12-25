@@ -168,6 +168,11 @@ bytes of storage quota left it raises the `storage` alert. The client needs
 about 1.7 KB more a day, and 210 KB at once after a week's pause. A call that
 finds none fails, an answer to a branch too. Anyone can buy the vault more.
 
+Each of its calls fits one send, so it costs no ZNN. The longest has about 400
+bytes, for which the account needs some 30 fused QSR at the lowest price of
+plasma. QSR is not spent, and others can push that price up, so fuse many times
+as much. An account with less does proof of work for each call.
+
 An executor of its own, the alert command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer). The same
 [systemd template](../spv-relayer@.service) runs it with a drop-in whose

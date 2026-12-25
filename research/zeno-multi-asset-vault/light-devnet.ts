@@ -5,10 +5,11 @@
 // light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
 // hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
 // light-deposit.ts, says what to pay and registers the deposit once the client has settled the funding, and the depositor
-// takes the one authorization. Then the relayer is killed and started again, and Core mines a heavier branch that confirms
-// the refund one block later. The relayer answers with it, and the refund's old proof stops working. The depositor's other
-// program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the deposit back. The
-// withdrawal is relayed, released and received on L1.
+// takes the one authorization. Then the relayer is killed, Core mines a heavier branch that confirms the refund one block
+// later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator of the pause and
+// sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
+// depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
+// deposit back. The withdrawal is relayed, released and received on L1.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
