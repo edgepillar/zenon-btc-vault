@@ -54,7 +54,7 @@ const STORAGE = 131_072n
 // hour to show in the state. The devnet settles about a batch a minute, and with inputs as often its backlog would never
 // shrink. So the relayer sends one only when the client's clock would stand, which it then does for some Momentums.
 const RELAYER_ACCOUNT = 12
-const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180 }
+const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180, storageAlert: 16_384 }
 const RELAYER_GAS_PER_DAY = 1_000_000_000
 // The depositor's programs look as often. The funding and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }

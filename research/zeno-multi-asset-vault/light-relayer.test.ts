@@ -24,7 +24,8 @@ function piece(kind: "answer" | "follow", from: number, to: number): LightDecisi
 // Runs as many rounds as there are decisions. Each round's Momentum lies ten after the last one's. A call ends with what
 // `outcomes` holds for it.
 async function rounds(
-  decisions: (LightDecision | Error)[], options: { limit?: number; lost?: number; outcomes?: (number | Error)[] } = {},
+  decisions: (LightDecision | Error)[],
+  options: { limit?: number; lost?: number; outcomes?: (number | Error)[]; storage?: number[] } = {},
 ) {
   const events: string[] = []
   const known: { last: bigint; sent: Sent | undefined; cap: number | undefined }[] = []
@@ -33,7 +34,8 @@ async function rounds(
   const io: LightIO = {
     open: async () => {
       momentum += 10n
-      return { momentum, read: async () => "" }
+      const storageLeft = options.storage?.shift()
+      return { momentum, read: async () => "", ...(storageLeft === undefined ? {} : { storageLeft }) }
     },
     decide: async (_values, _momentum, last, sent, cap) => {
       known.push({ last, sent, cap })
@@ -52,7 +54,7 @@ async function rounds(
     alert: async (alert) => { events.push(`${alert.state} ${alert.key}`) },
   }
   await relayLight(io, {
-    intervalMs: 30_000, lost: options.lost ?? 60, budget, stopped: () => decisions.length === 0, now: () => 5_000_000,
+    intervalMs: 30_000, lost: options.lost ?? 60, storageAlert: 1_000, budget, stopped: () => decisions.length === 0, now: () => 5_000_000,
   })
   return { events, known, budget }
 }
@@ -143,6 +145,12 @@ test("it tells the operator when the node is no help, and goes on after a failed
   ])
 })
 
+test("it tells the operator before the vault runs out of storage", async () => {
+  const { events } = await rounds([decision("wait"), decision("wait"), decision("wait"), decision("wait")],
+    { storage: [1_000, 999, 500, 70_000] })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["raised storage", "cleared storage"])
+})
+
 test("it names a node that needs a look until that is over", async () => {
   const lags = { alerts: [{ key: "node-2-lagging", message: "Node 2 is 4 blocks behind node 1" }] }
   const { events } = await rounds([
@@ -179,7 +187,7 @@ test("the service takes the configuration that its page shows, and refuses a wro
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
     { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
-    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 },
+    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
     { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9 } } },
   ]
   for (const change of wrong) {

@@ -110,7 +110,7 @@ branch. For the module with mainnet's rules a configuration looks like this:
     { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
-  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000",
+  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000", "storageAlert": 65536,
   "budget": { "gasPerDay": 120000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
@@ -121,9 +121,18 @@ and `lost` after how many it sends a block again that the client does not show.
 After a piece that needs more gas than an input has, it sends half as many
 blocks, and a tick before a single one, since the root's steps come first in an
 input. The budget bounds what a day may cost, but never holds back an answer to
-a branch that the node does not follow. An executor of its own, the alert
-command and a sign of life are set up
-[as for the other vault's relayer](../spv-operating.md#the-relayer).
+a branch that the node does not follow. Below `storageAlert` bytes of storage
+quota left it raises the `storage` alert. The client needs about 1.7 KB more a
+day, and a call that finds none fails, an answer to a branch too. Anyone can buy
+the vault more.
+
+An executor of its own, the alert command and a sign of life are set up, and its
+alerts read,
+[as for the other vault's relayer](../spv-operating.md#the-relayer). The same
+[systemd template](../spv-relayer@.service) runs it with a drop-in whose
+`ExecStart=` names `flows/light-relayer-service.ts`. `refused` is an alert of
+its own: the contract has turned down a call for another reason than that it had
+the blocks already.
 
 ## A deposit and its refund
 

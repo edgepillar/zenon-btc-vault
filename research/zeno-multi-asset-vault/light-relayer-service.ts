@@ -52,6 +52,8 @@ export interface LightServiceConfig {
   lost: number
   // The input gas budget of each call, as Settlement's CallL2 takes it.
   plasmaLimit: string
+  // Below how many bytes of storage quota left the operator hears of it. Anyone can buy the vault more.
+  storageAlert: number
   budget: { gasPerDay: number; state: string }
   alert: string[]
   heartbeat?: { command: string[]; everyMs: number }
@@ -76,6 +78,7 @@ export function parseLightConfig(text: string): LightServiceConfig {
   if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
   if (!isInteger(config.lost, 1)) fail("needs a number of Momentums after which a block counts as lost")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
+  if (!isInteger(config.storageAlert, 1)) fail("needs the storage quota left, in bytes, that is worth an alert")
   if (!config.budget || !isInteger(config.budget.gasPerDay, 1) || !isText(config.budget.state)) {
     fail("needs a daily gas budget and its state file")
   }
@@ -172,12 +175,16 @@ async function service(configPath: string): Promise<void> {
       if (outbox.pending.length > 0) await deliver()
       // The own executor shows a call before Settlement holds its batch.
       const tag = client.beside ? "pending" : "latest"
-      const { leaf } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
+      const { leaf, quota } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
+      const kept = await retried(quota)
       const momentum = await client.momentum()
       void heart?.beat().then((error) => {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
-      return { momentum, read: async (raw) => await leaf(`0x${raw}`) }
+      return {
+        momentum, read: async (raw) => await leaf(`0x${raw}`),
+        ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
+      }
     },
     decide: async (values, momentum, last, sent, cap) => {
       const nodes = chosen === undefined ? config.bitcoin : [chosen.node]
@@ -212,7 +219,9 @@ async function service(configPath: string): Promise<void> {
     },
   }
   console.log("LIGHT_RELAYER_STARTED", JSON.stringify({ caller: key.address.toString(), contract, spent: budget.spent.length }))
-  await relayLight(io, { intervalMs: config.intervalMs, lost: config.lost, budget, stopped: () => stopping })
+  await relayLight(io, {
+    intervalMs: config.intervalMs, lost: config.lost, storageAlert: config.storageAlert, budget, stopped: () => stopping,
+  })
   saveSpent(config.budget.state, budget.spent)
   client.close()
   if (outbox.pending.length > 0) await deliver()
