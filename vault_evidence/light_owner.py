@@ -39,8 +39,8 @@ import sys
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.light_relayer import FINAL, HEAD, PIECE, Client, Missing, prove
 from vault_evidence.spv_deposit import ALL, DUST, Terms, payment
-from vault_evidence.spv_evidence import Chain, NotInBlocks, find_transaction, hash256
-from vault_evidence.spv_owner import Wait, hash_of, known
+from vault_evidence.spv_evidence import Chain, hash256
+from vault_evidence.spv_owner import Wait, find, hash_of, known
 
 # The states of a vault in the contract.
 REGISTERED, AUTHORIZED, REFUNDED = 1, 2, 3
@@ -142,10 +142,10 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING)
         _follows(client, node, momentum, quiet)
         if txid is None:
             return Step("pay", "The client follows the node's chain, so the bitcoin can go out")
-        found = node.find(txid)
+        found = node.find([txid])
         if found is None:
             raise Wait("The node's chain does not hold the transaction yet")
-        height, transaction, coinbase = found
+        _, height, transaction, coinbase = found
         if not terms.paid_by(transaction):
             return Step("refused", "The transaction does not pay the deposit's output first and commit to its terms, "
                         "so the vault cannot take the deposit. Take the bitcoin back")
@@ -154,31 +154,31 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING)
                         "vault's call. Take the bitcoin back")
         _settled(client, node, height, settled, momentum)
         return Step("register", f"The client has settled the funding's block {height}", "register",
-                    node.prove(txid, client.root.height, witness=False))
+                    node.prove(txid, height, client.root.height, witness=False))
     except Wait as wait:
         return Step("wait", str(wait), wake_at=wait.wake_at)
 
 
-def refund(client, record, node, owner, refunds, momentum, settled=REFUND):
-    """The owner's next step towards the deposit's refund. `refunds` are the txids, in the contract's byte order, of
-    every refund of the output that the owner has signed."""
+def refund(client, record, node, owner, funding, refunds, momentum, settled=REFUND):
+    """The owner's next step towards the deposit's refund. `funding` is the txid of the deposit's transaction, and
+    `refunds` are those of every refund of its output that the owner has signed, all in the contract's byte order."""
     if record is None or record.depositor != owner:
         return Step("unknown", "The vault holds no deposit of this owner for the output")
     if record.state == REFUNDED:
         return Step("refunded", "The vault has paid the deposit back")
     try:
-        found = next(((txid, place) for txid in refunds if (place := node.find(txid)) is not None), None)
+        found = node.find(refunds, spends=(funding, 0))
         if found is None:
             raise Wait("None of the refunds is in the node's chain yet")
-        txid, (height, _, coinbase) = found
+        txid, height, _, coinbase = found
         _settled(client, node, height, settled, momentum)
         if len(coinbase) <= WHOLE:
             return Step("refund", f"The client has settled the refund's block {height}", "refund",
-                        node.prove(txid, client.root.height, witness=True))
+                        node.prove(txid, height, client.root.height, witness=True))
         kept = record.coinbase
         if len(kept) == WHOLE_COINBASE and kept[:32] == hash256(coinbase):
             return Step("refund", f"The vault has the coinbase of the refund's block {height}", "refund",
-                        node.prove(txid, client.root.height, witness=True, apart=True))
+                        node.prove(txid, height, client.root.height, witness=True, apart=True))
         # A reading of another coinbase leads to the wrong one, and then the next starts again.
         at = int.from_bytes(kept[32:36], "big") if len(kept) == READING else 0
         return Step("coinbase", f"The refund's block {height} has a coinbase of {len(coinbase)} bytes, which goes "
@@ -197,20 +197,21 @@ class Node:
     def hash(self, height):
         return bytes.fromhex(self.rpc.call("getblockhash", height))[::-1]
 
-    def find(self, txid):
-        """The height of the block that holds a transaction, the transaction, and the block's coinbase without its
-        witness, or None."""
-        try:
-            height = find_transaction(self.rpc, txid, self.low, self.height)
-        except NotInBlocks:
+    def find(self, txids, spends=None):
+        """The one of these transactions that the chain holds, by its txid, the height of its block, the transaction,
+        and the block's coinbase without its witness, or None. `spends` is the output that each of them spends."""
+        found = find(self.rpc, txids, self.low, self.height, spends)
+        if found is None:
             return None
+        txid, height = found
         block = Chain.from_rpc(self.rpc, height, height).block(height)
-        found = next(transaction for transaction in block.transactions if transaction.txid == txid)
-        return height, found, block.transactions[0].stripped
+        transaction = next(transaction for transaction in block.transactions if transaction.txid == txid)
+        return txid, height, transaction, block.transactions[0].stripped
 
-    def prove(self, txid, root, witness, apart=False):
-        """The evidence for a transaction as the contract takes it while the client's root is at `root`."""
-        return prove(self.rpc, txid, root, self.kept, witness, apart)[1]
+    def prove(self, txid, height, root, witness, apart=False):
+        """The evidence for a transaction in the block at `height`, as the contract takes it while the client's root is
+        at `root`."""
+        return prove(self.rpc, txid, root, self.kept, witness, apart, height)[1]
 
 
 def _terms(named, csv_delay):
@@ -254,7 +255,8 @@ def main():
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:
             refunds = [hash_of(shown)[::-1] for shown in held["refunds"]]
-            answer = refund(client, record, node, bytes.fromhex(asked["owner"]), refunds, momentum, settled).to_json()
+            owner = bytes.fromhex(asked["owner"])
+            answer = refund(client, record, node, owner, txid, refunds, momentum, settled).to_json()
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex()}))
         return

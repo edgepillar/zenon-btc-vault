@@ -405,10 +405,10 @@ class OwnerNode(Node):
         super().__init__(chain, chain.tip)
         self.place, self.proof, self.coinbase = height, proof, coinbase
 
-    def find(self, _):
-        return (self.place, None, self.coinbase) if self.place <= self.height else None
+    def find(self, txids, spends=None):
+        return (txids[0], self.place, None, self.coinbase) if self.place <= self.height else None
 
-    def prove(self, _, root, witness, apart=False):
+    def prove(self, _, height, root, witness, apart=False):
         """The headers go up to a block whose hash the client has."""
         assert apart == bool(self.coinbase)
         top = self.place if self.place >= root else min(root, -(-self.place // KEPT) * KEPT)

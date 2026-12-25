@@ -302,24 +302,35 @@ class NotInBlocks(LookupError):
 
 def find_transaction(rpc, txid, low, end):
     """The height of the block from `low` to `end` on the node's active chain
-    that holds `txid`. A node with a transaction index names the block;
-    otherwise each block's transaction list is read, down from `end`, which
+    that holds `txid`."""
+    return find_one(rpc, [txid], low, end)[1]
+
+
+def find_one(rpc, txids, low, end):
+    """The one of these transactions that a block from `low` to `end` on the
+    node's active chain holds, and the block's height. No two of them may fit
+    one chain, as with the refunds of one output. A node with a transaction
+    index names the block, and one whose mempool holds a transaction says so.
+    Otherwise each block's transaction list is read, down from `end`, which
     finds a recent transaction within a few blocks."""
-    shown = txid[::-1].hex()
-    try:
-        block_hash = rpc.call("getrawtransaction", shown, True).get("blockhash")
-    except RegtestError:
-        block_hash = None
-    if block_hash is not None:
+    shown = {txid[::-1].hex(): txid for txid in txids}
+    for name, txid in shown.items():
+        try:
+            block_hash = rpc.call("getrawtransaction", name, True).get("blockhash")
+        except RegtestError:
+            continue
+        if block_hash is None:
+            raise NotInBlocks("The transaction waits in the node's mempool")
         header = rpc.call("getblockheader", block_hash)
         if header["confirmations"] > 0:
             if low <= header["height"] <= end:
-                return header["height"]
+                return txid, header["height"]
             if header["height"] < low:
                 raise NotInBlocks("The transaction is below the loaded blocks")
     for height in range(end, low - 1, -1):
-        if shown in rpc.call("getblock", rpc.call("getblockhash", height), 1)["tx"]:
-            return height
+        held = shown.keys() & set(rpc.call("getblock", rpc.call("getblockhash", height), 1)["tx"])
+        if held:
+            return shown[held.pop()], height
     raise NotInBlocks("The transaction is not in the loaded blocks")
 
 
