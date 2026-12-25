@@ -900,14 +900,20 @@ than that one.
 | `coinbase` with a piece of 7,936 bytes | 1,279,288 | 1,640,856 |
 | `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,207,454 | 1,594,924 |
 
-One of the tests lets a module with mainnet's rules follow 2,600 of mainnet's
-blocks from height 689,300 on, among them the fall of the difficulty by 27.9
-percent. The root waits for a depth of 576 blocks and for six hours. The relayer
-sends an input for every four blocks and at least one an hour. With the new
-table the dearest of them takes 1,840,996 gas, and all of them together 58
-million a day. A relayer that starts four days behind needs 47 inputs. With
-today's table it is 39 million a day, where the checkpoint of `contract-spv`
-takes about 200 million at that depth.
+One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
+blocks from height 689,300 on, some 145 days with eleven changes of the
+difficulty, among them the fall by 27.9 percent. The root waits for a depth of
+576 blocks and for six hours. The relayer sends an input for every four blocks
+and at least one an hour. With the new table the dearest of them takes 1,840,996
+gas, and all of them together 59 million a day. A relayer that starts four days
+behind needs 47 inputs. With today's table it is 41 million a day, where the
+checkpoint of `contract-spv` takes about 200 million at that depth.
+
+On 25 December 2026 the same test followed the 22,300 blocks from height 959,144
+up to that day's tip, with [`light_root.py`](../../vault_evidence/light_root.py)
+pinning the first of them as the root. The dearest input took 1,827,868 gas with
+the new table, and a day 58 million.
+([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51713924342/job/159864333092))
 
 With mainnet's rules a deposit and its refund wait for 144 blocks and six hours.
 The model of [Racing the delays](#racing-the-delays) prices what a miner
