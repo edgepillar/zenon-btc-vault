@@ -7,8 +7,8 @@ name: Light vault on a devnet
 # dozen blocks below the tip. Then the funding and its refund go through Signet too, paid from the coins of the Lane A
 # pilot. The nodes start from the directory that lane-a-signet.yml caches, which never holds a wallet.
 #
-# With `mainnet` it rehearses a deployment there: the module has mainnet's rules and a root some 590 blocks below the tip,
-# and its client follows mainnet's own blocks through two nodes of headers alone. No bitcoin moves.
+# With `mainnet` it rehearses a deployment there: the module has mainnet's rules and a root some 590 blocks below the
+# tip, and its client follows mainnet's own blocks through two nodes of headers alone. No bitcoin moves.
 on:
   workflow_dispatch:
     inputs:
@@ -174,7 +174,8 @@ jobs:
           # They run until the job ends, and each asks public nodes of its own. The hash is that of block 957,299.
           for port in 38332 38432; do
             setsid nohup python3 -B -m tests.header_node serve "$port" "$work/headers-$port.cookie" 957300 \
-              00000000000000000000a4e356da32fa562086fff0bb8602a2c92c0eb4cfa121 > "$work/headers-$port.log" 2>&1 < /dev/null &
+              00000000000000000000a4e356da32fa562086fff0bb8602a2c92c0eb4cfa121 \
+              > "$work/headers-$port.log" 2>&1 < /dev/null &
           done
           for port in 38332 38432; do
             until [[ -s "$work/headers-$port.cookie" ]]; do sleep 5; done
