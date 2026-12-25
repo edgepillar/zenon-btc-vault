@@ -1,0 +1,143 @@
+"""Mainnet's own blocks against the vault that holds a light client, with the configuration that its page gives.
+
+The relayer's own loop hands the contract each block when its header says. It finds the client four days behind. Later
+it is down for some time, and then Settlement takes no calls for some time. The contract runs in an executor, where no
+call gets more than 2 million gas, and the relayer's operator has to hear of what goes wrong and of nothing else.
+
+    python3 -B -m tests.light_vault_history <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light <headers> \\
+        <first height> [--budget <gas for a day>]
+
+`<work>` is the directory in which `contract-light-client/check.sh` has built the contract with these headers.
+"""
+
+import argparse
+from collections import deque
+from pathlib import Path
+from random import Random
+
+from tests.light_vault_world import HEAD, INPUT_GAS, Domain, LightVault, Relayer
+from tests.spv_vault_history import Recorded, shown_configuration
+from tests.spv_vault_world import MOMENTUM, RELAYER
+from vault_evidence.light_relayer import Rules
+
+DAY = 86_400 // MOMENTUM
+
+
+class MainnetVault(LightVault):
+    module = "btc_vault_light_mainnet"
+
+
+class Documented(Relayer):
+    """A relayer with the configuration of the page. Its proven state lies two minutes behind."""
+
+    def __init__(self, world, config):
+        super().__init__(world, RELAYER, config["intervalMs"] // (1_000 * MOMENTUM), 2)
+        self.config, self.limit = config, int(config["plasmaLimit"])
+        self.rules = Rules(**config["vault"]["rules"], margin=config["margin"])
+        self.seen, self.heard = world.public.tip, []
+
+    @property
+    def options(self):
+        config = self.config
+        return {"intervalMs": config["intervalMs"], "lost": config["lost"],
+                "budget": {"limit": config["budget"]["gasPerDay"], "windowMs": 86_400_000, "spent": []}}
+
+    def answer(self, op, **asked):
+        if op == "alert":
+            self.heard.append((self.world.now, asked["state"], asked["key"]))
+        return (yield from super().answer(op, **asked))
+
+
+class History(Domain):
+    def __init__(self, program, directory, chain, config):
+        root, self.public = chain.start, chain
+        # The relayer comes when the root is as deep as it has to be.
+        start = chain.time(root + config["vault"]["rules"]["depth"])
+        super().__init__(lambda: MainnetVault(program, directory, storage=1 << 22, start=start), 12)
+        self.random, self.pause, self.start = Random(1), 0, start
+        self.relayer = Documented(self, config)
+        self.used = deque()
+
+    def step(self):
+        """One Momentum. A block arrives when its header says, but not before its parent."""
+        self.vault.momentum += 1
+        chain, time = self.public, self.start + MOMENTUM * self.now
+        while chain.tip < chain.last and chain.time(chain.tip + 1) <= time:
+            chain.tip += 1
+        self.relayer.seen = chain.tip
+        before = len(self.relayer.gas)
+        self.relayer.run()
+        self.used.extend((self.now, gas) for gas in self.relayer.gas[before:])
+        while self.used and self.used[0][0] <= self.now - DAY:
+            self.used.popleft()
+
+    def client(self):
+        return self.read(lambda client: client)
+
+
+def play(world, blocks, name, alerts, up=True):
+    """Goes on until the network has so many more blocks. With `up` the relayer runs and Settlement takes its calls.
+    Then the client has to be level with the network within hours, and its clock may not stand from then on. The
+    operator has to hear of `alerts` and of nothing else."""
+    relayer, public, end = world.relayer, world.public, world.public.tip + blocks
+    assert end <= public.last, "Expected more headers"
+    began, spent, most, stood, level = world.now, sum(relayer.gas), 0, 0, None
+    while public.tip < end:
+        world.step()
+        most = max(most, sum(gas for _, gas in world.used))
+        if up and world.now % 6 == 0 and world.leaf(HEAD) is not None:
+            client = world.client()
+            if level is None and public.tip - client.tip.height <= 3:
+                level = world.now - began
+            if level is not None:
+                stood = max(stood, world.now - client.last)
+    client, days = world.client(), (world.now - began) / DAY
+    heard, relayer.heard = [f"{state} {key}" for _, state, key in relayer.heard], []
+    print(f"LIGHT history, {name}: {days:.1f} days, {(sum(relayer.gas) - spent) / 1e6 / days:.0f} M gas a day and "
+          f"{most / 1e6:.0f} M in one at most, {public.tip - client.tip.height} blocks behind at the end, "
+          + (f"level after {'ever' if level is None else level} Momentums and then {stood} without an input at most, "
+             if up else "") +
+          f"the root {client.tip.height - client.root.height} blocks deep, "
+          f"{int.from_bytes(world.vault.leaf(0x00, 0x05)[8:], 'big') / 1e3:.0f} KB of storage, "
+          f"alerts: {', '.join(heard) or 'none'}", flush=True)
+    assert heard == alerts, (heard, alerts)
+    if up:
+        assert level is not None and level < DAY / 8, "The client is not level with the network within three hours"
+        assert stood <= relayer.rules.patience, "The client's clock has stood"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("program", type=Path, help="an executor that check.sh builds")
+    parser.add_argument("contract", type=Path, help="the directory with the contract's artifacts")
+    parser.add_argument("headers", type=Path, help="mainnet's headers, 80 bytes each")
+    parser.add_argument("first", type=int, help="the height of the first header")
+    parser.add_argument("--budget", type=int, help="the relayer's gas for a day, instead of the page's")
+    args = parser.parse_args()
+    config = shown_configuration("contract-light-client/README.md")
+    if args.budget is not None:
+        config["budget"]["gasPerDay"] = args.budget
+    root = args.first + 1_844
+    chain = Recorded(args.headers.read_bytes(), args.first, root, 5_000)
+    chain.tip = root + config["vault"]["rules"]["depth"]
+    world = History(args.program, args.contract, chain, config)
+    relayer = world.relayer
+    assert relayer.limit == INPUT_GAS
+    try:
+        relayer.start()
+        play(world, 600, "from four days behind", [])
+        relayer.stop()
+        play(world, 300, "two days without the relayer", [], up=False)
+        relayer.start()
+        play(world, 600, "after it is back", [])
+        world.pause = True
+        play(world, 1_000, "a week in which Settlement takes no calls", ["raised failed"], up=False)
+        world.pause = False
+        play(world, 600, "after the week", ["cleared failed"])
+    finally:
+        relayer.stop()
+        world.close()
+
+
+if __name__ == "__main__":
+    main()
