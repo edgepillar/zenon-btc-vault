@@ -121,8 +121,8 @@ class History(Relayed):
         if budget is not None:
             for relayer in self.relayers:
                 relayer.budget = {"limit": budget, "windowMs": 86_400_000, "spent": []}
-        # The checkpoint's moves, the successful calls, and when each call went out, with how much gas and how many bytes
-        # that Settlement took in chunks.
+        # The checkpoint's moves, the successful calls, and when each call went out, with its gas and with its bytes if
+        # Settlement took them in chunks.
         self.moves, self.checked, self.presented, self.spent, self.chunked = 0, chain.start, [], [], []
         # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
         self.pause, self.ended, self.recovered = pause, None, None
