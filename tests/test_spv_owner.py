@@ -22,6 +22,8 @@ class Node(FakeRPC):
     def call(self, method, *params, limit=None):
         if method == "gettxout":
             self.calls.append((method, *params))
+            # An output that only the mempool holds has no block yet.
+            assert params[1:] == (0, False), params
             txid = bytes.fromhex(params[0])[::-1]
             held = next((height for height, block in enumerate(self.hashes, 1) if params[0] in self.txids[block]), None)
             spent = self.spent if len(self.hashes) < 108 else (*self.spent, FUNDING)

@@ -104,6 +104,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(answer(Node(300), rules=mainnet, blocks=144)["step"], "refused")
         paid = SimpleNamespace(outputs=list(replace(TERMS, csv_delay=1_008).outputs))
         self.assertEqual(answer(Node(300, paid), rules=mainnet, blocks=144)["before"], 1_108)
+        self.assertIn("101 of 144 blocks deep", answer(Node(200, paid), rules=mainnet, blocks=144)["reason"])
         with self.assertRaisesRegex(RegtestError, "no time"):
             answer(Node(101), blocks=4)
 
