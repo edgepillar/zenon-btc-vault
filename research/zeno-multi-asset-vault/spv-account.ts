@@ -62,7 +62,15 @@ export interface AccountNode {
 export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Promise<T>
 
 export class AccountPublisher {
-  constructor(private readonly node: AccountNode, private readonly key: KeyPair, private readonly settle: Settle) {}
+  private readonly node: AccountNode
+  private readonly key: KeyPair
+  private readonly settle: Settle
+
+  constructor(node: AccountNode, key: KeyPair, settle: Settle) {
+    this.node = node
+    this.key = key
+    this.settle = settle
+  }
 
   // Publishes the block and returns its hash once a Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
