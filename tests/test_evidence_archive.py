@@ -205,6 +205,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-25-relayer-budgets.json":
         ("33aedc44533a0de9847d010c9eb1e6fa97989706184c653bcfd4431fde9cd466",
          "manifest-2026-12-25-relayer-budgets.json", "SHA256SUMS-2026-12-25-relayer-budgets"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-25-light-vault-pause.json":
+        ("d102d742ccd518a1e212e71cbd0051a06b9d9077836ccef82c3be1f7832966f7",
+         "manifest-2026-12-25-light-vault-pause.json", "SHA256SUMS-2026-12-25-light-vault-pause"),
 }
 
 
