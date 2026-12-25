@@ -105,6 +105,41 @@ depositor's programs did their work, but the flow then followed the refund's
 receipt with a tool that has to see it from the start. In the other the devnet's
 own start stood still.
 
+### On the public Signet
+
+[`light-signet.ts`](light-signet.ts) runs the same vault on the devnet, while
+its client follows the public Signet through two Bitcoin nodes. The module has
+[short rules](contract-light-client/src/signet.rs) for that, and the relayer the
+configuration that the contract's page shows for mainnet.
+
+The first run, at `02e614e`, passed on 25 December 2026. It pinned block 336,713
+as the root, twelve below the tip, and built the module with it. The relayer put
+the client into the contract, and two minutes later it was level with the
+network. The depositor's program said what to pay, and the coins of the
+[Lane A pilots](../../docs/lane-a-signet-pilot.md) paid
+[422 sats](https://mempool.space/signet/tx/366be30105b7efa959669bee08a774ca9637444571fd7010fbd8834181b6a051)
+into the vault's output. Signet confirmed that in block 336,732 some 40 minutes
+later. Once the client had held the block two deep for 30 Momentums, the program
+registered the deposit with 1,048,660 gas. The depositor authorized a payout,
+but none came. In block 336,738, the first that the CSV delay of six blocks
+allows, the refund key took
+[the bitcoin back](https://mempool.space/signet/tx/2bfaf2ee59f74e467403e27893453ed7c2ff3fd427028bb72701c5aa1c3225f9).
+That block had to be four deep for 60 Momentums. Then the depositor's other
+program got the deposit back with 966,983 gas, and it was received on L1.
+
+While the run went on 13 blocks came. In the median Settlement held one in the
+client nine minutes after the node had it, and 15 minutes at most: the relayer
+lets blocks wait for each other until the client's clock would stand. It made 13
+calls with 9,476,494 gas and raised no alert.
+[`light-signet-receipt.json`](light-signet-receipt.json) has every call. An
+attempt before this one looked for the module in the wrong directory and stopped
+before it paid anything.
+[Run on Signet](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51816666212/job/160193861874)
+
+The run shows that the programs work with blocks that come when they come. It
+says nothing about the price of an attack, since Signet's blocks take so little
+work that anybody can forge them.
+
 ## On the newer sources
 
 The run at `a9e6f33` passed. The flow took 115 minutes once the devnet was up.
