@@ -12,6 +12,9 @@ doctest = false
 [features]
 # Mainnet's rules, with a root and depths as a deployment would choose them.
 mainnet = []
+# The public Signet's rules, for a test on a live network. Its blocks take little
+# work, so anybody can forge them.
+signet = ["btc-light-client/signet"]
 
 [dependencies]
 btc-light-client = { path = "../light-client", features = ["pieces"] }
@@ -20,6 +23,8 @@ vault-spv = { path = "../vault-spv", features = ["pieces"] }
 zeno-contract = { path = "../../crates/zeno-contract" }
 
 [dev-dependencies]
+# One test follows the public Signet.
+btc-light-client = { path = "../light-client", features = ["signet"] }
 # The light client's test miner hashes with it.
 sha2 = { version = "=0.10.9", default-features = false }
 zeno-testing = { path = "../../crates/zeno-testing" }
@@ -28,4 +33,5 @@ zeno-testing = { path = "../../crates/zeno-testing" }
 artifacts = [
     { name = "btc_vault_light", metadata = "immutable" },
     { name = "btc_vault_light_mainnet", features = ["mainnet"], metadata = "immutable" },
+    { name = "btc_vault_light_signet", features = ["signet"], metadata = "immutable" },
 ]

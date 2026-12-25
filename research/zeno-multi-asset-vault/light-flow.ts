@@ -1,0 +1,319 @@
+// What the runs of the vault on a light client on an isolated devnet share: the contract and its calls, the client's
+// values as Settlement's batches prove them, the relayer's and the depositor's programs, each as a process of its own,
+// and the way of a deposit that comes back. light-devnet.ts mines its own Bitcoin blocks, and light-signet.ts follows
+// the public Signet.
+import assert from "node:assert/strict"
+import { execFile, spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+import { promisify } from "node:util"
+import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
+import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import {
+  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+} from "../src/devnet.js"
+import {
+  IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, relay, release, send, stageChunked, track, user, verified, type Ctx,
+  type Tracked,
+} from "./lib.js"
+import type { LightDepositConfig } from "./light-deposit.js"
+import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
+import type { LightRefundConfig } from "./light-refund.js"
+import type { LightRound } from "./light-relayer.js"
+import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
+import { retried, type CallRecord as ProgramCall, type NodeConfig } from "./spv-client.js"
+import type { Alert } from "./spv-relayer.js"
+
+// What an input gets on a domain with validity proofs.
+export const INPUT_GAS = 2_000_000n
+// Of the blocks below its root the client keeps the hash of every eighth.
+export const KEPT = 8
+// The relayer's account, above those that the devnet uses.
+const RELAYER_ACCOUNT = 12
+
+export type Args = Parameters<typeof prepareCall>[2]
+
+export interface FlowConfig {
+  // The module without its ending, the directory for the run's files, and the checkout of the repository.
+  artifact: string
+  work: string
+  repo: string
+  // The contract's storage quota in bytes.
+  storage: bigint
+  relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "lost" | "storageAlert"> & { gasPerDay: number }
+  owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
+  // The module's rules, if they are not regtest's.
+  rules?: { relayer: ClientRules; deposit: LightRules; refund: LightRules }
+}
+
+interface CallRecord {
+  method: string
+  caller: string
+  payloadBytes: number
+  status: string
+  abortCode: number
+  gasUsed: number
+  globalInputIndex: number
+  batchId: number
+  sendHash: string
+}
+
+const run = promisify(execFile)
+export const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+
+// Runs a repository module and returns the JSON on its last line of output.
+export async function python<T>(repo: string, args: string[], env = process.env): Promise<T> {
+  const { stdout } = await run("python3", ["-B", "-m", ...args], { cwd: repo, env, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024 })
+  const lines = stdout.trim().split("\n")
+  for (const line of lines.slice(0, -1)) console.log(line)
+  return JSON.parse(lines[lines.length - 1]) as T
+}
+
+// Asks a Bitcoin node. A node that does not answer throws.
+export async function bitcoinRpc<T>({ rpcPort, cookie }: NodeConfig, method: string, ...params: unknown[]): Promise<T> {
+  const auth = Buffer.from((await readFile(cookie, "utf8")).trim()).toString("base64")
+  const reply = await fetch(`http://127.0.0.1:${rpcPort}/`, {
+    method: "POST",
+    headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  })
+  if (!reply.ok) throw new Error(`Bitcoin Core answers ${method} with ${reply.status}`)
+  return ((await reply.json()) as { result: T }).result
+}
+
+export const bitcoinVersion = async (node: NodeConfig) =>
+  (await bitcoinRpc<{ subversion: string }>(node, "getnetworkinfo")).subversion
+
+// A batch can take longer to reach Settlement than the devnet's tracker waits, so this waits some times more.
+async function settled(tracked: Tracked): Promise<ReceiptResult> {
+  await tracked.at("pending")
+  for (let left = 5; ; left -= 1) {
+    try {
+      return await tracked.at("latest")
+    } catch (e) {
+      if (left === 0 || !(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
+      console.log(`${e.message}; waiting once more`)
+    }
+  }
+}
+
+export type Vault = Awaited<ReturnType<typeof openVault>>
+export type RunningRelayer = ReturnType<Vault["startRelayer"]>
+
+// Deploys the contract and returns it with what the runs do with it.
+export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, owner, rules }: FlowConfig) {
+  assert.equal(CHAIN_ID, 69)
+  assert.equal(DOMAIN_ID, 1)
+  const api = ctx.zenon.embedded.settlement
+  const relayer = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT)
+  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayer.address, FUSE_QSR))
+
+  const wasm = await readFile(`${artifact}.wasm`)
+  const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
+  const payload = prepareDeploy(wasm, IMMUTABLE_METADATA, iface, {
+    interfaceEncodings: ctx.contracts.interfaceEncodings, maxChunkedPayload: RUNTIME_CONFIG.maxChunkedPayload,
+  })
+  const staged = await stageChunked(ctx, "vault on a light client", payload)
+  const deployed = await settled(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
+  const vault = Hash.parse(deployed.receipt.contractId)
+  const contract = vault.toString()
+  await settled(await buyStorage(ctx, { contractId: vault }, storage))
+  // The funding commits to the contract's ID, which follows from the deployer, its input and the chain ID.
+  const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
+  assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
+  assert.equal(contractId(user.address, deployed.globalInputIndex, Hash.parse(chainId)).toString(), contract)
+
+  const calls: CallRecord[] = []
+  const call = async (
+    caller: KeyPair, method: string, args: Args,
+    expected: { deposit?: bigint; abortCode?: number; returnData?: string; outbox?: number } = {},
+  ): Promise<ReceiptResult> => {
+    const data = prepareCall(iface, method, args)
+    const tx = expected.deposit === undefined
+      ? api.callL2(DOMAIN_ID, vault, INPUT_GAS, data)
+      : api.callL2(DOMAIN_ID, vault, INPUT_GAS, data, ZNN_ZTS, expected.deposit)
+    const { hash } = await send(caller, tx)
+    const code = expected.abortCode ?? 0
+    const receipt = await settled(track(ctx, code === 0 ? method : `${method}, expected code ${code}`, hash, (r) => {
+      expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
+      assert.equal(r.receipt.contractId, contract)
+      assert.equal(r.receipt.abortCode, code)
+      if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
+      assert.equal(r.outbox.length, expected.outbox ?? 0)
+    }))
+    const record: CallRecord = {
+      method, caller: caller.address.toString(), payloadBytes: data.length, status: receipt.receipt.status,
+      abortCode: receipt.receipt.abortCode, gasUsed: Number(receipt.receipt.gasUsed),
+      globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), sendHash: hash.toString(),
+    }
+    calls.push(record)
+    console.log("LIGHT_VAULT_CALL", JSON.stringify(record))
+    return receipt
+  }
+
+  // The client's values, proven against the root of one batch that Settlement holds.
+  const open = async () => {
+    let at: Tag = "latest"
+    return async (key: string): Promise<string | null> => {
+      // The gateway and the node can be a batch apart, which passes.
+      const read = await retried(() => ctx.contracts.storage(contract, key, at))
+      const { value } = verified(read, 1)
+      assert.ok(!("unverified" in read))
+      at = read.batchId
+      return value
+    }
+  }
+  // What the client says of itself, or undefined before the first call has put it into the contract.
+  const peek = async () => {
+    const value = await (await open())(HEAD_KEY)
+    if (value === null) return undefined
+    const bytes = Buffer.from(value, "hex")
+    return {
+      root: bytes.readUInt32BE(32), tip: bytes.readUInt32BE(152), tipHash: hex(bytes.subarray(120, 152)),
+      clock: bytes.readBigUInt64BE(240), last: bytes.readBigUInt64BE(248),
+    }
+  }
+  const head = async () => {
+    const found = await peek()
+    assert.ok(found !== undefined, "The vault holds no client")
+    return found
+  }
+
+  // The programs' files, what they have printed, and the alerts that the relayer's command has written down.
+  const files = join(work, "light-relayer")
+  await mkdir(files, { mode: 0o700 })
+  const file = async (name: string, content: string) => {
+    const path = join(files, name)
+    await writeFile(path, content, { flag: "wx", mode: 0o600 })
+    return path
+  }
+  const password = randomBytes(24).toString("hex")
+  const raised = await file("alerts.log", "")
+  const keys = {
+    file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
+    passwordFile: await file("password", password),
+  }
+  const common = {
+    zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+    vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
+  }
+  const ruled = <Rules>(chosen: Rules | undefined) => chosen === undefined ? {} : { rules: chosen }
+  const { gasPerDay, ...watched } = watch
+  const config = await file("relayer.json", JSON.stringify({
+    ...common, vault: { ...common.vault, ...ruled(rules?.relayer) },
+    key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...watched,
+    budget: { gasPerDay, state: join(files, "budget.json") },
+    alert: ["sh", "-c", 'cat >> "$1"', "sh", raised],
+  } satisfies LightServiceConfig))
+  const relayed: ProgramCall[] = []
+  const rounds: LightRound[] = []
+  const startRelayer = () => {
+    const child = spawn(process.execPath, ["--import", "tsx", "flows/light-relayer-service.ts", config], {
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", (code, signal) => resolve([code, signal]))
+    })
+    ended.catch(() => undefined)
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      console.log(line)
+      const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
+      if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
+      if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
+    })
+    return { end: async (signal: NodeJS.Signals) => { child.kill(signal); return await ended } }
+  }
+  const alerts = async () =>
+    (await readFile(raised, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
+
+  // Runs one of the depositor's programs until it ends.
+  const owned: ProgramCall[] = []
+  const runOwner = async (program: "deposit" | "refund", name: string, own: LightDepositConfig | LightRefundConfig) => {
+    const child = spawn(process.execPath, ["--import", "tsx", `flows/light-${program}.ts`, await file(name, JSON.stringify(own))], {
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    const ended = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", resolve)
+    })
+    const made: ProgramCall[] = []
+    const steps: string[] = []
+    let payment: { outputs: Record<string, string>[] } | undefined
+    for await (const line of createInterface({ input: child.stdout })) {
+      console.log(line)
+      const { groups } = /^LIGHT_(?:DEPOSIT|REFUND)_(?<kind>CALL|STEP|PAYMENT) (?<body>.*)$/.exec(line) ?? {}
+      if (groups?.kind === "CALL") made.push(JSON.parse(groups.body) as ProgramCall)
+      if (groups?.kind === "STEP") steps.push((JSON.parse(groups.body) as { step: string }).step)
+      if (groups?.kind === "PAYMENT") payment = JSON.parse(groups.body) as typeof payment
+    }
+    owned.push(...made)
+    // It says why it waits, and then what it does.
+    return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment }
+  }
+  const own = { ...common, key: { ...keys, index: ACCOUNTS.user, address: user.address.toString() }, ...owner }
+  const codeHash = hex(sha3(wasm))
+  const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"]) => await runOwner("deposit", name, {
+    ...own, vault: { ...own.vault, codeHash, ...ruled(rules?.deposit) }, network: "devnet", deposit,
+  })
+  const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
+    ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
+  })
+
+  // Lets the depositor's program get the deposit back, and follows it to the depositor's account on L1.
+  const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint) => {
+    const address = user.address.toString()
+    const unreceived = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
+    const existing = new Set(unreceived.list.map((block) => block.hash.toString()))
+    const got = await runRefund("refund.json", deposit)
+    assert.deepEqual([got.ended, got.steps], [0, ["refund", "refunded"]])
+    assert.deepEqual(got.made.map(({ method, status }) => [method, status]), [["refund", "SUCCESS"]])
+    // The program has waited until Settlement held the call's batch.
+    const { sendHash } = got.made[0]
+    const paid = (await ctx.gateway.getReceipt(sendHash)).unverified
+    assert.ok(paid.tag !== "pending" && await ctx.gateway.verifyReceipt(sendHash, paid))
+    expectStatus(paid, "SUCCESS")
+    assert.equal(paid.outbox.length, 1)
+    const item = paid.outbox[0]
+    assert.deepEqual([item.kind, item.sourceContract, item.recipient, item.assetId, item.amount],
+      ["L1_WITHDRAWAL", contract, address, ZNN_ASSET.toString(), amount.toString()])
+
+    const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
+    const releasedBefore = await relay(ctx, "deposit paid back by a light client", item.outboxId)
+    await release(ctx, "deposit paid back by a light client", item.outboxId, amount, releasedBefore)
+    const returned = await waitFor("the exact L1 refund send", 180_000, async () => {
+      const blocks = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
+      const matches = blocks.list.filter((block) => !existing.has(block.hash.toString()) &&
+        block.address.toString() === from && block.tokenStandard.toString() === ZNN_ZTS.toString() &&
+        BigInt(block.amount.toString()) === amount)
+      assert.ok(matches.length <= 1, "Multiple L1 sends matched the refund")
+      return matches[0]
+    })
+    const received = await ctx.zenon.prepareBlock(AccountBlockTemplate.receive(returned.hash), user)
+    await ctx.zenon.ledger.publishRawTransaction(received)
+    await waitFor("the confirmed L1 refund receive", 180_000, async () =>
+      (await ctx.zenon.ledger.getAccountBlockByHash(received.hash))?.confirmationDetail ?? undefined)
+    return { sendHash: returned.hash.toString(), receiveHash: received.hash.toString() }
+  }
+
+  // What every run's receipt has.
+  const receipt = async () => {
+    const { root, tip, clock } = await head()
+    return {
+      contract, codeHash, wasmBytes: wasm.length, chainId, inputGas: Number(INPUT_GAS),
+      dearestCall: Math.max(...[...calls, ...owned, ...relayed].map(({ gasUsed }) => gasUsed)),
+      root, tip, clock: clock.toString(), calls, owned, relayed,
+    }
+  }
+  return { contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, paidBack, receipt }
+}
+
+type Receipt = Awaited<ReturnType<Vault["receipt"]>>
+
+export async function saveReceipt<Whole extends Receipt>(path: string, title: string, receipt: Whole): Promise<void> {
+  await writeFile(path, `${JSON.stringify(receipt, null, 2)}\n`)
+  const { calls, owned, relayed } = receipt
+  console.log(title, JSON.stringify({ ...receipt, calls: calls.length, owned: owned.length, relayed: relayed.length }))
+}

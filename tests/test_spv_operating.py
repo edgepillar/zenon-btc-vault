@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import unittest
 
+from tests import signet_light_vault
+
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
@@ -102,6 +104,23 @@ class OperatingTests(unittest.TestCase):
         settled = {"kept": rules["kept"], "settled": funding}
         self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"], {**settled, "csvDelay": int(csv_delay)})
         self.assertEqual(LIGHT_REFUND["vault"]["rules"], settled)
+
+    def test_the_signet_run_has_the_rules_of_its_module(self):
+        source = (VAULT / "contract-light-client/src/signet.rs").read_text(encoding="utf-8")
+        rules, funding, refund = (
+            {name: int(value) for name, value in re.findall(r"^    (\w+): (\d+),$", body, re.M)}
+            for body in re.findall(r"^pub const (?:RULES|FUNDING|REFUND): \w+ = \w+ \{\n(.*?)^\};", source,
+                                   re.M | re.S))
+        csv_delay, = re.findall(r"^pub const CSV_DELAY: u16 = (\d+);$", source, re.M)
+        shown = lambda fields: ", ".join(f"{name}: {value}" for name, value in fields.items())  # noqa: E731
+        run = (VAULT / "light-signet.ts").read_text(encoding="utf-8")
+        for line in (
+                f"relayer: {{ {shown({name: rules[name] for name in ('depth', 'patience', 'steps')})} }},",
+                f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay} }},",
+                f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},"):
+            self.assertIn(line, run)
+        self.assertIn(f"export const KEPT = {rules['kept']}\n", (VAULT / "light-flow.ts").read_text(encoding="utf-8"))
+        self.assertEqual(int(csv_delay), signet_light_vault.CSV_DELAY)
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
         for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):

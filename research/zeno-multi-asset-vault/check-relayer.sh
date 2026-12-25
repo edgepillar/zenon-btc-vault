@@ -20,6 +20,8 @@ for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
 done
 cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
 cp "$spv/light-devnet.ts" "$devnet/flows/light-vault-devnet.ts"
+cp "$spv/light-signet.ts" "$devnet/flows/light-vault-signet.ts"
+cp "$spv/light-flow.ts" "$devnet/flows/"
 cp "$spv/light-relayer.ts" "$spv/light-relayer.test.ts" "$spv/light-relayer-service.ts" "$devnet/flows/"
 cp "$spv/light-owner.ts" "$spv/light-owner.test.ts" "$spv/light-deposit.ts" "$spv/light-refund.ts" "$devnet/flows/"
 # A test reads the configuration that this page shows.

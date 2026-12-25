@@ -67,6 +67,8 @@ fn genesis_checkpoints_match_rust_bitcoin() {
     for (network, ours) in [
         (bitcoin::Network::Bitcoin, Network::Bitcoin),
         (bitcoin::Network::Regtest, Network::Regtest),
+        #[cfg(feature = "signet")]
+        (bitcoin::Network::Signet, Network::Signet),
     ] {
         let block = genesis_block(network);
         let point = ChainPoint::genesis(ours);
