@@ -86,13 +86,16 @@ configuration for the vault above:
 }
 ```
 
-- **Its account.** Only this process may use it. Calls in chunks cost ZNN. Send
-  it to the account, and the service receives it by itself. One chunk needs the
-  plasma of 514 fused QSR at the lowest price. Others can push that price up,
-  and the relayer then pays it as far as its fused QSR goes. Fused QSR is not
-  spent, so fuse many times as much. With 5,000 QSR the calls land until the
-  price is above nine times the lowest one. Count only what you have fused
-  yourself, since others can fuse QSR for the account and take it back.
+- **Its account.** Only this process may use it. Calls in chunks cost ZNN for
+  each byte, on the devnet 0.00001. A usual day takes about 160 KB, which is 1.6
+  ZNN at that price, and the day after a week without calls 2.4 MB, which is 24.
+  Settlement's administrator can change the price. Send the ZNN to the account,
+  and the service receives it by itself. One chunk needs the plasma of 514 fused
+  QSR at the lowest price. Others can push that price up, and the relayer then
+  pays it as far as its fused QSR goes. Fused QSR is not spent, so fuse many
+  times as much. With 5,000 QSR the calls land until the price is above nine
+  times the lowest one. Count only what you have fused yourself, since others
+  can fuse QSR for the account and take it back.
 - **Its Bitcoin nodes.** Use at least two that find their peers in different
   ways. The relayer follows the heaviest chain that holds the vault's checkpoint
   and says which node differs.

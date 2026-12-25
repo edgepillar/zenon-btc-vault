@@ -34,6 +34,8 @@ from vault_evidence.spv_relayer import block_work
 
 VAULT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
 ANCESTORS = 10
+# The most bytes of a payload that Settlement takes in one send. It asks a price for each byte of a longer one.
+ONE_SEND = 8_192
 
 
 class Recorded:
@@ -119,8 +121,9 @@ class History(Relayed):
         if budget is not None:
             for relayer in self.relayers:
                 relayer.budget = {"limit": budget, "windowMs": 86_400_000, "spent": []}
-        # The checkpoint's moves, the successful calls, and when each call went out with how much gas.
-        self.moves, self.checked, self.presented, self.spent = 0, chain.start, [], []
+        # The checkpoint's moves, the successful calls, and when each call went out, with how much gas and how many bytes
+        # that Settlement took in chunks.
+        self.moves, self.checked, self.presented, self.spent, self.chunked = 0, chain.start, [], [], []
         # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
         self.pause, self.ended, self.recovered = pause, None, None
         self.at(0, self.next_block)
@@ -152,6 +155,7 @@ class History(Relayed):
         if receipt is None:
             return None
         self.spent.append((self.now, receipt["gasUsed"]))
+        self.chunked.append((self.now, len(proof) if len(proof) > ONE_SEND else 0))
         blocks = int.from_bytes(proof[:2], "big")
         assert len(proof) == 2 + blocks * COMPACT_HEADER_SIZE
         crosses = bool(self.public.changes(base + 1, base + blocks))
@@ -190,9 +194,9 @@ class History(Relayed):
             self.end()
 
 
-def busiest_day(spent):
-    """The most gas in any 24 hours."""
-    return max(sum(gas for when, gas in spent[at:] if when < start + 86_400) for at, (start, _) in enumerate(spent))
+def busiest_day(used):
+    """The most gas, or the most bytes, in any 24 hours."""
+    return max(sum(each for when, each in used[at:] if when < start + 86_400) for at, (start, _) in enumerate(used))
 
 
 def report(history):
@@ -207,7 +211,9 @@ def report(history):
           f"{sum(gas for *_, gas in calls) / 1e6 / days:.0f} M gas a day and "
           f"{busiest_day(history.spent) / 1e6:.0f} M on the busiest, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
-          f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
+          f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, "
+          f"{sum(size for _, size in history.chunked) / 1e3 / days:.0f} KB a day in chunks and "
+          f"{busiest_day(history.chunked) / 1e3:.0f} KB on the busiest, changes {changes}")
     if history.pause:
         print(f"MAINNET the checkpoint is in step {history.recovered / 86_400:.1f} days after the pause", flush=True)
     late = [gas for _, status, gas in calls if status != "SUCCESS"]
