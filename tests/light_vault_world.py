@@ -1,14 +1,14 @@
 """A random world for the vault that holds a light client: its relayer's decisions against the contract.
 
 The contract runs in an executor, where no call gets more than 2 million gas. `vault_evidence.light_relayer` decides
-from a node that lags now and then, and from a proven state that can lie some minutes behind. The relayer goes on as
-soon as a call is out, as `light-relayer.ts` does, and remembers what it has sent. In some worlds another relayer helps,
-which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the deposit and shows it
-whenever it leads, Settlement pauses, and strangers relay what they like. The forger may be paid only if, during the
-contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the miner
-gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block with a long
-coinbase. `vault_evidence.light_owner` decides when the deposit and the owner's refund go out, and the contract has to
-take them then. A seed always leads to the same world.
+from a node that lags now and then, and from a proven state that can lie some minutes behind. The loop around it is the
+relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
+worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
+deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. The forger may be paid
+only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
+the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
+with a long coinbase. `vault_evidence.light_owner` decides when the deposit and the owner's refund go out, and the
+contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
 
@@ -17,16 +17,25 @@ take them then. A seed always leads to the same world.
 
 import argparse
 from collections import deque
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
 from random import Random
+import subprocess
+import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from tests.spv_vault_world import OWNER, RELAYER, SECOND, STRANGER, Branch, Fixture, Vault, end
-from vault_evidence import light_owner
-from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, begin, decide, shared
+from tests.spv_vault_world import (
+    MOMENTUM, OWNER, RELAYER, SECOND, STRANGER, Branch, Fixture, Vault, end)
+from regtest import RegtestError
+from vault_evidence import light_owner, light_relayer
+from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, shared
 from vault_evidence.spv_evidence import final_evidence, hash256
 
 # The contract's rules on regtest. A refund waits for so many blocks and for the delay.
+LOOP = Path(__file__).with_name("light_relayer_loop.mjs")
 RULES = Rules(depth=20, patience=10, steps=4, margin=3)
 DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
@@ -62,6 +71,18 @@ class Node:
     def header(self, height):
         return self.chain.block(height).header
 
+    def call(self, method, *params):
+        """What Bitcoin Core's RPC answers to the relayer's decision."""
+        if method == "getblockcount":
+            return self.height
+        if method == "getblockhash":
+            return self.hash(params[0])[::-1].hex()
+        assert method == "getblockheader", method
+        height = self.chain.height_of(bytes.fromhex(params[0])[::-1])
+        if params[1:] == (False,):
+            return self.header(height).hex()
+        return {"chainwork": f"{self.chain.work(height):064x}"}
+
 
 class Shown:
     """What the proven state shows: a vault in an executor of its own, which gets every call some Momentums later."""
@@ -82,18 +103,29 @@ class Shown:
 
 
 class Relayer:
-    """The loop of `light-relayer.ts`, with a node and an account of its own. Settlement takes a call some Momentums
-    after it went out, and the relayer sees what it did once the proven state shows it."""
+    """An operator's relayer: `light-relayer.ts` in one process after another, with a node and an account of its own.
+    Settlement takes a call some Momentums after it went out, and the process hears what became of it once the proven
+    state shows it."""
 
     def __init__(self, world, account, interval, latency):
         self.world, self.account, self.interval, self.latency = world, account, interval, latency
-        self.lag, self.seen, self.up, self.gas = 0, 8, True, []
-        self.flying = deque()
-        self.start()
+        self.lag, self.seen, self.gas, self.alerts = 0, 8, [], set()
+        self.flying, self.sent, self.process = deque(), 0, None
 
     def start(self):
-        """A new process knows nothing of what the last one has sent."""
-        self.sent, self.last, self.due = None, 0, 0
+        options = {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
+                   "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
+        self.process = subprocess.Popen(["node", "--no-warnings", str(LOOP), json.dumps(options)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        # What this process has sent, what it has not heard of yet, and the time up to which it has run, in seconds.
+        self.own, self.untold = set(), deque()
+        self.steps, self.time = self.answers(self.process), MOMENTUM * self.world.now
+
+    def stop(self):
+        """It dies at any moment. A call that it has sent still arrives."""
+        if self.process is not None:
+            process, self.process = self.process, None
+            end(process)
 
     def look(self):
         """What its node has. The node falls behind now and then."""
@@ -102,33 +134,85 @@ class Relayer:
         self.seen = max(self.seen, self.world.public.tip - self.lag)
 
     def run(self):
+        """One Momentum."""
         world, now = self.world, self.world.now
-        while self.flying and self.flying[0][0] <= now:
-            action = self.flying.popleft()[1]
-            receipt = world.call(self.account, action.method, action.arguments)
+        while self.flying and self.flying[0][0] <= now and not world.pause:
+            _, number, method, arguments = self.flying.popleft()
+            receipt = world.call(self.account, method, arguments)
             self.gas.append(receipt["gasUsed"])
             # Also if somebody else was first with the same blocks.
             assert receipt["status"] == "SUCCESS", receipt
-        if not self.up or now < self.due:
-            return
-        if self.sent is not None and now > self.sent[2] + LOST + world.late:
-            self.sent = None
-        node, sent = Node(world.public, self.seen), None if self.sent is None else self.sent[:2]
-        if world.leaf(HEAD, proven=True) is None:
-            action = begin(RULES, now, self.last)
+            if number in self.own:
+                self.untold.append((now + world.late, {"id": number, **{key: receipt[key] for key in (
+                    "status", "abortCode", "gasUsed")}}))
+        while self.process is not None and self.time < MOMENTUM * (now + 1):
+            self.time = max(self.time, MOMENTUM * now) + next(self.steps)
+
+    def answers(self, process):
+        """Answers the questions of one process, and yields the seconds that each answer takes."""
+        while True:
+            line = process.stdout.readline()
+            assert line, "the relayer's loop ended"
+            asked = json.loads(line)
+            try:
+                answer = {"value": (yield from self.answer(**asked))}
+            except RegtestError as error:
+                answer = {"error": str(error)}
+            # The process first has to know the number of a call.
+            shown = []
+            while asked["op"] != "submit" and self.untold and self.untold[0][0] <= self.world.now:
+                shown.append(self.untold.popleft()[1])
+            process.stdin.write(json.dumps({**answer, "now": round(1_000 * self.time), "shown": shown}) + "\n")
+            process.stdin.flush()
+
+    def answer(self, op, **asked):
+        world = self.world
+        if op == "open":
+            yield 1
+            return world.now
+        if op == "read":
+            value = world.leaf(bytes.fromhex(asked["key"]), proven=True)
+            return None if value is None else value.hex()
+        if op == "decide":
+            yield 1
+            return self.decide(**asked)
+        if op == "submit":
+            if world.pause:
+                raise RegtestError("Settlement takes no calls")
+            arguments = b""
+            if asked["method"] == "relay":
+                parent, records = bytes.fromhex(asked["parent"]), bytes.fromhex(asked["records"])
+                arguments = asked["height"].to_bytes(4, "big") + parent + len(records).to_bytes(4, "big") + records
+            self.sent += 1
+            number = self.sent
+            self.own.add(number)
+            self.flying.append((world.now + self.latency, number, asked["method"], arguments))
+            while any(call[1] == number for call in self.flying):
+                yield MOMENTUM
+            return number
+        if op == "sleep":
+            yield asked["ms"] / 1_000
         else:
-            action = world.read(lambda client: decide(client, node, RULES, now, sent, self.last), proven=True)
-        if action.method:
-            world.note(f"the relayer decides to {action.kind}: {action.reason}")
-            self.flying.append((now + self.latency, action))
-            self.last, self.due = now, now + 1
-            if action.headers:
-                self.sent = action.height + len(action.headers), hash256(action.headers[-1]), now
-        else:
-            assert action.kind in ("wait", "behind"), action
-            # It looks again after its interval, or when the clock needs an input.
-            due = now + self.interval
-            self.due = max(now + 1, min(due, action.wake_at or due))
+            assert op == "alert", op
+            self.alerts.add(asked["key"])
+            world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
+        return None
+
+    def decide(self, values, momentum, last, sent=None, cap=None):
+        """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
+        arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", RULES.depth,
+                     "--patience", RULES.patience, "--steps", RULES.steps, "--margin", RULES.margin, "--last", last]
+        arguments += [] if sent is None else ["--sent", *sent]
+        arguments += [] if cap is None else ["--cap", cap]
+        asked = StringIO(json.dumps({"momentum": momentum, "values": values}))
+        node = Node(self.world.public, self.seen)
+        with patch.object(sys, "argv", list(map(str, arguments))), patch.object(sys, "stdin", asked), \
+                patch.object(light_relayer, "BitcoinRPC", lambda *_: node), redirect_stdout(StringIO()) as printed:
+            light_relayer.main()
+        answer = json.loads(printed.getvalue())
+        if answer.get("method"):
+            self.world.note(f"the relayer decides to {answer['kind']}: {answer['reason']}")
+        return answer
 
 
 def lengthened(refund, length):
@@ -183,9 +267,9 @@ class World:
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2))
         # The guarantee rests on the one relayer that is always up.
         self.helper = Relayer(self, SECOND, 4, 1) if self.random.random() < 0.3 else None
-        self.pause, self.pauses, self.forged, self.behind = 0, 0, False, 0
-        # For how long the contract has followed a lighter chain than the node's, and what is enough for the relayer.
-        self.astray, self.enough = 0, 0
+        self.pause, self.pauses, self.forged = 0, 0, False
+        # For how long the contract has been off the node's chain, by how, and what is enough for the relayer.
+        self.off = {}
         # The client's clock whenever the relayer's node had a heavier chain than the miner, and when that lead began.
         self.ahead, self.led = [], None
         self.longest, self.running, self.mining = 0, 0, True
@@ -298,7 +382,7 @@ class World:
                 self.forged = True
                 # The relayer sees the public chain lead in its next round, and hands it over from the fork on. It can
                 # do nothing about a lead that ends before.
-                needs = self.late + self.relayer.interval + self.relayer.latency * (
+                needs = self.late + self.relayer.interval + (self.relayer.latency + 1) * (
                     2 + (branch.tip - height + 8) // RULES.steps)
                 late = [(client.clock - clock, clock - led) for clock, led in self.ahead
                         if client.clock - clock < DELAY and clock - led > needs]
@@ -322,11 +406,15 @@ class World:
     def relay(self):
         """The relayers' calls arrive, and their rounds begin."""
         if self.helper is not None:
-            if self.random.random() < (1 / 300 if self.helper.up else 1 / 100):
-                self.helper.up = not self.helper.up
-                self.note(f"the second relayer is {'up' if self.helper.up else 'down'}")
-                self.helper.start()
+            running = self.helper.process is not None
+            if self.random.random() < (1 / 300 if running else 1 / 100):
+                self.note(f"the second relayer is {'down' if running else 'up'}")
+                (self.helper.stop if running else self.helper.start)()
             self.helper.run()
+        if self.relayer.process is None or self.random.random() < 1 / 1_000:
+            self.note("the relayer starts")
+            self.relayer.stop()
+            self.relayer.start()
         self.relayer.run()
 
     def stranger(self):
@@ -349,7 +437,9 @@ class World:
         if self.pause:
             self.pause -= 1
         elif attack and random.random() < 1 / 900:
-            self.pause, self.pauses = random.randint(20, 200), self.pauses + 1
+            # A long one leaves the relayer many pieces to hand over.
+            self.pause = random.randint(20, 200) if random.random() < 0.7 else random.randint(600, 1_800)
+            self.pauses += 1
             self.note(f"Settlement pauses for {self.pause}")
         client = self.vault.client()
         if self.private is None or self.seen > self.private.tip:
@@ -359,10 +449,10 @@ class World:
             self.ahead.append((clock, self.led))
         else:
             self.led = None
+        self.relay()
         if self.pause:
             self.running = 0
             return
-        self.relay()
         if attack and not self.forged:
             if random.random() < 0.02:
                 self.stranger()
@@ -370,29 +460,25 @@ class World:
         self.check()
 
     def check(self):
-        """While Settlement runs, the contract stays on another chain than the node's, if that has more work, for no
-        longer than the relayer needs, and it falls no further behind. Its clock never stands."""
+        """While Settlement runs, the contract is on a lighter chain than the node's, or more than an input's blocks
+        behind, for no longer than the relayer needs. Its clock never stands."""
         client = self.vault.client()
         self.running += 1
-        if self.seen > client.tip.height and not self.public.holds(client.tip.hash, client.tip.height):
-            if self.astray == 0:
+        # Either way it takes the relayer one piece after another.
+        for name, off in (("on a lighter chain", not self.public.holds(client.tip.hash, client.tip.height) and
+                           self.seen > client.tip.height),
+                          ("behind", self.seen > client.tip.height + RULES.steps)):
+            if not off:
+                self.off.pop(name, None)
+                continue
+            if name not in self.off:
                 place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
                 pieces = 1 + (self.seen - place.height) // RULES.steps
-                self.enough = self.late + self.relayer.interval + (self.relayer.latency + 1) * (2 + pieces)
-            self.astray += 1
-            assert self.astray <= self.enough, f"{self.astray} Momentums on a lighter chain"
-        else:
-            self.astray = 0
-        assert self.running <= RULES.patience or self.now - client.last <= RULES.patience, "The client's clock stands"
-        if self.seen > client.tip.height + RULES.steps:
-            self.behind += 1
-            self.longest = max(self.longest, self.behind)
-            # A backlog after a pause goes in pieces.
-            backlog = (self.public.tip - client.tip.height) // RULES.steps + 8
-            allowed = self.late + self.relayer.interval + (self.relayer.latency + 1) * (3 + backlog)
-            assert self.behind <= allowed, f"{self.behind} Momentums behind"
-        else:
-            self.behind = 0
+                self.off[name] = 0, self.late + self.relayer.interval + (self.relayer.latency + 1) * (2 + pieces)
+            momentums, enough = self.off[name]
+            assert momentums < enough, f"{momentums + 1} Momentums {name}"
+            self.off[name] = momentums + 1, enough
+            self.longest = max(self.longest, momentums + 1)
 
     def play(self, momentums):
         self.register()
@@ -434,6 +520,8 @@ class World:
         raise AssertionError("The owner was never paid")
 
     def close(self):
+        for relayer in filter(None, (self.relayer, self.helper)):
+            relayer.stop()
         end(self.vault.process)
         if self.shown is not None:
             end(self.shown.vault.process)
@@ -456,6 +544,8 @@ def main():
             raise SystemExit(f"seed {seed}, a miner with {world.share} of the hashrate: {error}")
         finally:
             world.close()
+        # Nothing else than a pause or a private branch asks for its operator.
+        assert world.relayer.alerts <= {"behind", *["failed"] * bool(world.pauses)}, world.relayer.alerts
         days = world.now / 8_640
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"
@@ -465,7 +555,7 @@ def main():
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas) / 1e6:.2f} M at most, "
               f"{0 if helper is None else len(helper.gas)} calls of another, "
-              f"behind for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
+              f"off the node's chain for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
               f"{sum(held and not settled for held, settled in world.refunds)} too early, "
               f"{world.pieces} pieces of a coinbase", flush=True)
 
