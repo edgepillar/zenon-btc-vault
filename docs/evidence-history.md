@@ -748,6 +748,11 @@ whose relayer ran as a process of its own.
 [2026-12-24 light vault devnet manifest](manifests/evidence-archive-manifest-2026-12-24-light-vault-devnet.json) ·
 [2026-12-24 light vault devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-vault-devnet)
 
+On 2026-12-25 a fifty-ninth added the log of the devnet run in which the
+depositor's own programs registered the deposit and got it back.
+[2026-12-25 light vault owner manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-owner.json) ·
+[2026-12-25 light vault owner checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-owner)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

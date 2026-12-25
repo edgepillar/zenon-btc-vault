@@ -10,7 +10,9 @@ The vault is a research prototype without an independent audit. Its programs
 have run on isolated devnets with regtest coins. Do not put real funds into it.
 It needs a domain that lets an input use 100 million gas, as on Zeno's devnet
 today. The domains with validity proofs that Zeno plans for its mainnet
-[allow far less](registrar-spv.md#a-domain-with-validity-proofs).
+[allow far less](registrar-spv.md#a-domain-with-validity-proofs). The
+[vault on a light client](contract-light-client/README.md) fits there, and its
+page says how to run it.
 
 ## Who runs what
 

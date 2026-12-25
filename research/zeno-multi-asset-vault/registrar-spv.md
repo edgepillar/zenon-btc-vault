@@ -974,11 +974,10 @@ once a tick had moved the root. So after a piece that needs too much gas the
 relayer sends half as many blocks, and a tick before a single one.
 
 The gas is what the new table's starting values give. They are not final, no
-release has them, and nobody has proved such a call. On 24 December 2026 the
-contract [ran on the devnet](spv-devnet-runs.md#the-vault-on-a-light-client)
-with [`light-relayer-service.ts`](light-relayer-service.ts) as its relayer,
-through a heavier branch that confirmed the refund again. It is a prototype that
-nobody has audited.
+release has them, and nobody has proved such a call. The contract has
+[run on the devnet](spv-devnet-runs.md#the-vault-on-a-light-client) with its
+relayer and its depositor's programs, through a heavier branch that confirmed
+the refund again. It is a prototype that nobody has audited.
 
 ## Measured cost
 
