@@ -1887,12 +1887,14 @@ the checkpoint depth of 576 blocks and the delay of an hour that
 [Racing the delays](#racing-the-delays) prices. It follows the 22,300 blocks for
 198 million gas a day, over chains of up to 639 headers and for up to 34 million
 gas in one call. After a week without calls it is in step again 1.1 days later,
-over chains of up to 1,643 headers and for up to 84 million gas. A week of
-blocks also runs with a second relayer. When neither knows of the other, 25
-calls take the place of 16, because nine come too late. When the second one
-stands by for 60 Momentums, it makes none. The same job plays them all. Seven
-rules for the difficulty in the contract and its verifier were broken, and the
-run noticed each.
+over chains of up to 1,643 headers and for up to 84 million gas in one call and
+2.8 billion on the first day. The relayer has the budget of the
+[page for operators](spv-operating.md#the-relayer), which has to last for that.
+A week of blocks also runs with a second relayer. When neither knows of the
+other, 25 calls take the place of 16, because nine come too late. When the
+second one stands by for 60 Momentums, it makes none. The same job plays them
+all. Seven rules for the difficulty in the contract and its verifier were
+broken, and the run noticed each.
 
 The headers are in the
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive).
