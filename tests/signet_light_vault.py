@@ -136,12 +136,13 @@ class Depositor:
             self._output(self.cooperative_key, test_wif(self._secrets[1])), wait=True)
         return {"txid": refund, "sent": sent is not None, "amount": back}
 
-    def sweep(self, txid):
-        """Brings the bitcoin back through the key path, unless something has spent it."""
+    def sweep(self, txid, feerate=FEERATE):
+        """Brings the bitcoin back through the key path, unless something has spent it. The vault's recipient is the
+        pilot's own address, so this is the payout too, which must not wait for its block."""
         coin = self.rpc.call("gettxout", txid, 0)
         if coin is None:
             return {"txid": None}
-        back = int(coin["value"] * 10**8) - ceil(111 * FEERATE)
+        back = int(coin["value"] * 10**8) - ceil(111 * feerate)
         return {"txid": self._send([{"txid": txid, "vout": 0}], [{self.purse.address: f"{back / 10**8:.8f}"}],
                                    self._output(test_wif(self._secrets[0]), self.refund_key))}
 
@@ -165,6 +166,8 @@ def main():
             each.add_argument("txid", help="the payment")
         if name == "refund":
             each.add_argument("amount", type=int)
+        if name == "sweep":
+            each.add_argument("--feerate", type=float, default=FEERATE, help="sats for a virtual byte")
     args = parser.parse_args()
     key = os.environ.pop("LANE_A_SIGNET_FUNDING", "")
     try:
@@ -177,7 +180,7 @@ def main():
             depositor = Depositor(BitcoinRPC(args.rpc_port, args.cookie), key, args.contract)
             answer = {"terms": lambda: depositor.terms(), "pay": lambda: depositor.pay(args.outputs),
                       "refund": lambda: depositor.refund(args.txid, args.amount),
-                      "sweep": lambda: depositor.sweep(args.txid)}[args.command]()
+                      "sweep": lambda: depositor.sweep(args.txid, args.feerate)}[args.command]()
     except (RegtestError, OSError) as error:
         parser.exit(1, f"The Signet side failed: {error}\n")
     print(json.dumps(answer))

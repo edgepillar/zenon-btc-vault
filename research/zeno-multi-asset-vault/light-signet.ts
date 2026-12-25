@@ -38,6 +38,8 @@ const RULES = {
 }
 // How many blocks the payout has to have for itself.
 const PAYOUT_BLOCKS = 3
+// Sats for a virtual byte, more than for the payment, since the payout has to confirm before a refund could.
+const PAYOUT_FEERATE = "0.4"
 const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, lost: 180, storageAlert: 16_384, gasPerDay: 500_000_000 }
 const STORAGE = 131_072n
 const LOOK_MS = 15_000
@@ -127,7 +129,7 @@ async function lightSignet(ctx: Ctx) {
     const paidOut = async () => {
       const released = await runRelease("release.json", { ...deposit, txid }, PAYOUT_BLOCKS)
       assert.deepEqual([released.ended, released.steps.at(-1)], [0, "release"])
-      const payout = await bitcoin<{ txid: string }>("sweep", txid)
+      const payout = await bitcoin<{ txid: string }>("sweep", txid, "--feerate", PAYOUT_FEERATE)
       console.log("LIGHT_SIGNET_PAYOUT", JSON.stringify({ ...payout, ...released.payout }))
       const height = await waitFor("the payout's block", 90 * 60_000, async () => await heightOf(payout.txid))
       assert.ok(height < (released.payout?.before ?? 0), "A refund could have come first")
