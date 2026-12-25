@@ -375,9 +375,9 @@ jobs:
           # The contract and the relayer again with mainnet's rules and blocks.
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
             "$work" "$headers" "$first" 1:400 8:2500 48:2000:1008 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
-          # The same with the deep checkpoint that registrar-spv.md prices for a mainnet deployment.
+          # The same with the deep checkpoint and the budget that spv-operating.md gives for a mainnet deployment.
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
-            --depth 576 --delay 360 --life 720 "$work" "$headers" "$first" 48:3000:1008 "48:$((number - 1845))" \
+            --page "$work" "$headers" "$first" 48:3000:1008 "48:$((number - 1845))" \
             2>&1 | tee -a "$work/history.log"
           # And a week beside a second relayer, which stands by for the first in the second run.
           for standby in 0 60; do

@@ -72,7 +72,7 @@ configuration for the vault above:
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
   "refresh": 48, "intervalMs": 60000, "lagAlert": 3, "plasmaLimit": "92100000",
-  "budget": { "gasPerDay": 400000000, "state": "/var/lib/spv-relayer/first/budget.json" },
+  "budget": { "gasPerDay": 3000000000, "state": "/var/lib/spv-relayer/first/budget.json" },
   "alert": [
     "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/first/webhook.json"
   ],
@@ -100,8 +100,12 @@ configuration for the vault above:
   nobody settles the domain, and answers in time. Its configuration has to name
   a pillar that does not settle this domain, or it halts at the first batch that
   was cut otherwise.
-- **Its budget** bounds what a day may cost, about 200 million gas at a depth of
-  576 blocks. A spent budget never holds back an answer to a foreign chain.
+- **Its budget** bounds what a day may cost. At a depth of 576 blocks a usual
+  day takes about 200 million gas, but the day after a week without calls 2.8
+  billion, since every call then carries up to 1,643 headers. A smaller budget
+  does not save that gas: with one billion a day the checkpoint is in step after
+  3.5 days instead of 1.1, and with 400 million never, while each call stays as
+  long. A spent budget never holds back an answer to a foreign chain.
 - **A sign of life.** Every alert comes from this machine, so if it or its
   network is down, none does. The service therefore runs `heartbeat` after it
   has read the vault, here at most every five minutes. Let a monitor elsewhere
@@ -122,7 +126,7 @@ An alert is posted once when it begins and once when it ends.
 | `behind` | The vault has seen a chain at least as heavy as the node's | Act within the checkpoint delay. See whether your nodes are up to date. If they are, somebody shows the vault a private branch, and every relayer has to stay up until the public chain outweighs it |
 | `disconnected` | No node's chain holds the vault's checkpoint | Compare the checkpoint with other nodes. If yours are wrong, repair them. If the vault is, its checkpoint is on another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
-| `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
+| `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay`, above all after a pause |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can |
 | `quota` | The next call needs more quota than the vault has | Buy quota now. Until then the relayer only shows its chain, and the checkpoint soon stands still |
 | `paused` | Settlement does not take calls, or none in chunks | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
