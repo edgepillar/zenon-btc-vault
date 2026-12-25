@@ -33,7 +33,9 @@ up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
 proofs and decides what a relayer sends.
 
 The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
-[mainnet's](src/mainnet.rs), with a real block as the client's root.
+[mainnet's](src/mainnet.rs), with a real block as the client's root. The feature
+`signet` has [short ones](src/signet.rs) for a test on the public Signet, where
+anybody can forge blocks.
 
 ## What has to hold
 
@@ -41,7 +43,8 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
    for byte, as the same client beside it, and starts from the pinned block.
    - Code: `relay`, `tick`, `client`, `get`, `save`.
    - Tests: `the_contract_runs_the_client_in_random_worlds`,
-     `the_contract_follows_mainnet`, `the_root_is_regtests_genesis_block`.
+     `the_contract_follows_mainnet`, `the_contract_follows_signet`,
+     `the_root_is_regtests_genesis_block`.
 2. **A deposit needs its output.** Bitcoin must have settled an output that
    commits to the caller, the asset, the amount and the recipient. Each output
    takes one deposit.
@@ -105,7 +108,8 @@ held for the blocks from height 959,144 on
    follow from them. `CSV_DELAY` says how many blocks after the funding its
    depositor can take the bitcoin back alone. The deposit takes about 180 of
    them with these rules, and the payout has to confirm in the rest. So it is
-   1,008 there, a week.
+   1,008 there, a week. The module does not build with rules that contradict each
+   other, such as a root that settles sooner than a refund.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
    [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches

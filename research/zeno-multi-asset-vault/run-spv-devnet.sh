@@ -21,10 +21,12 @@ case "${2:-spv}" in
   signet) flow=light-vault-signet module=btc_vault_light_signet limit=270m ;;
   *) exit 64 ;;
 esac
+# The modules of the vault on a light client come from one crate.
+crate="${module%_signet}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
-artifact="$work/sdk/examples/$module/artifacts/$module"
+artifact="$work/sdk/examples/$crate/artifacts/$module"
 test -s "$artifact.wasm"
 test -s "$work/devnet/flows/$flow.ts"
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
