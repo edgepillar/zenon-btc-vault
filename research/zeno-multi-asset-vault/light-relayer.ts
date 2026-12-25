@@ -158,6 +158,8 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       await set("unsettled", unsettled)
       await set("refused", refused)
       refused = undefined
+      // What fails from here on, the decision does not know yet.
+      const heard = failures
       const decision = await decided(io, view, last, sent, cap)
       const blocks = decision.records.length / RECORD_DIGITS
       const spent = spentGas(budget, now())
@@ -169,13 +171,15 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       for (const [key, message] of nodes) await set(key, message)
       if (decision.method !== null && closed !== undefined) {
         if (closed.until !== undefined) pause = Math.min(pause, Math.max(0, Number(closed.until - view.momentum) * MOMENTUM_MS))
+      } else if (decision.method !== null && !withheld && heard < failures) {
+        // Its blocks may follow some that have failed meanwhile, so the next round decides again.
+        pause = 0
       } else if (decision.method !== null && !withheld) {
         const { gas } = await io.submit(decision)
         last = view.momentum
-        if (decision.height !== null && decision.last !== null) {
+        if (decision.height !== null && decision.last !== null && heard === failures) {
           sent = { height: decision.height + blocks, hash: decision.last, at: view.momentum }
         }
-        const heard = failures
         // The block goes right after its tick, before the root has more steps to make.
         if (cap === 0 && blocks === 0) {
           left -= 1

@@ -27,13 +27,14 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; during?(round: number): void
+    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>
   } = {},
 ) {
   const events: string[] = []
   const known: { last: bigint; sent: Sent | undefined; cap: number | undefined }[] = []
   const budget: GasBudget = { limit: options.limit ?? 1_000, windowMs: 1_000_000, spent: [] }
   let momentum = 100n
+  let calls = 0
   const io: LightIO = {
     open: async () => {
       momentum += 10n
@@ -54,6 +55,8 @@ async function rounds(
     submit: async (sending) => {
       events.push(sending.method === "tick" ? "tick" : `${sending.kind} from ${sending.height}`)
       const outcome = options.outcomes?.shift() ?? 100
+      calls += 1
+      await options.submitting?.(calls)
       return { gas: outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome) }
     },
     sleep: async (ms) => { events.push(`sleep ${ms}`) },
@@ -150,6 +153,28 @@ test("what went out before it heard of a failure goes again without an alert", a
   assert.deepEqual(known.map(({ cap }) => cap), [undefined, undefined, undefined, 2, 2, 2])
   assert.ok(!events.includes("raised refused"))
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [9, 5, 7])
+})
+
+test("a failure that it hears of on the way to the next call is no second one", async () => {
+  // The first call fails while the second one, which rests on it, is decided or goes out.
+  for (const when of ["during", "submitting"] as const) {
+    let fail: (error: Error) => void = () => undefined
+    const first = new Promise<number>((_, reject) => { fail = reject })
+    const strike = async (number: number) => {
+      if (number !== 2) return
+      fail(new RevertedCall("relay", "OUT_OF_GAS", 0, 9))
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    const { events, known } = await rounds(
+      [piece("follow", 30, 34), piece("follow", 34, 38), decision("wait"), piece("follow", 30, 32), decision("wait")],
+      { outcomes: [first, ...(when === "submitting" ? [new RevertedCall("relay", "REVERT", 2, 5)] : [])], [when]: strike },
+    )
+    assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
+      ["follow from 30", ...(when === "submitting" ? ["follow from 34"] : []), "follow from 30"], when)
+    // It does not take the second call's blocks for sent, and sends less.
+    assert.deepEqual(known.map(({ sent, cap }) => [sent?.height, cap]),
+      [[undefined, undefined], [34, undefined], [undefined, 2], [undefined, 2], [32, 2]], when)
+  }
 })
 
 test("a block that does not fit gets more ticks before it, and in the end an alert", async () => {
