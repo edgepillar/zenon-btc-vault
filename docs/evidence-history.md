@@ -758,6 +758,11 @@ blocks up to that day.
 [2026-12-25 light vault mainnet manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-mainnet.json) ·
 [2026-12-25 light vault mainnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-mainnet)
 
+A sixty-first added the log of the devnet run with the module that takes known
+blocks as a `tick`.
+[2026-12-25 light vault known blocks manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-known.json) ·
+[2026-12-25 light vault known blocks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-known)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

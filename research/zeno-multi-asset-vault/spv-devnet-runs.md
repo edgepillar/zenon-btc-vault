@@ -15,7 +15,18 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run at `dc0c3dd` passed on 25 December 2026 in 55 minutes once the
+The latest run at `4403570` passed on 25 December 2026 in 58 minutes once the
+devnet was up. It deployed a module of 50,646 bytes with code hash `089a53be…`,
+in which a `relay` of blocks that the client has already is a `tick`. The flow
+handed such a block over from another account, and the contract took it with
+821,955 gas. Everything else went as in the run before. The relayer made 45
+calls, all of them successful, with 36,549,041 gas and 1,179,580 for the
+dearest, and raised no alert. The depositor's programs registered the deposit
+with 745,643 gas and got it back with 749,131.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51718895659/job/159880517572)
+
+The run before, at `dc0c3dd`, passed on the same day in 55 minutes once the
 devnet was up. It deployed a module of 50,638 bytes with code hash `7b2bab8f…`,
 which takes a long coinbase in pieces. The depositor's own programs made the
 calls that move its deposit. [`light-deposit.ts`](light-deposit.ts) said what to
@@ -29,8 +40,7 @@ a second refund. The relayer was killed and started again as in the first run.
 It made 45 calls, all of them successful, with 36,280,687 gas and 1,179,512 for
 the dearest, and raised no alert. The two programs' calls took 745,640 and
 749,128 gas, and the authorization 439,712, which is again what the contract's
-tests measure for it. [`light-devnet-receipt.json`](light-devnet-receipt.json)
-has every call.
+tests measure for it.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51699930968/job/159818636319)
 
 The first run that passed, at `8448471`, which the tag
@@ -61,7 +71,7 @@ the second the flow decided for the relayer itself and sent an input every few
 Momentums, while the devnet settled about a batch a minute. Its backlog grew,
 and a register waited longer for its batch than the flow allowed. The relayer
 now sends an input only when the client's clock would stand, and the flow waits
-longer for a batch. Two more failed before the latest one. In one the
+longer for a batch. Two more failed before the one at `dc0c3dd`. In one the
 depositor's programs did their work, but the flow then followed the refund's
 receipt with a tool that has to see it from the start. In the other the devnet's
 own start stood still.
