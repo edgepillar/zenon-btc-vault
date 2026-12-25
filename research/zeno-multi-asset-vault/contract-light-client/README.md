@@ -10,7 +10,8 @@ It is a prototype that nobody has audited. The
 [design note](../registrar-spv.md#a-vault-that-holds-a-light-client) has the
 costs and compares it with the vault in [`contract-spv`](../contract-spv). It
 has [run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client) with
-the relayer below.
+the programs below, and its client has followed the
+[public Signet](../spv-devnet-runs.md#on-the-public-signet).
 
 ## Its calls
 

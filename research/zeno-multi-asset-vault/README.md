@@ -185,7 +185,7 @@ through to the refund received on L1. This contract and its evidence stay as
 they are.
 
 A [second version](contract-light-client/README.md) holds a Bitcoin light
-client in its own storage. Five calls take the place of sixteen, and all of them
+client in its own storage. Six calls take the place of sixteen, and all of them
 [fit](registrar-spv.md#a-vault-that-holds-a-light-client) the smaller inputs
 that Zeno plans for its mainnet. It is a prototype.
 
