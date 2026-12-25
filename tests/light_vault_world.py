@@ -217,6 +217,8 @@ class Owner(Program):
         self.way, self.node, self.held = way, node, held
         self.key = light_owner.vault_key(world.vault.txid, 0).hex()
         self.calls, self.last, self.paid = [], None, False
+        # Where the client's root was when the program last decided.
+        self.root = None
 
     def start(self):
         self.begin("owner", {"key": self.key, "intervalMs": 1_000 * MOMENTUM * 3})
@@ -235,6 +237,7 @@ class Owner(Program):
             return self.proven(asked["key"])
         if op == "decide":
             yield 1
+            self.root = world.vault.client().root.height
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
                             agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32)))
@@ -261,10 +264,12 @@ class Owner(Program):
         receipt = world.call(OWNER, step["method"], arguments, proof, **more)
         self.calls.append((step["method"], receipt["status"], receipt["abortCode"]))
         if receipt["status"] != "SUCCESS":
-            # The state that it has read lies behind. The client follows another chain now, or a process that has been
-            # killed has already made the call.
+            # The state that it has read lies behind. The client follows another chain now, or its root has passed the
+            # proven block on the way, or a process that has been killed has already made the call.
             again = (CLOSED, MISSING_PIECE) if self.starts > 1 else ()
-            assert world.late and receipt["abortCode"] in (BITCOIN, TOO_EARLY, *again), receipt
+            moved = world.vault.client().root.height != self.root
+            assert world.late or moved and receipt["abortCode"] == BITCOIN, receipt
+            assert receipt["abortCode"] in (BITCOIN, TOO_EARLY, *again), receipt
         elif step["method"] == "refund":
             assert len(receipt["outbox"]) == 1, receipt
             self.paid = True
