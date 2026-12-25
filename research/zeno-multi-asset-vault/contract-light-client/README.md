@@ -92,7 +92,9 @@ mainnet's own blocks with the [configuration below](#running-a-relayer). The
 relayer comes when the client is four days behind, is down for two days, and
 finds Settlement closed for a week. Each time the client has to be level with
 the network within three hours. Its clock may not stand after that, and the
-operator hears of the pause and of nothing else.
+operator hears of the pause and of nothing else. On 25 December 2026 that also
+held for the blocks from height 959,144 on
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
 

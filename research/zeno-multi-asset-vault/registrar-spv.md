@@ -1890,6 +1890,9 @@ gas in one call. After a week without calls it is in step again 1.1 days later,
 over chains of up to 1,643 headers and for up to 84 million gas in one call and
 2.8 billion on the first day. The relayer has the budget of the
 [page for operators](spv-operating.md#the-relayer), which has to last for that.
+On 25 December 2026 it also lasted from height 959,144 up to that day's tip,
+with 191 million gas a day, and 2.8 billion on the day after the week
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987736911)).
 A week of blocks also runs with a second relayer. When neither knows of the
 other, 25 calls take the place of 16, because nine come too late. When the
 second one stands by for 60 Momentums, it makes none. The same job plays them
