@@ -183,10 +183,20 @@ fn a_refused_stretch_changes_nothing() {
     assert_eq!(refused, Err(Refusal::Headers(expected)));
     assert_eq!((client.store().blocks(), client.tip().height), (0, 0));
     relay(&mut client, &blocks[..3], after(0)).unwrap();
-    let again = relay(&mut client, &blocks[1..3], after(0));
-    assert_eq!(again, Err(Refusal::NothingNew));
-    let empty = client.relay(0, &genesis.hash, &[], after(0));
-    assert_eq!(empty, Err(Refusal::NothingNew));
+}
+
+#[test]
+fn known_blocks_only_keep_the_clock_running() {
+    let mut random = Random::new(5);
+    let (mut client, genesis) = client();
+    let blocks = branch(&genesis, 3, &mut random);
+    relay(&mut client, &blocks, after(0)).unwrap();
+    assert_eq!(client.deep_for(3, 1), Some(Depth::For(0)));
+    relay(&mut client, &blocks[1..], after(4)).unwrap();
+    assert_eq!(client.deep_for(3, 1), Some(Depth::For(4)));
+    client.relay(0, &genesis.hash, &[], after(7)).unwrap();
+    assert_eq!(client.deep_for(3, 1), Some(Depth::For(7)));
+    assert_eq!((client.store().blocks(), client.tip().height), (3, 3));
 }
 
 /// Mainnet's blocks around the retarget of 3 July 2021, when the difficulty

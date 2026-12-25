@@ -82,8 +82,6 @@ mod vault {
         TimeTooNew = 4,
         /// A header's version is below 4.
         VersionTooOld = 5,
-        /// The client knows all of the headers.
-        NothingNew = 6,
         /// The block is not deep enough, or not for long enough.
         TooEarly = 7,
         /// The deposit, recipient program or caller cannot make a vault.
@@ -119,7 +117,6 @@ mod vault {
                 Refusal::TimeTooOld => VaultError::TimeTooOld,
                 Refusal::TimeTooNew => VaultError::TimeTooNew,
                 Refusal::VersionTooOld => VaultError::VersionTooOld,
-                Refusal::NothingNew => VaultError::NothingNew,
             }
         }
     }
@@ -230,7 +227,8 @@ mod vault {
     }
 
     /// Takes the compact records of headers that follow the block `parent` at
-    /// `height`, on whichever branch. Anyone may call it.
+    /// `height`, on whichever branch. If the client knows all of them, this is a
+    /// `tick`. Anyone may call it.
     #[method]
     pub fn relay(
         ctx: &mut Ctx,

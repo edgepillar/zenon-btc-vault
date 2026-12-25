@@ -118,12 +118,8 @@ impl Model {
             }
             times.push(block.time);
         }
-        let old = self.accepted.len();
         self.accepted
             .extend(blocks.iter().map(|block| (block.hash, *block)));
-        if self.accepted.len() == old {
-            return Err(Refusal::NothingNew);
-        }
         let tip = blocks.last().unwrap();
         if tip.height as usize >= self.best.len() {
             self.best = self.chain(&tip.hash);
@@ -291,5 +287,5 @@ fn the_client_agrees_with_a_plain_model() {
     let least = worlds as usize;
     assert!(seen.accepted > least && seen.reorganized > least / 2);
     assert!(seen.settled > least && seen.pruned > least / 20);
-    assert_eq!(seen.refused.len(), 6, "every refusal");
+    assert_eq!(seen.refused.len(), 5, "every refusal");
 }
