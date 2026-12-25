@@ -255,8 +255,10 @@ async function lightVault(ctx: Ctx) {
     vault: { contract, interface: `${artifact}.interface.json` },
     repository: repo, bitcoin: { rpcPort: bitcoin.port, cookie: bitcoin.cookie }, plasmaLimit: INPUT_GAS.toString(),
   }
+  // The first of its Bitcoin nodes does not answer, so the relayer follows the second one and says so to its operator.
   const config = await file("relayer.json", JSON.stringify({
-    ...common, bitcoin: [common.bitcoin], key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...RELAYER,
+    ...common, bitcoin: [{ ...common.bitcoin, rpcPort: 1 }, common.bitcoin],
+    key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...RELAYER,
     budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(files, "budget.json") },
     alert: ["sh", "-c", 'cat >> "$1"', "sh", alerts],
   } satisfies LightServiceConfig))
@@ -410,7 +412,9 @@ async function lightVault(ctx: Ctx) {
     running = undefined
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
     const raised = (await readFile(alerts, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
-    assert.deepEqual(raised.filter(({ key }) => key !== "failed"), [])
+    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed"])
+    // The relayer's second process says it again, and it stays so.
+    assert.deepEqual(raised.filter(({ key }) => key === "node-1-failed").map(({ state }) => state), ["raised", "raised"])
     assert.ok(relayed.every(({ status }) => status === "SUCCESS"))
     // The root follows, and of the blocks that it has passed every eighth keeps its hash.
     const last = await head()
