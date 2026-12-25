@@ -63,14 +63,14 @@ test("the contract's page shows a configuration of each program", async () => {
 
 test("a deposit names its module, network and terms", () => {
   const { deposit, vault } = DEPOSIT
-  const paid = { ...DEPOSIT, deposit: { ...deposit, txid: "cc".repeat(32) } }
+  const paid = { ...DEPOSIT, deposit: { ...deposit, txid: "cc".repeat(32), authorize: true } }
   assert.deepEqual(parseDepositConfig(JSON.stringify(paid)), paid)
   for (const change of [
     { vault: { ...vault, codeHash: "01" } }, { network: "" },
     // Without the module's CSV delay the bitcoin would go into an output that the vault does not take.
     ...[undefined, 0, 65_536].map((csvDelay) => ({ vault: { ...vault, rules: { ...vault.rules, csvDelay } } })),
     ...[
-      { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { refundKey: deposit.cooperativeKey }, { txid: "cc" },
+      { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { refundKey: deposit.cooperativeKey }, { txid: "cc" }, { authorize: "yes" },
     ].map((part) => ({ deposit: { ...deposit, ...part } })),
   ]) {
     assert.throws(() => parseDepositConfig(JSON.stringify({ ...DEPOSIT, ...change })), ConfigError, JSON.stringify(change))

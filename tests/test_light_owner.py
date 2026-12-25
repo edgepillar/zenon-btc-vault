@@ -14,7 +14,7 @@ from regtest import RegtestError
 from tests.test_light_relayer import GENESIS, RAW, grow, learned
 from tests.test_spv_evidence import MAIN
 from vault_evidence import light_owner
-from vault_evidence.light_owner import FUNDING, READING, REFUND, REFUNDED, Vault, deposit, refund, vault_key
+from vault_evidence.light_owner import AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, Vault, deposit, refund, vault_key
 from vault_evidence.light_relayer import PIECE, Client
 from vault_evidence.spv_deposit import Terms
 from vault_evidence.spv_evidence import hash256
@@ -94,6 +94,16 @@ class DepositTests(unittest.TestCase):
         forked = Node(branch, {FUNDING_TX: (10, PAID)})
         self.assertEqual(deposit(Client(learned(chain, branch, 8, 400)), None, forked, TERMS, FUNDING_TX, 20, 20).step,
                          "wait")
+
+    def test_it_authorizes_the_payout_for_an_owner_who_asks_for_that(self):
+        chain = grow(GENESIS, 30)
+        client, node = Client(learned(chain, GENESIS, 0, 140)), Node(chain, {FUNDING_TX: (10, PAID)})
+        for held, asked, expected, method in (
+                (None, True, "register", "register"), (record(), False, "registered", None),
+                (record(), True, "authorize", "authorize"), (record(AUTHORIZED), True, "authorized", None),
+                (record(AUTHORIZED), False, "registered", None), (record(REFUNDED), True, "refused", None)):
+            step = deposit(client, held, node, TERMS, FUNDING_TX, 15, 20, authorize=asked)
+            self.assertEqual((step.step, step.method), (expected, method))
 
     def test_reads_the_deposit_from_json(self):
         chain = grow(GENESIS, 30)

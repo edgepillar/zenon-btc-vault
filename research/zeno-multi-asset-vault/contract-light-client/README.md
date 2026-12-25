@@ -291,14 +291,17 @@ devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 ## A payout
 
 The bitcoin can go to the agreed recipient while the depositor cannot take it
-back yet. Whoever holds the key of that cooperative release cannot take a payout
-back, so the holder has to look before signing.
-[`light-release.ts`](../light-release.ts) does that and signs nothing itself. It
-waits until the depositor has called `authorize` and Settlement has finalized
-the batch with that call. The holder's own Bitcoin node has to show the payment,
-as deep as the module asks and unspent. Then the program prints the output, the
-recipient and the first block that could hold a refund instead. It has no key
-and needs none:
+back yet. The depositor allows that with the vault's one authorization. With
+`"authorize": true` in the `deposit` of its configuration its program takes that
+too, right after the deposit or when it is started again later.
+
+Whoever holds the key of the cooperative release cannot take a payout back, so
+the holder has to look before signing. [`light-release.ts`](../light-release.ts)
+does that and signs nothing itself. It waits until Settlement has finalized a
+batch with the authorization. The holder's own Bitcoin node has to show the
+payment, as deep as the module asks and unspent. Then the program prints the
+output, the recipient and the first block that could hold a refund instead. It
+has no key and needs none:
 
 ```json
 {

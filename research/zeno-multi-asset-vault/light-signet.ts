@@ -5,20 +5,19 @@
 //
 // The relayer runs with the configuration that the contract's page shows for mainnet, but for the module's rules. The
 // depositor's program says what to pay, tests.signet_light_vault pays it with the pilot's coins, and the program
-// registers the deposit. The depositor takes the one authorization. With LIGHT_SIGNET_WAY=payout light-release.ts, the
-// program of whoever holds the cooperative key, then says that the payout may go out, and that key sends it. Otherwise no
-// payout comes. So the bitcoin goes back once the CSV delay lets it, and the depositor's other program gets the deposit
-// back.
+// registers the deposit and takes the one authorization. With LIGHT_SIGNET_WAY=payout light-release.ts, the program of
+// whoever holds the cooperative key, then says that the payout may go out, and that key sends it. Otherwise no payout
+// comes. So the bitcoin goes back once the CSV delay lets it, and the depositor's other program gets the deposit back.
 //
 //   tsx light-signet.ts <module without its ending> <directory> <repository> <rpc port> <cookie> [<rpc port> <cookie>]
 //
-// The first node is that of the two parties, and the relayer follows them all. LANE_A_SIGNET_FUNDING holds the coins' key, which
-// only the payments get.
+// The first node is that of the two parties, and the relayer follows them all. LANE_A_SIGNET_FUNDING holds the coins' key,
+// which only the payments get.
 import assert from "node:assert/strict"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { flow, user, ZNN_ASSET, type Ctx } from "./lib.js"
+import { flow, type Ctx } from "./lib.js"
 import { waitFor } from "../src/devnet.js"
 import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, type RunningRelayer } from "./light-flow.js"
 import type { NodeConfig } from "./spv-client.js"
@@ -54,7 +53,7 @@ async function lightSignet(ctx: Ctx) {
     artifact, work, repo, storage: STORAGE, rules: RULES, relayer: { ...RELAYER, bitcoin: nodes },
     owner: { intervalMs: 30_000, from, bitcoin: node },
   })
-  const { contract, call, peek, startRelayer, runDeposit, runRelease, paidBack } = vault
+  const { contract, peek, startRelayer, runDeposit, runRelease, paidBack } = vault
   const bitcoin = async <T>(command: string, ...args: string[]) => await python<T>(repo, [
     "tests.signet_light_vault", command, "--rpc-port", String(node.rpcPort), "--cookie", node.cookie, "--contract", contract, ...args,
   ], { ...environment, LANE_A_SIGNET_FUNDING: funding })
@@ -106,12 +105,10 @@ async function lightSignet(ctx: Ctx) {
     // Whoever finds this file and has the key can bring the bitcoin back.
     await writeFile(join(work, "light-signet-paid.json"), JSON.stringify({ contract, txid }))
     console.log("LIGHT_SIGNET_PAID", JSON.stringify({ contract, txid, amount: terms.amount }))
-    const handedOver = await runDeposit("deposit.json", { ...deposit, txid })
-    assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
+    const handedOver = await runDeposit("deposit.json", { ...deposit, txid, authorize: true })
+    assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "authorize", "authorized"]])
     const amount = BigInt(terms.amount)
     const funded = await heightOf(txid)
-    const reversed = Buffer.from(txid, "hex").reverse()
-    await call(user, "authorize", [reversed, 0n, ZNN_ASSET.getBytes(), amount, Buffer.from(terms.recipient, "hex")])
 
     // The refund key takes the bitcoin back as soon as it can.
     const refunded = async () => {

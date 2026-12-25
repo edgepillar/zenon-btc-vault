@@ -189,11 +189,8 @@ async function lightVault(ctx: Ctx) {
     const agreed = { ...terms, txid: second.fundingTxidRpc }
     // The one who releases the bitcoin watches from the start, and lets nothing out before the authorization.
     const releasing = runRelease("release.json", agreed, PAYOUT_BLOCKS)
-    const handedOverToo = await runDeposit("second.json", agreed)
-    assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "registered"]])
-    await call(user, "authorize", [
-      Buffer.from(second.fundingTxidRpc, "hex").reverse(), 0n, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex"),
-    ])
+    const handedOverToo = await runDeposit("second.json", { ...agreed, authorize: true })
+    assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "authorize", "authorized"]])
     const released = await releasing
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
     const { payout } = released
