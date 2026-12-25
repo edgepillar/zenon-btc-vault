@@ -214,9 +214,9 @@ through their decisions, and not on a devnet yet.
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.64 million gas each. The largest
   coinbase in a sample of mainnet's blocks has 1.9 KB.
-- A funding in such a block cannot be registered, since the deposit comes with
-  the proof of its funding. The depositor then takes the bitcoin back with the
-  CSV refund.
+- A deposit comes with the proof of its funding, so the coinbase of the
+  funding's block has to fit the call. Beyond 2,560 bytes the owner's program
+  registers none, and the depositor takes the bitcoin back with the CSV refund.
 - Its storage grows by one hash for every eight blocks, some 630 KB of quota a
   year, and somebody has to buy it.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
