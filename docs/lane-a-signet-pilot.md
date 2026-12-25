@@ -1,5 +1,9 @@
 # Lane A Signet pilots
 
+This page is about the swap. The vault on a light client has also
+[followed the public Signet](../research/zeno-multi-asset-vault/spv-devnet-runs.md#on-the-public-signet),
+twice, with the coins that these pilots left.
+
 On 21 and 22 December 2026 the Lane A adaptor swap ran its Bitcoin leg on
 the public Signet seven times. Bitcoin Core 32.1 followed the default Signet
 on CI runners.

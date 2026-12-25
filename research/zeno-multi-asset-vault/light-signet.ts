@@ -127,7 +127,7 @@ async function lightSignet(ctx: Ctx) {
       const released = await runRelease("release.json", { ...deposit, txid }, PAYOUT_BLOCKS)
       assert.deepEqual([released.ended, released.steps.at(-1)], [0, "release"])
       const payout = await bitcoin<{ txid: string }>("sweep", txid, "--feerate", PAYOUT_FEERATE)
-      console.log("LIGHT_SIGNET_PAYOUT", JSON.stringify({ ...payout, ...released.payout }))
+      console.log("LIGHT_SIGNET_PAYOUT", JSON.stringify({ ...payout, spends: txid, before: released.payout?.before }))
       const height = await waitFor("the payout's block", 90 * 60_000, async () => await heightOf(payout.txid))
       assert.ok(height < (released.payout?.before ?? 0), "A refund could have come first")
       return { payout: { txid: payout.txid, height, refundFrom: released.payout?.before } }
