@@ -208,6 +208,12 @@ Momentums, 720 by default. Both programs have
 
 ## Known limits
 
+- A miner with a large share of the hashrate can forge refunds on a private
+  branch. With mainnet's rules one such branch costs a pool with 45 percent
+  about 1,500 BTC and 22 days, and one with 40 percent 210,000 BTC. It can carry
+  the refunds of all deposits whose owners take part, so
+  [the price](../registrar-spv.md#a-vault-that-holds-a-light-client) bounds what
+  they may hold together.
 - Those of the [light client](../light-client/README.md#known-limits). Above
   all, one honest relayer has to show the public chain within the delay.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,

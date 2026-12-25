@@ -65,6 +65,10 @@ CHECKPOINT_DELAYS = (30, 360, 720, 1440, 2160)
 # Refund depths with their delivery delays: the fixture's depth with longer
 # delays, then deeper refunds with a day's delay.
 DELIVERIES = ((7, 60), (7, 360), (7, 2160), (7, 8640), (72, 8640), (144, 8640))
+# The vault on a light client, under its rules for mainnet: a forged refund
+# needs a branch with 144 blocks from the refund on that has led for six
+# hours, and the client's root moves onto one with 576.
+LIGHT = (("A forged refund", 144, 2160), ("The client's root", 576, 2160))
 # The most blocks one finalization moves the checkpoint. Bitcoin mines them
 # in eight hours on average, so a checkpoint delay of six hours leaves a
 # quarter of the checkpoint's pace as slack.
@@ -376,6 +380,11 @@ def report():
     for blocks, momentums in DELIVERIES:
         cells = [cell(q, blocks, momentums) for q in SHARES]
         lines.append(f"| {blocks} | {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
+    lines += ["", "The vault on a light client, by what a miner captures with a private branch", ""]
+    lines += header("Capture", "Blocks", "Delay")
+    for name, blocks, momentums in LIGHT:
+        cells = [cell(q, blocks, momentums) for q in SHARES]
+        lines.append(f"| {name} | {blocks} | {duration(momentums)} | " + " | ".join(cells) + " |")
     lines += ["", "How much more often a miner gets through a delay of any length if relayers take a time to answer",
               ""]
     lines += header("Response")

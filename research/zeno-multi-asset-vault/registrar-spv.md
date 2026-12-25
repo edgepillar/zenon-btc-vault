@@ -909,6 +909,22 @@ million a day. A relayer that starts four days behind needs 47 inputs. With
 today's table it is 39 million a day, where the checkpoint of `contract-spv`
 takes about 200 million at that depth.
 
+With mainnet's rules a deposit and its refund wait for 144 blocks and six hours.
+The model of [Racing the delays](#racing-the-delays) prices what a miner
+captures with a private branch:
+
+| Capture | Blocks | Delay | 10% share | 20% share | 30% share | 40% share | 45% share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A forged refund | 144 | 6 hours | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 6.9 years, 210,000 BTC | 22 days, 1,500 BTC |
+| The client's root | 576 | 6 hours | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 11 years, 210,000 BTC |
+
+One branch can carry a forged refund of every deposit whose owner takes part, so
+its price bounds what all of them may hold together, and not each. Against 45
+percent of the hashrate that is 1,500 BTC, and against 40 percent 210,000 BTC. A
+longer delay or a deeper refund raises it, for the time that an honest owner
+then waits. The figures assume a relayer that shows the public chain at once.
+One that takes three minutes lowers them by a few percent at most.
+
 Four things made it fit:
 
 - The client's state. An ordinary block touches five values, and no input works
