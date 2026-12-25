@@ -3,26 +3,31 @@
 # disposable GitHub runner: the SPV-checked one, or with `light` the one that
 # holds a light client. With `signet` the latter follows the public Signet
 # through the caller's nodes, and the flow alone gets the key of the coins that
-# LANE_A_SIGNET_FUNDING holds. It takes the module that contract-spv/check.sh or
-# contract-light-client/check.sh built and the devnet that check-relayer.sh
-# staged, both in <work-dir>, and leaves <work-dir>/spv-vault-devnet.json,
-# <work-dir>/light-vault-devnet.json or <work-dir>/light-vault-signet.json.
-# Usage: run-spv-devnet.sh <work-dir> [light | signet <rpc port> <cookie> ...]
+# LANE_A_SIGNET_FUNDING holds. With `mainnet` the vault has mainnet's rules and
+# follows mainnet through the caller's nodes of headers. It takes the module
+# that contract-spv/check.sh or contract-light-client/check.sh built and the
+# devnet that check-relayer.sh staged, both in <work-dir>, and leaves <work-dir>/spv-vault-devnet.json,
+# <work-dir>/light-vault-devnet.json, <work-dir>/light-vault-signet.json or
+# <work-dir>/light-vault-mainnet.json.
+# Usage: run-spv-devnet.sh <work-dir> [light | (signet | mainnet) <rpc port> <cookie> ...]
 set -euo pipefail
 
 funding="${LANE_A_SIGNET_FUNDING:-}"
 unset LANE_A_SIGNET_FUNDING
-work="$(cd "${1:?usage: run-spv-devnet.sh <work-dir> [light | signet <rpc port> <cookie> ...]}" && pwd)"
+work="$(cd "${1:?usage: run-spv-devnet.sh <work-dir> [light | (signet | mainnet) <rpc port> <cookie> ...]}" && pwd)"
 limit=170m
 case "${2:-spv}" in
   spv) flow=spv-vault-devnet module=multi_asset_vault_spv ;;
   light) flow=light-vault-devnet module=btc_vault_light ;;
   # Signet's blocks come every ten minutes on average, and the run takes a dozen.
   signet) flow=light-vault-signet module=btc_vault_light_signet limit=270m ;;
+  # The way from four days behind takes over an hour, and then the flow looks on for another.
+  mainnet) flow=light-vault-mainnet module=btc_vault_light_mainnet limit=290m ;;
   *) exit 64 ;;
 esac
 # The modules of the vault on a light client come from one crate.
 crate="${module%_signet}"
+crate="${crate%_mainnet}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
@@ -31,7 +36,7 @@ test -s "$artifact.wasm"
 test -s "$work/devnet/flows/$flow.ts"
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
 
-[[ "$flow" == light-vault-signet ]] || (cd "$repo" && bash .github/scripts/install-bitcoind.sh "$work")
+[[ "$flow" == light-vault-signet || "$flow" == light-vault-mainnet ]] || (cd "$repo" && bash .github/scripts/install-bitcoind.sh "$work")
 
 cd "$work/devnet"
 finish() {
