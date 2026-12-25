@@ -209,6 +209,16 @@ Two programs take the owner's steps, and
 vault's proven state and the owner's Bitcoin node. They keep no state, so they
 can be stopped at any time and started again.
 
+With mainnet's rules the owner has to plan for these times, at ten minutes a
+block. A pause of Settlement adds its own length to each wait of the vault.
+
+| Step | When |
+| --- | --- |
+| The vault takes the deposit | 30 hours after the payment's block: 144 blocks and six hours |
+| The payout has to be confirmed | Within the 5.7 days after that |
+| The owner can take the bitcoin back alone, if no payout came | A week after the payment's block |
+| The vault pays the deposit back | 30 hours after the block of that refund |
+
 [`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
 wallet has to pay, once the client follows the node's chain and somebody keeps
 it running. With the payment's `txid` in the configuration it waits until the
