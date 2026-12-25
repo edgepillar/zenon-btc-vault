@@ -36,7 +36,9 @@ public chain outgrew them within a day's pause.
 | Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/README.md) |
 | What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
 | That relayer, and the vault's devnet flow with its receipt | [`light-relayer-service.ts`](light-relayer-service.ts), [`light-devnet.ts`](light-devnet.ts), [`light-devnet-receipt.json`](light-devnet-receipt.json) |
+| The same vault on the public Signet | [`signet.rs`](contract-light-client/src/signet.rs), [`light-signet.ts`](light-signet.ts), [`signet_light_vault.py`](../../tests/signet_light_vault.py) |
 | What an owner of a deposit in it sends, and the programs that do | [`light_owner.py`](../../vault_evidence/light_owner.py), [`light-deposit.ts`](light-deposit.ts), [`light-refund.ts`](light-refund.ts) |
+| When a payout from it may go out, and the program that says so | [`light_release.py`](../../vault_evidence/light_release.py), [`light-release.ts`](light-release.ts) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -997,6 +999,10 @@ the worlds ask for, the contract pays exactly when that reading says so.
 [`light_owner.py`](../../vault_evidence/light_owner.py) decides with it when an
 owner's deposit and refund go out, and two
 [programs](contract-light-client/README.md#a-deposit-and-its-refund) send them.
+[`light_release.py`](../../vault_evidence/light_release.py) tells the holder of
+the cooperative key when the [payout](contract-light-client/README.md#a-payout)
+may go out: once Settlement has finalized the depositor's authorization, and
+only while no refund can come first.
 
 Under the new table the runtime charges for the contract's quota leaf after the
 call, and the input's gas has to cover that as well. Where many branches have
