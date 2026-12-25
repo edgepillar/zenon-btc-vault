@@ -34,6 +34,8 @@ const BLOCK_NOT_IN_CHAIN = "06"
 // How many blocks after the funding the depositor can take the bitcoin back, and how many the payout has for itself.
 const CSV_DELAY = 6
 const PAYOUT_BLOCKS = 2
+// What a watcher from outside puts up with. The relayer here lets the client's clock stand for some Momentums.
+const LIMITS = { behind: 4, silent: 90, waiting: 90, storage: 16_384 }
 // The storage of some 120 blocks with their proofs' heights, and the vault's record.
 const STORAGE = 131_072n
 // The relayer looks at its node every ten seconds and gives a call half an hour to show in the state. The devnet settles
@@ -99,7 +101,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { contract, chainId, call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, paidBack } = vault
+  const { contract, chainId, call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -124,6 +126,7 @@ async function lightVault(ctx: Ctx) {
     assert.equal(main.tip, 114)
     running = startRelayer()
     await waitForTip(main.tip)
+    assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
 
     // The depositor's program says what to pay, and hands the deposit over once the client has settled that.
     const terms = {
@@ -171,6 +174,10 @@ async function lightVault(ctx: Ctx) {
     const answers = () => rounds.slice(before).filter(({ kind }) => kind === "answer")
     running = startRelayer()
     await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
+    // Somebody outside sees both, and the program ends with an error for them.
+    const paused = await status("status-2.json", LIMITS, main.fundingTxidRpc)
+    assert.deepEqual([paused.ended, paused.deposit], [1, "authorized"])
+    for (const finding of ["closed", "branch"]) assert.ok(paused.findings.includes(finding), finding)
     await setPause(false)
     await waitForTip(fork.tip)
     assert.deepEqual(answers().slice(0, 3).map(({ blocks }) => blocks?.[0]), Array(3).fill(main.refundHeight))
@@ -199,6 +206,7 @@ async function lightVault(ctx: Ctx) {
     const paid = await mine<{ payoutTxidRpc: string; payoutHeight: number }>("payout", "--funding", second.fundingTxidRpc)
     assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + CSV_DELAY)
     await waitForTip(paid.payoutHeight)
+    assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
 
     assert.deepEqual(await running.end("SIGTERM"), [0, null])
     running = undefined

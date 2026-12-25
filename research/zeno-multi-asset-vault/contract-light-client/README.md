@@ -334,6 +334,42 @@ send at once, or ask again. A payout that waits for its block after the CSV
 delay can still lose to a refund, so raise its fee in time.
 [`light_release.py`](../../../vault_evidence/light_release.py) decides.
 
+## Watching from outside
+
+A relayer that is down raises no alert.
+[`light-status.ts`](../light-status.ts) looks at a vault once, without a key,
+for anybody with a Bitcoin node of their own:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
+    "interface": "btc_vault_light_mainnet.interface.json"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "limits": { "behind": 8, "silent": 360, "waiting": 180, "storage": 262144 }
+}
+```
+
+It prints what it sees and ends with status 0, or with 1 if something needs
+attention or it cannot tell. Run it from another machine every few minutes and
+raise an alarm once it has failed twice in a row. With a payment's `txid` it
+also says what the vault holds for it.
+
+| Finding | What it says |
+| --- | --- |
+| `behind` | The client lacks more than `limits.behind` of the node's blocks |
+| `silent` | No input has reached the client for more than `limits.silent` Momentums, so its clock stands. No relayer seems to run |
+| `branch` | The client follows a branch that the node's chain does not hold |
+| `disconnected`, `node` | The node's chain does not hold the client's root, or ends below it |
+| `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
+| `closed` | Settlement takes no calls |
+| `storage` | The vault has less storage quota left than `limits.storage` |
+| `module` | The contract does not hold the module of `codeHash`, or its owner can change it |
+
 ## Known limits
 
 - A miner with a large share of the hashrate can forge refunds on a private

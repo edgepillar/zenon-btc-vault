@@ -5,6 +5,7 @@ import { parseDepositConfig, type LightDepositConfig } from "./light-deposit.js"
 import { decided, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
+import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
 import { ConfigError } from "./spv-client.js"
 
 const COMMON = {
@@ -55,10 +56,11 @@ test("both programs take a whole configuration and refuse a wrong one", () => {
 test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
-  const [, deposit, refund, release] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
+  const [, deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
   assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.csvDelay, 1_008)
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
   assert.equal(parseReleaseConfig(release ?? "").vault.rules?.csvDelay, 1_008)
+  assert.equal(parseStatusConfig(status ?? "").limits.silent, 360)
 })
 
 test("a deposit names its module, network and terms", () => {
@@ -94,6 +96,35 @@ test("a release names what the parties have agreed on, and needs no key", () => 
       .map((part) => ({ deposit: { ...config.deposit, ...part } })),
   ]) {
     assert.throws(() => parseReleaseConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
+  }
+})
+
+const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144 }
+
+test("a status needs limits, and no key", () => {
+  const { contract, codeHash } = DEPOSIT.vault
+  const config: LightStatusConfig = {
+    zenon: COMMON.zenon, vault: { contract, codeHash, interface: COMMON.vault.interface }, repository: COMMON.repository,
+    bitcoin: COMMON.bitcoin, limits: LIMITS, txid: "cc".repeat(32),
+  }
+  assert.deepEqual(parseStatusConfig(JSON.stringify(config)), config)
+  for (const change of [
+    { zenon: undefined }, { bitcoin: undefined }, { repository: "" }, { limits: undefined }, { limits: { ...LIMITS, behind: -1 } },
+    { limits: { ...LIMITS, storage: undefined } }, { txid: "cc" }, { vault: { ...config.vault, codeHash: "01" } },
+  ]) {
+    assert.throws(() => parseStatusConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
+  }
+})
+
+test("a status finds what is wrong around the client", () => {
+  const well = { momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, waitingSince: 820 }
+  assert.deepEqual(around(well, LIMITS, "01"), {})
+  assert.deepEqual(around({ ...well, quotaLeft: null, waitingSince: null }, LIMITS), {})
+  for (const [change, key] of [
+    [{ codeHash: "02" }, "module"], [{ immutable: false }, "module"], [{ closed: "a pause" }, "closed"], [{ waitingSince: 819 }, "waiting"],
+    [{ quotaLeft: 262_143 }, "storage"],
+  ] as const) {
+    assert.deepEqual(Object.keys(around({ ...well, ...change }, LIMITS, "01")), [key])
   }
 })
 

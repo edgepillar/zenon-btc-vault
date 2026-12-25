@@ -39,6 +39,7 @@ public chain outgrew them within a day's pause.
 | The same vault on the public Signet | [`signet.rs`](contract-light-client/src/signet.rs), [`light-signet.ts`](light-signet.ts), [`signet_light_vault.py`](../../tests/signet_light_vault.py) |
 | What an owner of a deposit in it sends, and the programs that do | [`light_owner.py`](../../vault_evidence/light_owner.py), [`light-deposit.ts`](light-deposit.ts), [`light-refund.ts`](light-refund.ts) |
 | When a payout from it may go out, and the program that says so | [`light_release.py`](../../vault_evidence/light_release.py), [`light-release.ts`](light-release.ts) |
+| How it stands, for anybody outside | [`light_status.py`](../../vault_evidence/light_status.py), [`light-status.ts`](light-status.ts) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |

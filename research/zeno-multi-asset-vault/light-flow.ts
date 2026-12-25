@@ -22,6 +22,7 @@ import type { LightDepositConfig } from "./light-deposit.js"
 import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
 import type { LightRefundConfig } from "./light-refund.js"
 import type { LightReleaseConfig, ReleaseRules } from "./light-release.js"
+import type { LightStatusConfig } from "./light-status.js"
 import type { LightRound } from "./light-relayer.js"
 import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
 import { retried, type CallRecord as ProgramCall, type NodeConfig } from "./spv-client.js"
@@ -274,6 +275,22 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       deposit: { ...deposit, owner: user.address.toString() }, blocks,
     })
 
+  // How the vault stands for somebody outside who has a node and no key.
+  const status = async (name: string, limits: LightStatusConfig["limits"], txid?: string) => {
+    const path = await file(name, JSON.stringify({
+      zenon: common.zenon, vault: { ...common.vault, codeHash }, repository: repo, bitcoin: owner.bitcoin, limits,
+      ...(txid === undefined ? {} : { txid }),
+    } satisfies LightStatusConfig))
+    const { stdout, code } = await run(process.execPath, ["--import", "tsx", "flows/light-status.ts", path])
+      .then(({ stdout }) => ({ stdout, code: 0 }), (error: { stdout: string; code: number }) => error)
+    console.log(stdout.trim())
+    const line = stdout.split("\n").find((each) => each.startsWith("LIGHT_STATUS {")) ?? "LIGHT_STATUS {}"
+    const seen = JSON.parse(line.slice("LIGHT_STATUS ".length)) as {
+      deposit?: string | null; findings?: Record<string, string>
+    }
+    return { ended: code, deposit: seen.deposit, findings: Object.keys(seen.findings ?? {}) }
+  }
+
   // Lets the depositor's program get the deposit back, and follows it to the depositor's account on L1.
   const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint) => {
     const address = user.address.toString()
@@ -319,7 +336,9 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       root, tip, clock: clock.toString(), calls, owned, relayed,
     }
   }
-  return { contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, paidBack, receipt }
+  return {
+    contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack, receipt,
+  }
 }
 
 type Receipt = Awaited<ReturnType<Vault["receipt"]>>

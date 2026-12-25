@@ -33,6 +33,7 @@ from tests.spv_vault_world import (
 from regtest import RegtestError
 from vault_evidence import light_owner, light_relayer
 from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, shared
+from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
 
 # The contract's rules on regtest. A refund waits for so many blocks and for the delay.
@@ -448,6 +449,8 @@ class World(Domain):
         self.refunds = []
         # How many pieces of a long coinbase went before the owner's refund.
         self.pieces = 0
+        # How often somebody outside has seen each finding, or that all is well.
+        self.watched = Counter()
 
     @property
     def seen(self):
@@ -622,6 +625,8 @@ class World(Domain):
         behind, for no longer than the relayer needs. Its clock never stands."""
         client = self.vault.client()
         self.running += 1
+        if self.now % 20 == 0:
+            self.watch(client.tip)
         # Either way it takes the relayer one piece after another.
         for name, off in (("on a lighter chain", not self.public.holds(client.tip.hash, client.tip.height) and
                            self.seen > client.tip.height),
@@ -636,6 +641,19 @@ class World(Domain):
             assert momentums < enough, f"{momentums + 1} Momentums {name}"
             self.off[name] = momentums + 1, enough
             self.longest = max(self.longest, momentums + 1)
+
+    def watch(self, tip):
+        """Somebody outside with the relayer's node sees another branch exactly when there is one, and no more than the
+        relayer has just been allowed."""
+        node = Node(self.public, self.seen)
+        seen, findings = self.read(lambda client: survey(client, node, self.now, RULES.steps, RULES.patience))
+        height = min(self.seen, tip.height)
+        ours = self.read(lambda client: client.hash_at(height)) == node.hash(height)
+        assert ("branch" in findings) == (not ours) and seen["node"] == self.seen, (seen, findings)
+        # A client on another branch may know the node's blocks as well.
+        assert ours == self.public.holds(tip.hash, tip.height) or self.seen < tip.height, (seen, findings)
+        assert findings.keys() <= {"branch", "behind", "silent"}, findings
+        self.watched.update(list(findings) or ["well"])
 
     def play(self, momentums):
         self.register()
@@ -702,6 +720,9 @@ def main():
         assert set(alerts) <= {"behind", "paused", "failed"} and alerts["failed"] <= world.pauses, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
+        # To somebody outside all is well most of the time.
+        watched = world.watched
+        assert 2 * watched["well"] >= watched.total() - 20, watched
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
