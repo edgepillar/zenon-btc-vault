@@ -23,8 +23,9 @@ tip, so the owner only waits for it.
 The caller passes the state as one JSON object: `vault` with the checkpoint's
 height and hash, the Momentum that stored it, the best tip's hash and work,
 the Momentum of the last reorganization and the frontier Momentum, `deposit`
-with the leaves of the deposit's output, and `refunds`, the txids of every
-refund that the owner has signed for it, as Bitcoin Core shows them.
+with the leaves of the deposit's output, `refunds`, the txids of every refund
+that the owner has signed for it, as Bitcoin Core shows them, and `output` with
+the output's own `txid` and `vout`.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence import spv_owner
-from vault_evidence.spv_evidence import REGTEST, NotInBlocks, Parameters, prove, stored_checkpoints
+from vault_evidence.spv_evidence import REGTEST, Parameters, prove, stored_checkpoints
 from vault_evidence.spv_owner import Wait, hash_of, known
 
 
@@ -187,10 +188,11 @@ def _hold(view, vault, deposit):
     return Step("hold", reason, method, deposit.revision, evidence=evidence)
 
 
-def read_view(rpc, vault, deposit, refunds):
+def read_view(rpc, vault, deposit, refunds, output=None):
     """What the node shows, or None while its tip is below the checkpoint. A
     recorded refund whose block the chain still holds is there, and another
-    one is looked for."""
+    one is looked for. `output` is the txid and the index of the deposit's
+    output, which every refund spends."""
     tip = rpc.call("getblockcount")
     if tip < vault.checkpoint:
         return None
@@ -199,12 +201,8 @@ def read_view(rpc, vault, deposit, refunds):
     if anchored and deposit.anchor_height <= tip and (
             bytes.fromhex(rpc.call("getblockhash", deposit.anchor_height))[::-1] == deposit.anchor):
         refund = deposit.recorded, deposit.anchor_height
-    for txid in () if refund else refunds:
-        try:
-            refund = txid, spv_owner.height_of(rpc, txid, 0, max(vault.first + 1, deposit.funded), tip)
-            break
-        except NotInBlocks:
-            continue
+    if refund is None:
+        refund = spv_owner.find(rpc, refunds, max(vault.first + 1, deposit.funded), tip, spends=output)
     return spv_owner.read_chain(rpc, vault, tip, refund, [deposit.anchor_height] if anchored else [])
 
 
@@ -227,6 +225,7 @@ def _state(text):
                 known(deposit["anchorWork"], lambda work: int(work, 16)), known(deposit["revision"], int),
                 known(deposit["claim"], int), known(deposit["claimed"], int), deposit["delivered"]),
         [hash_of(txid)[::-1] for txid in state["refunds"]],
+        known(state.get("output"), lambda output: (hash_of(output["txid"])[::-1], output["vout"])),
     )
 
 
@@ -236,10 +235,11 @@ def main():
     parser.add_argument("--cookie", type=Path, required=True)
     parser.add_argument("state", help="the vault's state, the deposit's and its refunds as JSON")
     args = parser.parse_args()
-    vault, deposit, refunds = _state(args.state)
+    vault, deposit, refunds, output = _state(args.state)
     require(refunds, "Expected at least one refund")
     try:
-        view = None if deposit.delivered else read_view(BitcoinRPC(args.rpc_port, args.cookie), vault, deposit, refunds)
+        view = None if deposit.delivered else read_view(
+            BitcoinRPC(args.rpc_port, args.cookie), vault, deposit, refunds, output)
     except OSError as error:
         raise RegtestError(f"The Bitcoin node did not answer: {error}") from error
     print(json.dumps(decide(view, vault, deposit).to_json()))

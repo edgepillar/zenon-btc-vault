@@ -205,6 +205,7 @@ class RefundWorld(World):
                 "anchorWork": text(leaf(0x19)), "revision": number(leaf(0x0b)), "claim": number(leaf(0x09)),
                 "claimed": number(leaf(0x1b)), "delivered": leaf(0x0c) is not None},
             "refunds": [refund.txid[::-1].hex() for _, refund in self.fixture.transactions],
+            "output": {"txid": self.fixture.funding.txid[::-1].hex(), "vout": 0},
         }
 
     def look(self):

@@ -136,7 +136,8 @@ held for the blocks from height 959,144 on
 keeps the client up to date, with an account of its own and one or more Bitcoin
 nodes. It follows the node with the most work whose chain holds the client's
 root, and raises an alert when another one fails, lags, or follows another
-branch. For the module with mainnet's rules a configuration looks like this:
+branch. It reads headers alone, so they may be pruned. For the module with
+mainnet's rules a configuration looks like this:
 
 ```json
 {
@@ -270,10 +271,12 @@ back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
 }
 ```
 
-`from` is the height from which the node looks for the owner's transactions. No
-bitcoin and no deposit goes out once the client has had no input for `quiet`
-Momentums, 720 by default. Both programs have
-[run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
+`from` is the height from which the node looks for the owner's transactions. The
+node may be pruned and needs no transaction index, but it has to keep the block
+of the payment or the refund until the vault has taken its proof. No bitcoin and
+no deposit goes out once the client has had no input for `quiet` Momentums, 720
+by default. Both programs have [run on the
+devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 
 ## Known limits
 

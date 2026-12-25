@@ -2142,10 +2142,11 @@ executor then sends the deposit to the owner's account.
 
 Its configuration names the Zenon node and gateway, the vault, the owner's key
 file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
-that the owner has signed for it. Any Bitcoin node finds the refund as long as
-the refund's own output is unspent. Once the owner has spent it, the node needs
-a transaction index, or is asked for each block's transactions from the tip down
-to the deposit's block.
+that the owner has signed for it. Any Bitcoin node knows that there is no refund
+yet as long as the deposit's output is unspent, and finds the refund as long as
+the refund's own output is. Once the owner has spent that too, the node needs a
+transaction index, or is asked for each block's transactions from the tip down
+to the refund's block.
 
 [`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
 names a call only if the vault takes it in the state that it was given. Above

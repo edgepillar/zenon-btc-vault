@@ -38,10 +38,12 @@ class Node:
     def hash(self, height):
         return self.chain.hash(height)
 
-    def find(self, txid):
-        return (*self.held[txid], self.coinbase) if txid in self.held else None
+    def find(self, txids, spends=None):
+        assert spends in (None, (FUNDING_TX, 0))
+        return next(((txid, *self.held[txid], self.coinbase) for txid in txids if txid in self.held), None)
 
-    def prove(self, txid, root, witness, apart=False):
+    def prove(self, txid, height, root, witness, apart=False):
+        assert height == self.held[txid][0]
         return b" ".join([b"proof of", txid, *[b"witness"] * witness, *[b"apart"] * apart])
 
 
@@ -122,19 +124,20 @@ class RefundTests(unittest.TestCase):
     def test_it_asks_for_the_refund_once_the_client_has_settled_it(self):
         chain = grow(GENESIS, 30)
         node = Node(chain, {REFUND_TX: (20, None)})
-        early = refund(Client(learned(chain, GENESIS, 0, 300)), record(), node, TERMS.owner, [b"\x00" * 32, REFUND_TX],
-                       100)
+        def ask(clock, kept, node, refunds):
+            client = Client(learned(chain, GENESIS, 0, clock))
+            return refund(client, kept, node, TERMS.owner, FUNDING_TX, refunds, 100)
+
+        early = ask(300, record(), node, [b"\x00" * 32, REFUND_TX])
         # Block 26 makes block 20 seven deep, at 260.
         self.assertEqual((early.step, early.wake_at), ("wait", 120))
-        step = refund(Client(learned(chain, GENESIS, 0, 320)), record(), node, TERMS.owner, [REFUND_TX], 100)
+        step = ask(320, record(), node, [REFUND_TX])
         self.assertEqual((step.step, step.method), ("refund", "refund"))
         self.assertEqual(step.evidence, b"proof of " + REFUND_TX + b" witness")
         for kept, expected in ((record(REFUNDED), "refunded"), (None, "unknown"),
                                (record(depositor=b"\x99" * 20), "unknown")):
-            self.assertEqual(refund(Client(learned(chain, GENESIS, 0, 320)), kept, node, TERMS.owner, [REFUND_TX],
-                                    100).step, expected)
-        self.assertIn("None of the refunds", refund(Client(learned(chain, GENESIS, 0, 320)), record(), Node(chain, {}),
-                                                    TERMS.owner, [REFUND_TX], 100).reason)
+            self.assertEqual(ask(320, kept, node, [REFUND_TX]).step, expected)
+        self.assertIn("None of the refunds", ask(320, record(), Node(chain, {}), [REFUND_TX]).reason)
 
     def test_a_long_coinbase_goes_first_in_pieces(self):
         chain = grow(GENESIS, 30)
@@ -142,7 +145,7 @@ class RefundTests(unittest.TestCase):
         node = Node(chain, {REFUND_TX: (20, None)}, coinbase=3 * PIECE)
         coinbase = node.coinbase
         reading = bytes(32) + (2 * PIECE).to_bytes(4, "big") + bytes(READING - 36)
-        steps = [refund(client, record(coinbase=kept), node, TERMS.owner, [REFUND_TX], 100)
+        steps = [refund(client, record(coinbase=kept), node, TERMS.owner, FUNDING_TX, [REFUND_TX], 100)
                  for kept in (b"", reading, hash256(coinbase) + bytes(32), b"\x01" * 64)]
         self.assertEqual([(step.step, step.at) for step in steps],
                          [("coinbase", 0), ("coinbase", 2 * PIECE), ("refund", None), ("coinbase", 0)])
@@ -161,6 +164,8 @@ class NodeTests(unittest.TestCase):
                 return MAIN[params[0] - 1].hash[::-1].hex()
             if method == "getrawtransaction":
                 raise RegtestError("no transaction index")
+            if method == "gettxout":
+                return None
             block = next(block for block in MAIN if block.hash[::-1].hex() == params[0])
             if method == "getblockheader":
                 return block.header.hex()
@@ -168,12 +173,12 @@ class NodeTests(unittest.TestCase):
 
         node = light_owner.Node(SimpleNamespace(call=call), low=90)
         refunding = MAIN[107].transactions[1]
-        self.assertEqual(node.find(refunding.txid)[0], 108)
-        self.assertIsNone(light_owner.Node(SimpleNamespace(call=call), low=109).find(refunding.txid))
+        self.assertEqual(node.find([refunding.txid])[:2], (refunding.txid, 108))
+        self.assertIsNone(light_owner.Node(SimpleNamespace(call=call), low=109).find([refunding.txid]))
         coinbase = MAIN[107].transactions[0].stripped
-        _, found, carried = node.find(refunding.txid)
+        _, _, found, carried = node.find([refunding.txid])
         self.assertEqual((found.txid, carried), (refunding.txid, coinbase))
-        proofs = [node.prove(refunding.txid, 100, *how) for how in ((False,), (True,), (True, True))]
+        proofs = [node.prove(refunding.txid, 108, 100, *how) for how in ((False,), (True,), (True, True))]
         self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
 
 
