@@ -196,9 +196,9 @@ async function lightVault(ctx: Ctx) {
     ])
     const released = await releasing
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
-    const { before, ...allowed } = released.payout ?? {}
-    assert.deepEqual([before, allowed.txid, allowed.sats, allowed.script],
-      [second.fundingHeight + CSV_DELAY, second.fundingTxidRpc, main.payoutSats, `5120${main.recipient}`])
+    const { payout } = released
+    assert.deepEqual([payout?.txid, payout?.sats, payout?.script, payout?.before],
+      [second.fundingTxidRpc, main.payoutSats, `5120${main.recipient}`, second.fundingHeight + CSV_DELAY])
     const paid = await mine<{ payoutTxidRpc: string; payoutHeight: number }>("payout", "--funding", second.fundingTxidRpc)
     assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + CSV_DELAY)
     await waitForTip(paid.payoutHeight)
