@@ -133,7 +133,7 @@ stack. Final links below the checkpoint keep whole 80-byte headers: the verifier
 applies no difficulty rule to them, and the lowest header's parent lies outside
 the link.
 
-The verifier does not check version floors, the testnet and signet rules, or
+The verifier does not check version floors, the rules of the testnets, or
 each header's time against its own parent's median time past, only against the
 checkpoint's. It bounds each header's time on both sides. `check_time` refuses a
 header whose time is more than two hours after a clock that its caller passes,

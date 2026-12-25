@@ -127,7 +127,11 @@ def start_regtest(bitcoind, datadir, *, resume_tip=None, resume=False, disable_w
 
 def synthetic_wif():
     """Return a fresh compressed regtest-only signing key for this run."""
-    scalar = secrets.randbelow(CURVE_ORDER - 1) + 1
+    return test_wif(secrets.randbelow(CURVE_ORDER - 1) + 1)
+
+
+def test_wif(scalar):
+    """A compressed signing key as the test networks write it."""
     payload = b"\xef" + scalar.to_bytes(32, "big") + b"\x01"
     checksum = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
     number = int.from_bytes(payload + checksum, "big")

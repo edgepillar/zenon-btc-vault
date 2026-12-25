@@ -105,7 +105,9 @@ with a private branch has to win.
 - One hash for every `kept` final blocks stays in the state for good, some 6,600
   a year for 8. A proof from another block carries up to `kept` headers.
 - It knows mainnet from block 388,381 on, where versions below 4 ended, and
-  regtest. The rules of testnet and signet are missing.
+  regtest. With the feature `signet` it also knows the public Signet, but not
+  whether Signet's signers made a block. Such a block takes so little work that
+  anybody can forge one. The rules of the testnets are missing.
 - One input takes fewer than 2,016 headers.
 
 ## Running the tests

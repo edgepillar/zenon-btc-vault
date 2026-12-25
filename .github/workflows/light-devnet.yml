@@ -2,14 +2,25 @@ name: Light vault on a devnet
 
 # The vault that holds a Bitcoin light client and a live Bitcoin Core node on an isolated Zeno devnet, for about an
 # hour. Every pull request checks the parts without the devnet in zeno-checks.yml.
+#
+# With `signet` the vault follows the public Signet through two nodes, for about three hours, with a root that it pins a
+# dozen blocks below the tip. Then the funding and its refund go through Signet too, paid from the coins of the Lane A
+# pilot. The nodes start from the directory that lane-a-signet.yml caches, which never holds a wallet.
 on:
   workflow_dispatch:
+    inputs:
+      network:
+        description: The Bitcoin network that the vault follows
+        type: choice
+        options: [regtest, signet]
+        default: regtest
 
 permissions:
   contents: read
 
 jobs:
   light-devnet:
+    if: inputs.network != 'signet'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -42,4 +53,88 @@ jobs:
           name: light-vault-devnet-receipt
           path: ${{ env.LIGHT_WORK }}/light-vault-devnet.json
           if-no-files-found: error
+          retention-days: 90
+
+  light-signet:
+    if: inputs.network == 'signet' && github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    # Two runs at once would spend the same coins.
+    concurrency:
+      group: lane-a-signet
+      cancel-in-progress: false
+    env:
+      SIGNET_DATA: /mnt/signet-node
+      SIGNET_SECOND: /mnt/signet-second
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Prepare the Signet data directories
+        shell: bash
+        run: |
+          df -h / /mnt
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 "$SIGNET_DATA" "$SIGNET_SECOND"
+      - name: Restore the Signet node
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/signet-node
+          key: signet-node-${{ github.run_id }}
+          restore-keys: signet-node-
+      - name: Start two Signet nodes and pin a root
+        timeout-minutes: 90
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/light-signet.XXXXXX")"
+          printf 'LIGHT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          timeout --kill-after=10m 75m python3 -B -m signet_node sync "$work/bitcoind" "$SIGNET_DATA" \
+            --timeout-minutes 60 --dbcache 4000
+          cp -a "$SIGNET_DATA/." "$SIGNET_SECOND/"
+          # They run until the job ends, and each finds peers of its own.
+          python3 -B -m tests.signet_light_vault start "$work/bitcoind" "$SIGNET_DATA" 38332
+          python3 -B -m tests.signet_light_vault start "$work/bitcoind" "$SIGNET_SECOND" 38432
+          python3 -B -m tests.signet_light_vault root --rpc-port 38332 --cookie "$SIGNET_DATA/signet/.cookie"
+          git diff research/zeno-multi-asset-vault/contract-light-client/src
+      - name: Build and test the vault, then check its flow
+        shell: bash
+        run: |
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          spv=research/zeno-multi-asset-vault
+          timeout 30m bash "$spv/contract-light-client/check.sh" "$LIGHT_WORK"
+          bash "$spv/check-relayer.sh" "$LIGHT_WORK"
+      - name: Run the vault on the devnet and Signet
+        shell: bash
+        env:
+          # The descriptor of the pilot's Signet coins, with their key.
+          LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+        run: |
+          bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$LIGHT_WORK" signet \
+            38332 "$SIGNET_DATA/signet/.cookie" 38432 "$SIGNET_SECOND/signet/.cookie"
+      - name: Bring back the coins of a run that broke off
+        if: always()
+        shell: bash
+        env:
+          LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+        run: |
+          paid="$LIGHT_WORK/light-signet-paid.json"
+          [[ -s "$paid" ]] || exit 0
+          python3 -B -m tests.signet_light_vault sweep --rpc-port 38332 --cookie "$SIGNET_DATA/signet/.cookie" \
+            --contract "$(jq -r .contract "$paid")" "$(jq -r .txid "$paid")"
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: light-vault-signet-receipt
+          path: ${{ env.LIGHT_WORK }}/light-vault-signet.json
+          if-no-files-found: warn
           retention-days: 90

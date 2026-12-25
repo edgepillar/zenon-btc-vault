@@ -16,8 +16,9 @@
 //!
 //! The fixture runs on regtest and starts at its genesis block. The feature
 //! `mainnet` has mainnet's rules, a real block as its root and the depths and
-//! delays of a deployment. `../registrar-spv.md` has the design and the costs.
-//! This is a prototype that nobody has audited.
+//! delays of a deployment, and `signet` has short ones for the public Signet.
+//! `../registrar-spv.md` has the design and the costs. This is a prototype that
+//! nobody has audited.
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(target_arch = "wasm32", no_builtins)]
 
@@ -43,7 +44,8 @@ use zeno_contract::write_bytes;
 
 /// The network's constants.
 #[cfg_attr(feature = "mainnet", path = "mainnet.rs")]
-#[cfg_attr(not(feature = "mainnet"), path = "regtest.rs")]
+#[cfg_attr(feature = "signet", path = "signet.rs")]
+#[cfg_attr(not(any(feature = "mainnet", feature = "signet")), path = "regtest.rs")]
 mod network;
 
 use network::{CSV_DELAY, FUNDING, REFUND, ROOT, ROOT_TIMES, RULES};
@@ -59,6 +61,15 @@ pub struct Settled {
 // funding. The payout needs at least as long as the deposit takes, at 60 of
 // Zenon's Momentums for each of Bitcoin's blocks.
 const _: () = assert!(CSV_DELAY as u64 > 2 * (FUNDING.depth as u64 + FUNDING.delay / 60));
+// The client refuses to run with other rules. What its root has passed counts as
+// settled, so no call may ask for more than the root does.
+const _: () = assert!(
+    RULES.patience < RULES.delay
+        && FUNDING.depth <= RULES.depth
+        && FUNDING.delay <= RULES.delay
+        && REFUND.depth <= RULES.depth
+        && REFUND.delay <= RULES.delay
+);
 
 // The L1 ZNN and QSR token standard bytes in the SDK's layout.
 const ZNN: AssetId =

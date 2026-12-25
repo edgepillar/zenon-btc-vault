@@ -13,6 +13,9 @@ lean = []
 # Takes a block's coinbase in pieces, for a contract whose calls cannot hold a
 # long one.
 pieces = ["lean"]
+# Knows the public Signet, for a test on a live network. The frozen vault's module
+# has to stay as it is, so this is not there without the feature.
+signet = []
 
 [dependencies]
 # The pinned Zeno SDK lock already carries this version.

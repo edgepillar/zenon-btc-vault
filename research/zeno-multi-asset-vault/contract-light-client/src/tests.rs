@@ -1,6 +1,7 @@
 //! Runs the vault on the pinned executor. The Bitcoin evidence comes from the SPV
-//! probe's `fixture.txt` and the miner from the light client's own tests;
-//! `check.sh` copies both next to this crate.
+//! probe's `fixture.txt`, Signet's headers from the verifier's `signet.txt` and the
+//! miner from the light client's own tests; `check.sh` copies them next to this
+//! crate.
 //!
 //! `check.sh` runs these tests twice: under the gas table of today, and with
 //! `INPUT_GAS=2000000` under the starting values of the next one. No call may
@@ -23,8 +24,13 @@ use miner::{Mined, Random, header_hash, mine};
 mod mainnet;
 #[path = "../miner.rs"]
 mod miner;
+#[allow(dead_code)]
+#[path = "signet.rs"]
+mod signet;
 
 const FIXTURE: &str = include_str!("../fixture.txt");
+/// Headers of the public Signet, each after its height and its hash.
+const SIGNET: &str = include_str!("../signet.txt");
 /// The input that deploys the contract. The fixture's commitment binds the ID
 /// that follows from it.
 const DEPLOY_INPUT: usize = 20;
@@ -45,7 +51,10 @@ fn field(name: &str) -> &'static str {
 }
 
 fn bytes(name: &str) -> Vec<u8> {
-    let text = field(name);
+    decode(field(name))
+}
+
+fn decode(text: &str) -> Vec<u8> {
     let digits = (0..text.len()).step_by(2);
     let byte = |at: usize| u8::from_str_radix(&text[at..at + 2], 16);
     digits.map(|at| byte(at).expect("hex digits")).collect()
@@ -583,6 +592,8 @@ type Values = BTreeMap<Vec<u8>, Vec<u8>>;
 /// The client that the contract holds, run beside it with the same inputs.
 struct Beside {
     client: LightClient<Values>,
+    /// The height of its first root.
+    first: u32,
     /// How often one header needed a tick before it.
     ticked: usize,
 }
@@ -593,7 +604,12 @@ impl Beside {
         domain.tick().assert_success();
         let (height, root) = (domain.now().height, ChainPoint::from_bytes(&root));
         let client = LightClient::new(rules, root, times, height, Values::new());
-        Self { client, ticked: 0 }
+        let first = root.height;
+        Self {
+            client,
+            first,
+            ticked: 0,
+        }
     }
 
     /// Gives both the same blocks, which both take or both refuse. A refused call
@@ -649,7 +665,7 @@ impl Beside {
         let store = self.client.store();
         let level = |height: u32| [b"level/", &height.to_be_bytes()[..]].concat();
         // The heights below the root have lost their values, but for a few.
-        let heights = 0..=self.client.tip().height + 1;
+        let heights = self.first..=self.client.tip().height + 1;
         for key in heights.map(level).chain([b"head".to_vec()]) {
             let name = String::from_utf8_lossy(&key).into_owned();
             assert_eq!(domain.leaf(&key).as_ref(), store.get(&key), "{name}");
@@ -883,6 +899,43 @@ fn what_each_call_costs() {
         report(&name, &chain.give(blocks));
         assert_eq!(chain.domain.root(), root + blocks as u32);
     }
+}
+
+/// Follows the public Signet's own blocks from the root on, each when its header
+/// says.
+#[test]
+fn the_contract_follows_signet() {
+    let (rules, root) = (signet::RULES, ChainPoint::from_bytes(&signet::ROOT));
+    let lines = SIGNET.lines().filter(|line| !line.starts_with('#'));
+    let blocks = lines.map(|line| {
+        let mut fields = line.split_whitespace();
+        let height: u32 = fields.next().expect("a height").parse().expect("a number");
+        let header = decode(fields.nth(1).expect("a header"));
+        (height, <[u8; 80]>::try_from(header).expect("80 bytes"))
+    });
+    let above: Vec<_> = blocks.filter(|(height, _)| *height > root.height).collect();
+    assert!(above.len() > rules.depth as usize, "Expected more headers");
+    let mut domain = Domain::new("btc_vault_light_signet");
+    domain.clock = u64::from(root.time);
+    domain.pass(1);
+    let mut beside = Beside::new(&mut domain, rules, signet::ROOT, signet::ROOT_TIMES);
+    for (height, header) in &above {
+        let time = header[68..72].try_into().expect("4 bytes");
+        let arrives = u64::from(u32::from_le_bytes(time)).saturating_sub(domain.clock) / 10;
+        domain.pass(arrives.saturating_sub(domain.momentum));
+        let receipt = beside.relay(&mut domain, height - 1, &[*header]);
+        receipt.assert_success();
+    }
+    for _ in 0..above.len() {
+        domain.pass(rules.delay);
+        beside.tick(&mut domain);
+    }
+    beside.compare(&mut domain);
+    let (last, header) = above.last().expect("a block");
+    let tip = beside.client.tip();
+    assert_eq!((tip.height, tip.hash), (*last, header_hash(header)));
+    // The root is as deep as its rule says.
+    assert_eq!(domain.root() + rules.depth, last + 1);
 }
 
 /// The height of the first header in the file that `MAINNET_HEADERS` names, if

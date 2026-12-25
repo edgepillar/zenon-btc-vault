@@ -3,9 +3,13 @@ runs a module with the constants that it derives from mainnet's headers."""
 
 from pathlib import Path
 from struct import pack
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from regtest import RegtestError
+from tests import signet_light_vault
 from vault_evidence.light_root import constants, derive, pin
 from vault_evidence.spv_evidence import hash256
 
@@ -51,6 +55,36 @@ class RootTests(unittest.TestCase):
         kept = [line for line in SOURCE.splitlines() if "0x" not in line and "_" not in line and "/// " not in line]
         self.assertTrue(all(line in text.splitlines() for line in kept))
         self.assertEqual(pin(text, 2_030, root, times), text)
+
+
+class SignetTests(unittest.TestCase):
+    """The public Signet's headers around block 336,700, of which the first line is that of an earlier block."""
+
+    def setUp(self):
+        lines = [line.split() for line in signet_light_vault.HEADERS.read_text().splitlines() if line[0] != "#"][1:]
+        self.headers = {int(height): (shown, header) for height, shown, header in lines}
+
+    def test_the_contracts_root_is_a_block_of_signet(self):
+        source = signet_light_vault.RULES.read_text(encoding="utf-8")
+        whole = b"".join(bytes.fromhex(header) for _, header in self.headers.values())
+        self.assertEqual(pin(source, 336_700, *derive(whole, min(self.headers), 336_700)), source)
+
+    def test_a_run_pins_a_recent_block_of_its_node(self):
+        shown = {shown: header for shown, header in self.headers.values()}
+        calls = {"getblockcount": lambda: max(self.headers), "getblockhash": lambda height: self.headers[height][0],
+                 "getblockheader": lambda block, _: shown[block]}
+        rpc = SimpleNamespace(call=lambda method, *params: calls[method](*params))
+        source = signet_light_vault.RULES.read_text(encoding="utf-8")
+        with TemporaryDirectory() as directory:
+            rules, headers = Path(directory, "signet.rs"), Path(directory, "signet.txt")
+            rules.write_text(source, encoding="utf-8")
+            with mock.patch.multiple(signet_light_vault, RULES=rules, HEADERS=headers):
+                pinned = signet_light_vault.pin_root(rpc)
+            self.assertEqual(pinned, {"root": 336_708, "hash": self.headers[336_708][0], "tip": 336_720})
+            self.assertIn("/// Block 336,708.", rules.read_text(encoding="utf-8"))
+            # From the first block of the difficulty's period on.
+            kept = [line.split() for line in headers.read_text().splitlines()]
+            self.assertEqual(kept, [[str(at), *self.headers[at]] for at in range(336_672, 336_721)])
 
 
 if __name__ == "__main__":

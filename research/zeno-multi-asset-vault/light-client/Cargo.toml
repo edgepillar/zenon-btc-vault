@@ -9,6 +9,8 @@ description = "A Bitcoin light client for the runtime of a Zeno domain, on the v
 [features]
 # Proves a witness under a coinbase that came in pieces before.
 pieces = ["vault-spv/pieces"]
+# Follows the public Signet.
+signet = ["vault-spv/signet"]
 
 [workspace]
 

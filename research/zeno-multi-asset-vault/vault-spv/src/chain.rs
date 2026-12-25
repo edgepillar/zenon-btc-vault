@@ -34,6 +34,10 @@ pub enum Network {
     Bitcoin,
     /// Bitcoin Core regtest: every block uses the minimum difficulty.
     Regtest,
+    /// The public Signet: mainnet's rules with an easier limit. The headers do
+    /// not show that its signers made a block, only the block's work.
+    #[cfg(feature = "signet")]
+    Signet,
 }
 
 impl Network {
@@ -41,6 +45,9 @@ impl Network {
         match self {
             Self::Bitcoin => U256::from_limbs([u64::MAX, u64::MAX, u64::MAX, 0xffff_ffff]),
             Self::Regtest => U256::from_limbs([u64::MAX, u64::MAX, u64::MAX, u64::MAX >> 1]),
+            // 0x377ae << 216, as Core's chain parameters have it.
+            #[cfg(feature = "signet")]
+            Self::Signet => U256::from_limbs([0, 0, 0, 0x0000_0377_ae00_0000]),
         }
     }
 
@@ -186,6 +193,12 @@ impl ChainPoint {
                 "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f",
                 1_296_688_602,
                 0x207f_ffff,
+            ),
+            #[cfg(feature = "signet")]
+            Network::Signet => (
+                "f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e973988108000000",
+                1_598_918_400,
+                0x1e03_77ae,
             ),
         };
         let mut bytes = [0; 32];
@@ -703,12 +716,18 @@ mod tests {
 
     #[test]
     fn retargets_as_rust_bitcoin_does() {
-        let params = bitcoin::Network::Bitcoin.params();
+        let networks = [
+            (Network::Bitcoin, bitcoin::Network::Bitcoin.params()),
+            #[cfg(feature = "signet")]
+            (Network::Signet, bitcoin::Network::Signet.params()),
+        ];
         let mut seed = 0x5eed;
         let mut cases = vec![
             (0x1d00_ffff, 0),
             (0x1d00_ffff, u32::MAX),
             (0x1d00_d86a, 1_000_000),
+            (0x1e03_77ae, 0),
+            (0x1e03_77ae, u32::MAX),
         ];
         for _ in 0..4000 {
             let exponent = 0x04 + (sequence(&mut seed) % 0x1a) as u32;
@@ -720,9 +739,6 @@ mod tests {
             let Some(target) = U256::from_compact(bits) else {
                 continue;
             };
-            if target > Network::Bitcoin.pow_limit() {
-                continue;
-            }
             let parent = ChainPoint {
                 hash: [0; 32],
                 height: 2015,
@@ -731,16 +747,21 @@ mod tests {
                 period_start_time: 0,
                 chain_work: U256::ZERO,
             };
-            let expected = CompactTarget::from_next_work_required(
-                CompactTarget::from_consensus(bits),
-                u64::from(elapsed),
-                params,
-            );
-            assert_eq!(
-                Network::Bitcoin.next_bits(&parent),
-                Ok(expected.to_consensus()),
-                "bits {bits:08x} over {elapsed} seconds"
-            );
+            for (network, params) in networks {
+                if target > network.pow_limit() {
+                    continue;
+                }
+                let expected = CompactTarget::from_next_work_required(
+                    CompactTarget::from_consensus(bits),
+                    u64::from(elapsed),
+                    params,
+                );
+                assert_eq!(
+                    network.next_bits(&parent),
+                    Ok(expected.to_consensus()),
+                    "bits {bits:08x} over {elapsed} seconds on {network:?}"
+                );
+            }
             assert_eq!(Network::Regtest.next_bits(&parent), Ok(bits));
         }
     }

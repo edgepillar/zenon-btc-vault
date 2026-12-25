@@ -86,10 +86,12 @@ jobs:
           cmp "$work_dir/core-regtest.txt" research/zeno-multi-asset-vault/vault-spv/tests/core-regtest.txt
           deposit_datadir="$(mktemp -d "${work_dir}/regtest-spv-deposit.XXXXXX")"
           python3 -B -m tests.regtest_spv_deposit "$deposit_datadir" "$work_dir/bitcoind"
+          signet_datadir="$(mktemp -d "${work_dir}/regtest-signet-light-vault.XXXXXX")"
+          python3 -B -m tests.regtest_signet_light_vault "$signet_datadir" "$work_dir/bitcoind"
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
           # Again with the hash and the division that take a contract less gas, and
           # the coinbase in pieces.
-          cargo +1.96.0 test --locked --manifest-path "$spv_manifest" --features pieces
+          cargo +1.96.0 test --locked --manifest-path "$spv_manifest" --features pieces,signet
           # The light client on the same verifier, in 2,000 random worlds, in 1,000
           # races with a private branch, and against Bitcoin Core's own answers about
           # a random tree of 2,000 blocks.
