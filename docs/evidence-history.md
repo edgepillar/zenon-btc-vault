@@ -788,6 +788,11 @@ public Signet.
 [2026-12-25 light vault Signet manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-signet.json) ·
 [2026-12-25 light vault Signet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-signet)
 
+A sixty-seventh added the log of the devnet run in which the depositor's own
+program authorizes the payout.
+[2026-12-25 light vault authorization manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-authorization.json) ·
+[2026-12-25 light vault authorization checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-authorization)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

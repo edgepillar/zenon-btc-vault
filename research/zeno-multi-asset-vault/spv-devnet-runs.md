@@ -15,7 +15,14 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `b75dd24`, passed on 25 December 2026 in 77 minutes once the
+The latest run, at `784795a`, passed on 25 December 2026 in 77 minutes once the
+devnet was up. After the second deposit the depositor's own program took the
+authorization of the payout, with 439,715 gas, which the flow had done before.
+Every call took the same gas as in the run before.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has them all.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51832919399/job/160245700053)
+
+The run before, at `b75dd24`, passed on the same day in 77 minutes once the
 devnet was up. It was the first to end with a payout. After the depositor had
 got the first deposit back, Core mined another payment to the vault.
 [`light-release.ts`](light-release.ts), the program of whoever holds the
@@ -26,10 +33,9 @@ let the payout out: the payment lay in block 121, so a refund could not come
 before block 127. The cooperative key signed, and Core took the payout in block
 123. The second deposit took 746,414 gas. The relayer made 56 calls with
 41,817,000 gas and 1,179,580 for the dearest, as before.
-[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51820121090/job/160204883026)
 
-The run before, at `e13d931`, passed on the same day in 58 minutes once the
+Another one, at `e13d931`, passed on the same day in 58 minutes once the
 devnet was up. After Core had mined the heavier branch, Settlement's
 administrator paused the domain, and only then did the flow start the relayer
 again. The relayer told its operator with the alert `paused` until which
