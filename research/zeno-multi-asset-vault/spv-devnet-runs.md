@@ -142,8 +142,24 @@ attempt before this one looked for the module in the wrong directory and stopped
 before it paid anything.
 [Run on Signet](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51816666212/job/160193861874)
 
-The run shows that the programs work with blocks that come when they come. It
-says nothing about the price of an attack, since Signet's blocks take so little
+The second run, at `c6a3b97`, passed on the same day and ended with a payout.
+Its module leaves twelve blocks before a refund, and block 336,732 was its root.
+[The payment](https://mempool.space/signet/tx/d7a2186e4132dd2a8fa0f10b3de6afa37b2b1aa4a9eee5fdfceecd2aca54ef0a)
+of 378 sats lay in block 336,750, so a refund could come from block 336,762 on.
+The vault took the deposit once the client had held that block for long enough,
+and the depositor authorized the payout. [`light-release.ts`](light-release.ts)
+waited until Settlement had finalized both. With the node at block 336,753 it
+said that the payout fitted the next eight blocks alone. The cooperative key
+signed, and Signet confirmed
+[the payout](https://mempool.space/signet/tx/bded7101fb6eb225eacdc32b2df624e3235cd560be55658109b5cad4693e1f52)
+in block 336,755. The relayer made seven calls with 5,563,675 gas and raised no
+alert.
+[`light-signet-payout-receipt.json`](light-signet-payout-receipt.json) has every
+call.
+[Run on Signet](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51832268066/job/160243598374)
+
+Both runs show that the programs work with blocks that come when they come. They
+say nothing about the price of an attack, since Signet's blocks take so little
 work that anybody can forge them.
 
 ## On the newer sources
