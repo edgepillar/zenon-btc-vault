@@ -26,6 +26,14 @@ Several relayers can serve one vault without knowing each other. If another one
 is faster, a relayer's call may revert, and it goes on without an alert.
 [One of them can stand by](#the-relayer) for the other.
 
+No program of this vault takes the owner's authorization of a payout, or tells
+whoever releases the bitcoin when that is safe. The owner calls `authorize`
+with a tool of its own. The one who releases has to see the authorization in a
+batch that Settlement has finalized, the payment unspent on a node of its own,
+and enough blocks left before the owner could take the bitcoin back. The
+[vault on a light client](contract-light-client/README.md#a-payout) has programs
+for both.
+
 ## Before a deployment
 
 1. Choose the constants of the module.

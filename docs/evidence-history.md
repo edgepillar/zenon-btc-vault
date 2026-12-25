@@ -793,6 +793,11 @@ program authorizes the payout.
 [2026-12-25 light vault authorization manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-authorization.json) ·
 [2026-12-25 light vault authorization checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-authorization)
 
+A sixty-eighth added the log of the run in which that vault's bitcoin is paid out
+on the public Signet.
+[2026-12-25 light vault Signet payout manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-signet-payout.json) ·
+[2026-12-25 light vault Signet payout checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-signet-payout)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

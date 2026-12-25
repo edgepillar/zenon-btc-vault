@@ -1,0 +1,151 @@
+{
+  "schema": "zenon-btc-vault/light-vault-signet/v1",
+  "bitcoinCore": "/Satoshi:32.1.0/",
+  "firstRoot": 336732,
+  "funding": {
+    "txid": "d7a2186e4132dd2a8fa0f10b3de6afa37b2b1aa4a9eee5fdfceecd2aca54ef0a",
+    "sats": 378,
+    "height": 336750
+  },
+  "payout": {
+    "txid": "bded7101fb6eb225eacdc32b2df624e3235cd560be55658109b5cad4693e1f52",
+    "height": 336755,
+    "refundFrom": 336762
+  },
+  "blocks": {
+    "count": 5,
+    "medianSeconds": 630,
+    "mostSeconds": 811
+  },
+  "alerts": [],
+  "contract": "1b3a47cd54ce3bcf2fc9cfcccd39753e32a6618d14e8474f58300b7255b4aaf4",
+  "codeHash": "2d099e613c71f4921a392d9cf35eaaaa93b4ebcf7df32447a04d9257979391d2",
+  "wasmBytes": 50721,
+  "chainId": "fde2e7378673984ee52a4a1d79dea6d6df4061a8f3cfe3ecd33329b3592c82cf",
+  "inputGas": 2000000,
+  "dearestCall": 1048660,
+  "root": 336744,
+  "tip": 336753,
+  "clock": "374",
+  "calls": [
+    {
+      "method": "authorize",
+      "caller": "z1qpeet8dcjg0m6x6m3tg437wnc42aa2nez2fzth",
+      "payloadBytes": 112,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "gasUsed": 440318,
+      "globalInputIndex": 9,
+      "batchId": 9,
+      "sendHash": "e60c73699f2cd49e73fffa8d14267fef3f8206ca63c8ca45119218e46a59b536"
+    }
+  ],
+  "owned": [
+    {
+      "method": "register",
+      "caller": "z1qpeet8dcjg0m6x6m3tg437wnc42aa2nez2fzth",
+      "evidenceBytes": 1037,
+      "payloadBytes": 1165,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 1048660,
+      "globalInputIndex": 8,
+      "batchId": 8,
+      "sendHash": "472626545de5a3f624a9fabf90688ae0726780b512256eb30e1e224d884117d9"
+    }
+  ],
+  "relayed": [
+    {
+      "method": "tick",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 0,
+      "payloadBytes": 4,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 446097,
+      "globalInputIndex": 2,
+      "batchId": 2,
+      "sendHash": "da5436c3ffca77d3ebb007522683e94d93e37ecf0397abd21436cb62ee475ab8"
+    },
+    {
+      "method": "relay",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 352,
+      "payloadBytes": 396,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 1027074,
+      "globalInputIndex": 3,
+      "batchId": 3,
+      "sendHash": "e154cb7e8e8f675c85abe72e2551a45c94c7b6c33a978a7d8a8f1367deccf8ae"
+    },
+    {
+      "method": "relay",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 352,
+      "payloadBytes": 396,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 1027074,
+      "globalInputIndex": 4,
+      "batchId": 4,
+      "sendHash": "7cc0b536eabf75d34b8a5f5a5cd0f687dd676cc5cc7679a1d929d6e849568e7d"
+    },
+    {
+      "method": "relay",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 44,
+      "payloadBytes": 88,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 556067,
+      "globalInputIndex": 5,
+      "batchId": 5,
+      "sendHash": "fc0b8521c21597913bc7607d1cea12aa7e21633d76e211b7c33ab2481d5e3a30"
+    },
+    {
+      "method": "relay",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 132,
+      "payloadBytes": 176,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 968350,
+      "globalInputIndex": 6,
+      "batchId": 6,
+      "sendHash": "d8dee5667f803453af523ec01409d18d237de95bba3f0d0dd35e4301b0533dc6"
+    },
+    {
+      "method": "relay",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 44,
+      "payloadBytes": 88,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 818148,
+      "globalInputIndex": 7,
+      "batchId": 7,
+      "sendHash": "f7c531f329d55e2e854efb3e5b2a2f8fb80f90b283fa283c435c79647d6756a6"
+    },
+    {
+      "method": "tick",
+      "caller": "z1qp00xw6ppsfenjn23rh45r34m8xkdfwp9smurc",
+      "evidenceBytes": 0,
+      "payloadBytes": 4,
+      "status": "SUCCESS",
+      "abortCode": 0,
+      "returnData": "",
+      "gasUsed": 720865,
+      "globalInputIndex": 10,
+      "batchId": 10,
+      "sendHash": "78d37cf6c76ffa5d43c600b8392bd9755f7183b3a36d136d2ad2f97b433fd0da"
+    }
+  ]
+}
