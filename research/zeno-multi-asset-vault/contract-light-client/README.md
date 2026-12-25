@@ -87,6 +87,13 @@ the contract's whole delay, the public chain never led for longer than the
 relayer needs to answer. The owner's calls go out when the decision says so, and
 the contract has to take them then.
 
+Another [test](../../../tests/light_vault_history.py) plays three weeks of
+mainnet's own blocks with the [configuration below](#running-a-relayer). The
+relayer comes when the client is four days behind, is down for two days, and
+finds Settlement closed for a week. Each time the client has to be level with
+the network within three hours. Its clock may not stand after that, and the
+operator hears of the pause and of nothing else.
+
 ## Before a deployment
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
@@ -108,6 +115,9 @@ the contract has to take them then.
    funding, so nothing moves to another deployment later.
 5. Buy storage quota for it: up to 180 KB for the blocks above the root, some
    630 KB for each year of kept hashes, and about 200 bytes for each deposit.
+   Keep 210 KB more in reserve. So much do the blocks take that come at once
+   after a week in which Settlement took no calls, and the root needs months to
+   work them off.
 6. Start [a relayer](#running-a-relayer) before the first deposit, and better
    two by different people. The first call puts the client into the contract.
 
@@ -136,8 +146,8 @@ branch. For the module with mainnet's rules a configuration looks like this:
     { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
-  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000", "storageAlert": 65536,
-  "budget": { "gasPerDay": 120000000, "state": "budget.json" },
+  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000", "storageAlert": 262144,
+  "budget": { "gasPerDay": 500000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
 ```
@@ -149,9 +159,12 @@ blocks, and only after eight that fit twice as many again. A tick goes right
 before a single block that did not fit, since the root's steps come first in an
 input, and more ticks if that is not enough. The budget bounds what a day may
 cost, but never holds back an answer to a branch that the node does not follow.
-Below `storageAlert` bytes of storage quota left it raises the `storage` alert.
-The client needs about 1.7 KB more a day, and a call that finds none fails, an
-answer to a branch too. Anyone can buy the vault more.
+A usual day takes some 60 million gas, and the day after a week's pause of
+Settlement up to 390 million. Once a budget is spent, the client's clock stands
+for the rest of the day, so it should have room for that. Below `storageAlert`
+bytes of storage quota left it raises the `storage` alert. The client needs
+about 1.7 KB more a day, and 210 KB at once after a week's pause. A call that
+finds none fails, an answer to a branch too. Anyone can buy the vault more.
 
 An executor of its own, the alert command and a sign of life are set up, and its
 alerts read,

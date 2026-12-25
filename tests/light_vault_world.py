@@ -51,10 +51,10 @@ BITCOIN, UNKNOWN_PARENT, TOO_EARLY, CLOSED, MISSING_PIECE = 1, 2, 7, 13, 14
 class LightVault(Vault):
     module = "btc_vault_light"
 
-    def __init__(self, program, directory):
-        super().__init__(program, directory)
+    def __init__(self, program, directory, storage=1 << 20, **more):
+        super().__init__(program, directory, **more)
         self.plasma_limit = INPUT_GAS
-        self.send("buyStorage", OWNER, bytes=1 << 20)
+        self.send("buyStorage", OWNER, bytes=storage)
 
     def client(self):
         return Client({HEAD: self.leaf(HEAD)})
@@ -92,10 +92,8 @@ class Node:
 class Shown:
     """What the proven state shows: a vault in an executor of its own, which gets every call some Momentums later."""
 
-    def __init__(self, program, directory, fixture, late):
-        self.late, self.waiting = late, deque()
-        self.vault = LightVault(program, directory)
-        self.vault.expect(fixture)
+    def __init__(self, vault, late):
+        self.vault, self.late, self.waiting = vault, late, deque()
 
     def call(self, momentum, *call):
         self.waiting.append((momentum, call))
@@ -105,6 +103,47 @@ class Shown:
             self.vault.momentum, (sender, method, arguments, proof, more) = self.waiting.popleft()
             self.vault.call(sender, method, arguments, proof, **more)
         return self.vault.leaf(key)
+
+
+class Domain:
+    """A vault, and what its proven state shows. `vault` makes one, and the second gets every call `late` Momentums
+    later."""
+
+    def __init__(self, vault, late):
+        self.vault, self.late, self.story = vault(), late, []
+        self.shown = Shown(vault(), late) if late else None
+
+    @property
+    def now(self):
+        return self.vault.momentum
+
+    def note(self, text):
+        self.story.append(f"{self.now}: {text}")
+
+    def call(self, sender, method, arguments=b"", proof=None, **more):
+        receipt = self.vault.call(sender, method, arguments, proof, **more)
+        if self.shown is not None:
+            self.shown.call(self.now, sender, method, arguments, proof, more)
+        self.note(f"{method} {receipt['status']} {receipt['abortCode']} with {receipt['gasUsed']} gas")
+        return receipt
+
+    def leaf(self, key, proven=False):
+        """A value of the vault's storage, now or as the proven state has it."""
+        return self.shown.leaf(key, self.now) if proven and self.shown is not None else self.vault.leaf(key)
+
+    def read(self, ask, proven=False):
+        """An answer about the client, whose values are read as it needs them."""
+        values = {HEAD: self.leaf(HEAD, proven)}
+        while True:
+            try:
+                return ask(Client(values))
+            except Missing as missing:
+                values[missing.key] = self.leaf(missing.key, proven)
+
+    def close(self):
+        end(self.vault.process)
+        if self.shown is not None:
+            end(self.shown.vault.process)
 
 
 class Program:
@@ -233,6 +272,9 @@ class Relayer(Program):
     Settlement takes a call some Momentums after it went out, and the process hears what became of it once the proven
     state shows it."""
 
+    # What the contract's module fixes of its client.
+    rules = RULES
+
     def __init__(self, world, account, interval, latency):
         super().__init__(world)
         self.account, self.interval, self.latency = account, interval, latency
@@ -242,12 +284,15 @@ class Relayer(Program):
         # after one.
         self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_300_000]), 0
 
+    @property
+    def options(self):
+        return {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
+                "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
+
     def start(self):
-        options = {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
-                   "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
         # What this process has sent, and what it has not heard of yet.
         self.own, self.untold = set(), deque()
-        self.begin("relayer", options)
+        self.begin("relayer", self.options)
 
     def look(self):
         """What its node has. The node falls behind now and then."""
@@ -313,8 +358,9 @@ class Relayer(Program):
 
     def decide(self, values, momentum, last, sent=None, cap=None):
         """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
-        arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", RULES.depth,
-                     "--patience", RULES.patience, "--steps", RULES.steps, "--margin", RULES.margin, "--last", last]
+        rules = self.rules
+        arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", rules.depth,
+                     "--patience", rules.patience, "--steps", rules.steps, "--margin", rules.margin, "--last", last]
         arguments += [] if sent is None else ["--sent", *sent]
         arguments += [] if cap is None else ["--cap", cap]
         node = Node(self.world.public, self.seen)
@@ -364,15 +410,14 @@ class OwnerNode(Node):
         return final_evidence(top, self.chain.headers(self.place, top), self.proof)
 
 
-class World:
+class World(Domain):
     def __init__(self, seed, program, directory):
         self.random, self.fixture = Random(seed), Fixture()
-        self.vault = LightVault(program, directory)
-        self.vault.expect(self.fixture)
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
-        self.share, self.late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
-        self.shown = Shown(program, directory, self.fixture, self.late) if self.late else None
+        self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
+        super().__init__(lambda: LightVault(program, directory), late)
+        self.vault.expect(self.fixture)
         self.public, self.private = Branch(self.fixture.blocks[:]), None
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2))
         # The guarantee rests on the one relayer that is always up.
@@ -383,29 +428,14 @@ class World:
         # The client's clock whenever the relayer's node had a heavier chain than the miner, and when that lead began.
         self.ahead, self.led = [], None
         self.longest, self.running, self.mining = 0, 0, True
-        self.story = []
         # Whether the client held each refund's block, and whether deep enough for long enough.
         self.refunds = []
         # How many pieces of a long coinbase went before the owner's refund.
         self.pieces = 0
 
     @property
-    def now(self):
-        return self.vault.momentum
-
-    def note(self, text):
-        self.story.append(f"{self.now}: {text}")
-
-    @property
     def seen(self):
         return self.relayer.seen
-
-    def call(self, sender, method, arguments=b"", proof=None, **more):
-        receipt = self.vault.call(sender, method, arguments, proof, **more)
-        if self.shown is not None:
-            self.shown.call(self.now, sender, method, arguments, proof, more)
-        self.note(f"{method} {receipt['status']} {receipt['abortCode']} with {receipt['gasUsed']} gas")
-        return receipt
 
     def register(self):
         fixture, chain = self.fixture, self.public
@@ -494,19 +524,6 @@ class World:
                 self.note(f"the forger is paid at {client.clock}")
                 assert not late, (f"The public chain led {late[-1][0]} Momentums before, for {late[-1][1]}, and the "
                                   f"relayer needs {needs}")
-
-    def leaf(self, key, proven=False):
-        """A value of the vault's storage, now or as the proven state has it."""
-        return self.shown.leaf(key, self.now) if proven and self.shown is not None else self.vault.leaf(key)
-
-    def read(self, ask, proven=False):
-        """An answer about the client, whose values are read as it needs them."""
-        values = {HEAD: self.leaf(HEAD, proven)}
-        while True:
-            try:
-                return ask(Client(values))
-            except Missing as missing:
-                values[missing.key] = self.leaf(missing.key, proven)
 
     def relay(self):
         """The relayers' calls arrive, and their rounds begin."""
@@ -633,9 +650,7 @@ class World:
     def close(self):
         for program in filter(None, (self.relayer, self.helper, self.owner)):
             program.stop()
-        end(self.vault.process)
-        if self.shown is not None:
-            end(self.shown.vault.process)
+        super().close()
 
 
 def main():

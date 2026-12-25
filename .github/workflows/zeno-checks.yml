@@ -350,6 +350,9 @@ jobs:
             # A relayer's decisions against the same contract, with a miner who forges a refund. Always the same worlds.
             seq 1 8 32 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.light_vault_world \
               "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 8 --first FIRST
+            # Three weeks of mainnet's blocks with the relayer's configuration as the vault's page gives it.
+            timeout --kill-after=10s 10m python3 -B -m tests.light_vault_history \
+              "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" "$headers" "$first"
             exit 0
           fi
           worlds=1; [[ "$PART" != contract ]] || worlds=12
