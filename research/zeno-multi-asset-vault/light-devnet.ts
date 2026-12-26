@@ -11,12 +11,13 @@
 // depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
 // deposit back. The withdrawal is relayed, released and received on L1.
 //
-// The depositor then hands a second deposit over for another payment, and this one is paid out. light-release.ts, the
-// program of whoever holds the cooperative key, waits until Settlement has finalized the depositor's authorization and
-// says that the payout may go out. The key signs it, and Core takes it before a refund could come.
+// The depositor then hands a second deposit over, and this one is paid out. Its release key lies in two wallets of Bitcoin
+// Core, the depositor's and an operator's, and the depositor's wallet pays for the deposit. light-release.ts, the program
+// of whoever signs a payout, waits until Settlement has finalized the depositor's authorization and says that the payout
+// may go out. Both wallets sign it, the operator's pays the fee, and Core takes it before a refund could come.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdir } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { settlement } from "znn-typescript-sdk"
@@ -78,7 +79,7 @@ async function startBitcoin() {
   const port = await freePort()
   const node = spawn(join(work, "bitcoind"), [
     "-regtest", `-datadir=${datadir}`, "-server", "-networkactive=0", "-listen=0", "-dnsseed=0", "-fixedseeds=0",
-    "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", `-rpcport=${port}`, "-disablewallet=1", "-printtoconsole=0",
+    "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", `-rpcport=${port}`, "-printtoconsole=0",
   ], { cwd: datadir, stdio: "ignore" })
   const cookie = join(datadir, "regtest", ".cookie")
   const version = await waitFor("Bitcoin Core's regtest RPC", 30_000, async () => {
@@ -108,10 +109,11 @@ async function lightVault(ctx: Ctx) {
     return hex(key)
   }
   const node = ["--rpc-port", String(rpcPort), "--cookie", cookie]
-  const mine = async <T>(stage: "main" | "fork" | "fund" | "payout", ...more: string[]) => await python<T>(repo, [
+  const mine = async <T>(stage: "main" | "fork") => await python<T>(repo, [
     "tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", hex(user.address.getBytes()),
-    "--contract-id", contract, ...more,
+    "--contract-id", contract,
   ])
+  const wallets = async <T>(...command: string[]) => await python<T>(repo, ["tests.light_wallets", ...node, ...command])
   const prove = async (txid: string, ...flags: string[]) => {
     const { root } = await head()
     return await python<{ height: number; evidence: string }>(repo, [
@@ -192,9 +194,13 @@ async function lightVault(ctx: Ctx) {
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
-    const second = await mine<{ fundingTxidRpc: string; fundingHeight: number }>("fund")
-    const agreed = { ...terms, txid: second.fundingTxidRpc }
-    // The one who releases the bitcoin watches from the start, and lets nothing out before the authorization.
+    const { refundKey, cooperativeKey } = await wallets<{ refundKey: string; cooperativeKey: string }>("keys")
+    const shared = { ...terms, refundKey, cooperativeKey }
+    const owed = await runDeposit("second-payment.json", shared)
+    assert.deepEqual([owed.ended, owed.steps, owed.made], [0, ["pay"], []])
+    const second = await wallets<{ fundingTxidRpc: string; fundingHeight: number }>("pay", JSON.stringify(owed.payment))
+    const agreed = { ...shared, txid: second.fundingTxidRpc }
+    // Whoever signs the payout watches from the start, and lets nothing out before the authorization.
     const releasing = runRelease("release.json", agreed, PAYOUT_BLOCKS)
     const handedOverToo = await runDeposit("second.json", { ...agreed, authorize: true })
     assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "authorize", "authorized"]])
@@ -203,7 +209,11 @@ async function lightVault(ctx: Ctx) {
     const { payout } = released
     assert.deepEqual([payout?.txid, payout?.sats, payout?.script, payout?.before],
       [second.fundingTxidRpc, main.payoutSats, `5120${main.recipient}`, second.fundingHeight + CSV_DELAY])
-    const paid = await mine<{ payoutTxidRpc: string; payoutHeight: number }>("payout", "--funding", second.fundingTxidRpc)
+    const file = join(work, "payout.json")
+    await writeFile(file, JSON.stringify(payout), { flag: "wx" })
+    const paid = await wallets<{ payoutTxidRpc: string; payoutHeight: number; signers: number; feeTxidRpc: string; feeSats: number }>(
+      "payout", file, "--blocks", String(PAYOUT_BLOCKS),
+    )
     assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + CSV_DELAY)
     await waitForTip(paid.payoutHeight)
     assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
@@ -226,11 +236,14 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v3", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v4", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, ...back },
-      payout: { height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY },
+      payout: {
+        height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
+        feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
+      },
       ...await vault.receipt(),
     })
   } finally {
