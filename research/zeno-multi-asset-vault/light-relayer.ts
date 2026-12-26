@@ -19,7 +19,7 @@
 // of `storage`, Settlement has `paused` and takes no calls, the contract `refused` a call, no batch held one for long
 // (`unsettled`), or a round has `failed`. A spent budget withholds every call but an answer to a branch. While Settlement
 // takes no calls the loop sends none, and it goes on once the pause ends.
-import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
+import { RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
 export const MOMENTUM_MS = 10_000
@@ -150,7 +150,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
     try {
       const view = await io.open()
       if (sent !== undefined && view.momentum > sent.at + BigInt(lost)) sent = undefined
-      budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
+      forgetSpent(budget, now())
       const { storageLeft, closed } = view
       await set("storage", storageLeft !== undefined && storageLeft < storageAlert
         ? `The vault has ${storageLeft} bytes of storage quota left` : undefined)

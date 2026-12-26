@@ -390,6 +390,14 @@ export function spentGas(budget: GasBudget, at: number): number {
   return budget.spent.filter((entry) => entry.at > at - budget.windowMs).reduce((sum, entry) => sum + entry.gas, 0)
 }
 
+// Forgets the calls that the budget's window has passed at `at`. A clock that
+// has been set back puts some of them into the future, and those count from
+// now on, or they would never pass.
+export function forgetSpent(budget: GasBudget, at: number): void {
+  budget.spent = budget.spent.map((entry) => entry.at > at ? { ...entry, at } : entry)
+    .filter((entry) => entry.at > at - budget.windowMs)
+}
+
 // Runs rounds until `until` holds. Unless it keeps running, a node that no
 // longer holds the vault's checkpoint stops the relayer, since no evidence
 // from it can pass.
@@ -483,7 +491,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       const long = (decision.evidence?.length ?? 0) / 2 > ONE_SEND_EVIDENCE
       let submitted = submits(decision) && (closed === undefined || closed.short === true && !long)
       if (submitted && budget !== undefined) {
-        budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
+        forgetSpent(budget, now())
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
