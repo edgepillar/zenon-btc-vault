@@ -1,0 +1,47 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-26",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [],
+ "logs": [
+  {
+   "run": 51923390888,
+   "attempt": 1,
+   "asset": "51923390888-attempt-1-logs.zip",
+   "bytes": 47590,
+   "sha256": "1746eace9ff44e0dea5098ccaf448f2781ac9e57e9f0539bcc4eb9176b3a08c6",
+   "files": 2,
+   "unpacked_bytes": 234085,
+   "workflow": "light-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "4a073f8e29f9a2e4b1071256f7dd827e4beb8fe1",
+   "created_at": "2026-12-26T08:42:58Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51923390888"
+  },
+  {
+   "run": 51933076536,
+   "attempt": 1,
+   "asset": "51933076536-attempt-1-logs.zip",
+   "bytes": 100004,
+   "sha256": "56c6ba863976470225f7515dd4eafa62f6616d7c46d1ecb47c0f5bbbc3568918",
+   "files": 13,
+   "unpacked_bytes": 478077,
+   "workflow": "light-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "0ef0a64b02f2fdf54971ed7ef95c59734f16e925",
+   "created_at": "2026-12-26T10:13:11Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51933076536"
+  }
+ ]
+}
