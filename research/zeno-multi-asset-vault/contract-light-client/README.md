@@ -143,16 +143,15 @@ held for the blocks from height 959,144 on
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
    be, and for how long, before a deposit, before a refund, and before the
-   client's root passes it. The
-   [prices of a forgery](../registrar-spv.md#a-vault-that-holds-a-light-client)
-   follow from them. `CSV_DELAY` says how many blocks after the funding its
-   depositor can take the bitcoin back alone. The deposit takes about 180 of
-   them with these rules, and the payout has to confirm in the rest. So it is
-   1,008 there, a week. The module does not build with rules that contradict
-   each other, such as a root that settles sooner than a refund. `ROOM` says for
-   how many blocks to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what
-   a deposit pays for its storage. Set them at least at what 260 bytes of quota
-   cost.
+   client's root passes it. The [prices of a
+   forgery](../registrar-spv.md#a-vault-that-holds-a-light-client) follow from
+   them. `CSV_DELAY` says how many blocks after the funding its depositor can
+   take the bitcoin back alone. The deposit takes about 180 of them with these
+   rules, and the payout has to confirm in the rest. So it is 1,008 there, a
+   week. The module does not build with rules that contradict each other, such
+   as a root that settles sooner than a refund. `ROOM` says for how many blocks
+   to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a deposit pays
+   for its storage. Set them at least at what 260 bytes of quota cost.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
    [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches
@@ -352,8 +351,8 @@ Core's `bumpfee` can put the change first in it. Core's `send` keeps the order
 if it gets the first payment's `inputs` along with the same `outputs` and
 `options`, and so does [`pay`](#sharing-the-releases-key) below. The new `txid`
 then takes the place of the old one. In the same way `refunds` gets each refund
-that went out. No bitcoin and no deposit goes out once the client has had no input
-for `quiet` Momentums, 720 by default. Both programs have [run on the
+that went out. No bitcoin and no deposit goes out once the client has had no
+input for `quiet` Momentums, 720 by default. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 
 ## A payout
@@ -455,14 +454,15 @@ be locked between the two rounds of a signature.
    restarts before the second one, start again without a PSBT.
 5. Anybody with a confirmed coin sends the payout with `wallet send payout.json
    "$psbt" --feerate 5`. The recipient gets the whole deposit, and a second
-   transaction pays for both. To raise the fee, send it again with a higher rate.
-   Nobody has to sign again.
+   transaction pays for both. To raise the fee, send it again with a higher
+   rate. Nobody has to sign again.
 6. If no payout came, the depositor takes the bitcoin back with
    `wallet back "$txid" --csv-delay 1008 --feerate 5`. The txid that it prints
    goes into the `refunds` of `light-refund.ts`. To raise the fee before a block
-   has it, run it again with a higher rate. That is another refund with a txid of
-   its own, and `refunds` needs both. This also works if the vault has not taken
-   the deposit, wherever its output lies in the payment.
+   has it, run it again with a higher rate. That makes another refund
+   with a txid of its own,
+   and `refunds` needs both. This also works if the vault has not taken the
+   deposit, wherever its output lies in the payment.
 
 `join` reads the wallet's private master key from the node and hands it back in
 the output's descriptor, since Core takes none without. No other step touches
