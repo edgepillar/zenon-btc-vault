@@ -654,7 +654,7 @@ class World(Domain):
         seen, findings = self.read(lambda client: survey(client, node, self.now, RULES.steps, RULES.patience))
         assert ("disconnected" in findings) == self.lost(), (seen, findings)
         if self.lost():
-            self.watched.update(findings)
+            self.watched.update(list(findings))
             return
         height = min(self.seen, tip.height)
         ours = self.read(lambda client: client.hash_at(height)) == node.hash(height)
