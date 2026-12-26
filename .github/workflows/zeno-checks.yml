@@ -50,8 +50,15 @@ on:
         description: Play other mainnet blocks against both vaults, named by the first height, the hash of the block before and the number
         default: ''
       first_world:
-        description: Play only random worlds of the SPV vault and its relayer, from this number on
+        description: Play only random worlds of a vault and its programs, from this number on
         default: ''
+      worlds_of:
+        description: The vault of these worlds
+        type: choice
+        default: spv
+        options:
+          - spv
+          - light
 
 permissions:
   contents: read
@@ -418,7 +425,7 @@ jobs:
         run: bash research/zeno-multi-asset-vault/check-relayer.sh "$(mktemp -d "$RUNNER_TEMP/spv-relayer.XXXXXX")"
 
   spv-worlds:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world && inputs.worlds_of == 'spv'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -461,6 +468,43 @@ jobs:
           first=$((FIRST_WORLD + third * number))
           seq "$first" 25 "$((first + number - 1))" | xargs -P 4 -I FIRST timeout --kill-after=10s 40m \
             python3 -B -m "$worlds" "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 25 --first FIRST
+
+  light-worlds:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world && inputs.worlds_of == 'light'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Play random worlds of the vault on a light client that the other jobs do not play
+        shell: bash
+        env:
+          FIRST_WORLD: ${{ inputs.first_world }}
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$FIRST_WORLD" =~ ^[1-9][0-9]{0,8}$ ]]
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          work="$(mktemp -d "$RUNNER_TEMP/light-vault.XXXXXX")"
+          timeout 30m bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$work"
+          # Each world is a run of its own, so one that fails hides no other. Four need some fifteen seconds.
+          number=500 first=$((FIRST_WORLD + PART * 500))
+          seq "$first" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 10m \
+            python3 -B -m tests.light_vault_world \
+            "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first SEED
 
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build
