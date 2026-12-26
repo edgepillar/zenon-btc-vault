@@ -756,8 +756,8 @@ def main():
               f"{0 if helper is None else len(helper.gas)} calls of another, "
               f"off the node's chain for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
               f"{sum(held and not settled for held, settled in world.refunds)} too early, "
-              f"{world.pieces} pieces of a coinbase, {len(world.owner.calls)} calls of the owner's program in {world.waited} "
-              f"Momentums", flush=True)
+              f"{world.pieces} pieces of a coinbase, {len(world.owner.calls)} calls of the owner's program in "
+              f"{world.waited} Momentums", flush=True)
 
 
 if __name__ == "__main__":
