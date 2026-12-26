@@ -17,7 +17,8 @@ them, and can hold the refund key in the same wallet.
 
 The nonces lie in the node's memory only. After a restart between the two rounds the signers start again without a PSBT.
 `join` hands the wallet's own private key back to it in the output's descriptor, since the wallet takes none without.
-The wallet needs a new backup after that.
+The wallet needs a new backup after that. An older one is enough together with everybody's keys, since `join` can be
+called again at any time.
 """
 
 from __future__ import annotations
@@ -136,11 +137,13 @@ def sign(wallet, payout, blocks, psbt=None):
     rpc = wallet.rpc
     check(rpc, payout, blocks)
     require(psbt is None or same(rpc, psbt, payout), "The PSBT holds another transaction than the payout")
-    psbt = wallet.call("walletprocesspsbt", psbt or unsigned(rpc, payout), True, "DEFAULT", True, False)["psbt"]
+    # The node adds the output that the payout spends. A wallet that joined later than the payment does not know it.
+    psbt = psbt or rpc.call("utxoupdatepsbt", unsigned(rpc, payout))
+    psbt = wallet.call("walletprocesspsbt", psbt, True, "DEFAULT", True, False)["psbt"]
     found, = rpc.call("decodepsbt", psbt)["inputs"]
     nonces, signatures = (len(found.get(f"musig2_{name}", [])) for name in ("pubnonces", "partial_sigs"))
     signers = sum(len(group["participant_pubkeys"]) for group in found.get("musig2_participant_pubkeys", []))
-    require(nonces > 0, "The wallet does not hold a key of the output's release")
+    require(nonces > 0, "The wallet does not hold a key of the output's release. Has it joined?")
     return {"psbt": psbt, "signers": signers, "nonces": nonces, "signatures": signatures,
             "complete": rpc.call("finalizepsbt", psbt)["complete"]}
 
@@ -195,8 +198,9 @@ def back(wallet, txid, csv_delay, feerate):
         require(sats - fee >= DUST, f"The output of {sats} sats cannot pay {fee} sats")
         psbt = rpc.call("createpsbt", [{"txid": txid, "vout": 0, "sequence": csv_delay}],
                         [{address: bitcoin_amount(sats - fee)}], 0, True, 2)
-        signed = wallet.call("walletprocesspsbt", psbt, True, "DEFAULT", True, True)
-        require(signed["complete"], "The wallet does not hold the output's refund key, or it has another CSV delay")
+        signed = wallet.call("walletprocesspsbt", rpc.call("utxoupdatepsbt", psbt), True, "DEFAULT", True, True)
+        require(signed["complete"],
+                "The wallet does not hold the output's refund key. Has it joined, with this CSV delay?")
         return signed["hex"]
 
     fee = ceil(feerate * rpc.call("decoderawtransaction", refund(0))["vsize"])

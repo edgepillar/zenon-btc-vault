@@ -375,7 +375,8 @@ be locked between the two rounds of a signature.
 
    All of them have to see the same `address`, `cooperativeKey` and `refundKey`
    before anybody pays. The two keys go into the configurations above. The
-   wallet needs a new backup now.
+   wallet needs a new backup now. Keep this command too: with an older backup,
+   call it again before anything else.
 3. The depositor's wallet pays what `light-deposit.ts` says. Core's `send` takes
    its `outputs` and `options` as they are.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
