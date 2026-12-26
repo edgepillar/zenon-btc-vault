@@ -9,7 +9,9 @@ use bitcoin::{
     Amount, OutPoint, ScriptBuf, Sequence, Transaction as Reference, TxIn, TxOut, Txid, Witness,
 };
 use common::*;
-use vault_spv::{check_csv_refund, RefundTerms, Transaction};
+use vault_spv::{
+    check_csv_refund, Error, FinalChain, RefundTerms, Transaction, TxProof, WitnessProof,
+};
 
 /// SplitMix64, so every run reads the same transactions.
 struct Random(u64);
@@ -394,4 +396,157 @@ fn a_changed_refund_is_one_only_by_the_rule() {
         taken += usize::from(check(&serialize(&changed)));
     }
     assert!(taken > count(), "{taken} changed refunds are refunds");
+}
+
+/// A proof that this block, the only one linked, holds a transaction, with its
+/// witness or without. Returns its txid and its bytes. With the coinbase read
+/// apart the answer has to be the same, but for the proof's own coinbase.
+fn proven(block: &bitcoin::Block, witness: bool, proof: &[u8]) -> Result<([u8; 32], usize), Error> {
+    let header = serialize(&block.header);
+    let chain = FinalChain::verify(&header, 1, &block.block_hash().to_byte_array())?;
+    let answer = if witness {
+        chain.verify_witness(&WitnessProof::decode(proof)?)
+    } else {
+        chain.verify_transaction(&TxProof::decode(proof)?)
+    };
+    let answer = answer.map(|found| (found.txid, found.tx.len()));
+    #[cfg(feature = "pieces")]
+    {
+        let coinbase = serialize(&strip(&block.txdata[0]));
+        let Ok(vault_spv::Progress::Whole(coinbase)) = vault_spv::Reading::start(&coinbase) else {
+            panic!("a short coinbase is whole");
+        };
+        let apart = if witness {
+            chain.verify_witness_under(&coinbase, &WitnessProof::decode(proof)?)
+        } else {
+            chain.verify_transaction_under(&coinbase, &TxProof::decode(proof)?)
+        };
+        let apart = apart.map(|found| (found.txid, found.tx.len()));
+        assert!(answer.is_err() || answer == apart, "{}", hex(proof));
+    }
+    answer
+}
+
+#[test]
+fn every_transaction_of_a_block_is_proven_and_no_other() {
+    let (mut random, mut repeated) = (Random(5), 0);
+    for size in 2..=40 {
+        let mut txs = fillers(1_000 * size, size - 1);
+        // Some have no witness, and at least one has.
+        for tx in txs.iter_mut().skip(1).step_by(3) {
+            *tx = strip(tx);
+        }
+        let mut chain = Chain::new();
+        chain.mine(txs.clone(), 0);
+        let block = chain.tip();
+        for (at, tx) in txs.iter().enumerate() {
+            let (id, index) = (tx.compute_txid(), at as u32 + 1);
+            let txid = id.to_byte_array();
+            let segwit = !tx.input[0].witness.is_empty();
+            let plain = tx_proof(&chain, id);
+            let whole = encode_witness_proof(&chain, id);
+            assert_eq!(proven(block, false, &plain), Ok((txid, tx.base_size())));
+            let expected = match segwit {
+                true => Ok((txid, tx.total_size())),
+                false => Err(Error::WitnessCommitment),
+            };
+            assert_eq!(proven(block, true, &whole), expected);
+            // Any other byte refuses the proof. So does any other place, but for
+            // one behind the last transaction, where an odd tree repeats it.
+            for (witness, proof) in [(false, &plain), (true, &whole)] {
+                let step = if size < 8 { 1 } else { proof.len() / 8 };
+                for position in (random.below(step)..proof.len()).step_by(step) {
+                    let mut changed = proof.clone();
+                    changed[position] ^= 1 + random.below(255) as u8;
+                    if !(4..8).contains(&position) {
+                        assert!(proven(block, witness, &changed).is_err(), "byte {position}");
+                    }
+                }
+                let places = if size < 20 { 1 << proof[8] } else { 0 };
+                for place in (0..places).filter(|place| *place != index) {
+                    let mut changed = proof.clone();
+                    changed[4..8].copy_from_slice(&place.to_be_bytes());
+                    if let Ok((found, _)) = proven(block, witness, &changed) {
+                        assert!(place >= size && found == txid, "{place} for {index}");
+                        repeated += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(repeated > 20, "{repeated} places repeat a transaction");
+}
+
+/// A chain with one block that holds these transactions, whatever they are.
+fn holding(txdata: Vec<Reference>) -> Chain {
+    let mut chain = Chain::new();
+    let mut block = chain.tip().clone();
+    block.txdata = txdata;
+    let root = block.compute_merkle_root().unwrap().to_byte_array();
+    chain.mine_with_root(block.txdata, root);
+    chain
+}
+
+#[test]
+fn a_proof_needs_the_coinbase_as_the_block_has_it() {
+    let txs = fillers(1, 3);
+    let id = txs[1].compute_txid();
+    let mut chain = Chain::new();
+    let commitment = |byte: u8| TxOut {
+        value: Amount::ZERO,
+        script_pubkey: ScriptBuf::from_bytes(
+            [&[0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed][..], &[byte; 32]].concat(),
+        ),
+    };
+    // The last commitment among its outputs counts, and no other.
+    chain.mine_with_payouts(txs.clone(), 0, &[commitment(7)]);
+    let proof = encode_witness_proof(&chain, id);
+    let expected = Ok((id.to_byte_array(), txs[1].total_size()));
+    assert_eq!(proven(chain.tip(), true, &proof), expected);
+    let mut txdata = chain.tip().txdata.clone();
+    txdata[0].output.push(commitment(8));
+    let later = holding(txdata.clone());
+    let proof = encode_witness_proof(&later, id);
+    let expected = Err(Error::WitnessCommitment);
+    assert_eq!(proven(later.tip(), true, &proof), expected);
+    let proof = tx_proof(&later, id);
+    assert!(proven(later.tip(), false, &proof).is_ok());
+    // A null txid alone makes no coinbase.
+    txdata[0].input[0].previous_output.vout = 0;
+    let spending = holding(txdata);
+    let proof = tx_proof(&spending, id);
+    let header = serialize(&spending.tip().header);
+    let hash = spending.tip().block_hash().to_byte_array();
+    let linked = FinalChain::verify(&header, 1, &hash).unwrap();
+    let refused = linked.verify_transaction(&TxProof::decode(&proof).unwrap());
+    assert_eq!(refused.unwrap_err(), Error::NotCoinbase);
+}
+
+#[test]
+fn a_branch_deeper_than_the_coinbases_is_refused() {
+    // The second leaf's 64 bytes read as a node above a transaction that the
+    // block does not hold. Only the coinbase's branch shows the tree's depth.
+    let hidden = strip(&filler(1));
+    let beside = [9; 32];
+    let node = |left: &[u8; 32], right: &[u8; 32]| {
+        bitcoin::hashes::sha256d::Hash::hash(&[*left, *right].concat()).to_byte_array()
+    };
+    let first = strip(&coinbase(1, None, &[]));
+    let first_id = first.compute_txid().to_byte_array();
+    let leaf = node(&hidden.compute_txid().to_byte_array(), &beside);
+    let mut chain = Chain::new();
+    chain.mine_with_root(vec![first.clone()], node(&first_id, &leaf));
+    let header = serialize(&chain.tip().header);
+    let hash = chain.tip().block_hash().to_byte_array();
+    let linked = FinalChain::verify(&header, 1, &hash).unwrap();
+    let proof = TxProof {
+        height: 1,
+        index: 2,
+        coinbase: &serialize(&first),
+        coinbase_branch: &leaf,
+        branch: &[beside, first_id].concat(),
+        tx: &serialize(&hidden),
+    };
+    let refused = linked.verify_transaction(&proof);
+    assert_eq!(refused.unwrap_err(), Error::MerkleMismatch);
 }
