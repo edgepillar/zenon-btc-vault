@@ -145,7 +145,7 @@ class Client:
         part = next((part for part in reversed(self.parts) if part[0] <= height), None)
         if part is None:
             return None
-        level = self.value(level_key(height)) or b""
+        level = self.level(height)
         for at in range(0, len(level), BLOCK_SIZE):
             if unpack_from(">II", level, at + PLACE_SIZE) == part[1]:
                 place = Place.read(level, at)
@@ -201,9 +201,15 @@ class Client:
             raise Missing(key)
         return self.values[key]
 
+    def level(self, height):
+        """The records of the blocks at a height above the root. If the root has passed it since the head was read, the
+        hash of one block is there or nothing."""
+        value = self.value(level_key(height))
+        return b"" if value is None or len(value) < BLOCK_SIZE else value
+
     def find(self, height, block_hash):
         """A block above the root, on whichever branch."""
-        level = self.value(level_key(height)) or b""
+        level = self.level(height)
         places = (Place.read(level, at) for at in range(0, len(level), BLOCK_SIZE))
         return next((place for place in places if place.hash == block_hash), None)
 
