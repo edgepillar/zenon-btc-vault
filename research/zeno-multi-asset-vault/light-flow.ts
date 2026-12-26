@@ -247,7 +247,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     const made: ProgramCall[] = []
     const steps: string[] = []
     let payment: { outputs: Record<string, string>[] } | undefined
-    let payout: { txid: string; vout: number; sats: number; script: string; address: string; before: number } | undefined
+    let payout: { txid: string; vout: number; height: number; sats: number; script: string; address: string; before: number } | undefined
     for await (const line of createInterface({ input: child.stdout })) {
       console.log(line)
       const { groups } = /^LIGHT_(?:DEPOSIT|REFUND|RELEASE)_(?<kind>CALL|STEP|PAYMENT|PAYOUT) (?<body>.*)$/.exec(line) ?? {}
@@ -268,7 +268,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
     ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
   })
-  // The one who releases the bitcoin has a node and no key of the vault's.
+  // The release's program has a node and no key.
   const runRelease = async (name: string, deposit: Omit<LightReleaseConfig["deposit"], "owner">, blocks: number) =>
     await runOwner("release", name, {
       zenon: common.zenon, vault: { ...common.vault, codeHash, ...ruled(rules?.release) }, network: "devnet", repository: repo,

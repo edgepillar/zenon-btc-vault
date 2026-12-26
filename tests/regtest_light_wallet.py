@@ -19,27 +19,11 @@ from tempfile import TemporaryDirectory
 
 from regtest import require, start_regtest
 from tests import regtest_vault_spv_core as core
+from tests.light_wallets import Party
 from vault_evidence.light_owner import AUTHORIZED, agreed
 from vault_evidence.spv_deposit import payment
 
 SATS, BLOCKS = 1_250_000, 2
-
-
-class Party:
-    """Somebody with a wallet, who calls the program as its page says."""
-
-    def __init__(self, name):
-        self.name, self.rpc = name, None
-
-    def call(self, *arguments, fails=None):
-        done = subprocess.run(
-            [sys.executable, "-B", "-m", "vault_evidence.light_wallet", "--rpc-port", str(self.rpc.port), "--cookie",
-             str(self.rpc.cookie), "--wallet", self.name, *map(str, arguments)], capture_output=True, text=True)
-        if fails is not None:
-            require(done.returncode == 1 and fails in done.stderr, f"Expected '{fails}', not '{done.stderr}'")
-            return None
-        require(done.returncode == 0, f"{self.name} could not {arguments[0]}: {done.stderr}")
-        return json.loads(done.stdout)
 
 
 class Deposit:

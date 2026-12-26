@@ -1,8 +1,9 @@
 """A payout from the vault on a light client goes out on Bitcoin Core only when the signer's decision says so.
 
-Core mines the vault's payment. The decision waits for the payment's second block, the deposit and its authorization.
-Then the cooperative key signs, and Core takes the payout. Another payment is left alone until its refund could come
-first, and then the decision lets no payout out. The vault's record is written here by hand.
+Two wallets share the release's key and pay as in the devnet run, with the commands of `tests.light_wallets`. The
+decision waits for the payment's second block, the deposit and its authorization. Then both sign, and Core takes the
+payout. Another payment, to the fixture's vault, is left alone until its refund could come first, and then the decision
+lets no payout out. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_release <empty directory> <bitcoind>
 """
@@ -12,56 +13,59 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from regtest import require, start_regtest
-from tests import regtest_vault_spv_core as core
-from vault_evidence.light_owner import AUTHORIZED, REGISTERED
+from tests import light_wallets, regtest_vault_spv_core as core
+from vault_evidence.light_owner import AUTHORIZED, REGISTERED, agreed
+from vault_evidence.spv_deposit import payment
 
 
 class Signer:
-    """The program of whoever holds the cooperative key."""
+    """The program of whoever signs with the release's key."""
 
-    def __init__(self, rpc):
-        self.rpc, self.vault = rpc, core.Vault()
-
-    def decides(self, expected, txid, state, blocks=2):
-        vault = self.vault
-        record = None if state is None else (
-            core.DEPOSITOR + core.ZNN[-10:] + core.VAULT_SATS.to_bytes(8, "big") + core.RECIPIENT + vault.refund_key
-            + bytes([state]) + (9).to_bytes(8, "big")).hex()
-        terms = {
+    def __init__(self, rpc, refund_key, cooperative_key):
+        self.rpc = rpc
+        self.terms = {
             "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
             "asset": core.ZNN.hex(), "amount": core.VAULT_SATS, "recipient": core.RECIPIENT.hex(),
-            "refundKey": vault.refund_key.hex(), "cooperativeKey": core.xonly(vault.internal).hex()}
+            "refundKey": refund_key, "cooperativeKey": cooperative_key}
+
+    def decides(self, expected, txid, state, blocks=2):
+        record = None if state is None else (
+            core.DEPOSITOR + core.ZNN[-10:] + core.VAULT_SATS.to_bytes(8, "big") + core.RECIPIENT
+            + bytes.fromhex(self.terms["refundKey"]) + bytes([state]) + (9).to_bytes(8, "big")).hex()
         answer = json.loads(subprocess.run(
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
-            input=json.dumps({"record": record, "terms": terms, "txid": txid, "blocks": blocks})).stdout)
+            input=json.dumps({"record": record, "terms": self.terms, "txid": txid, "blocks": blocks})).stdout)
         require(answer["step"] == expected, f"Expected {expected}, not {answer['step']}: {answer['reason']}")
         return answer
 
 
-def run(rpc):
-    signer = Signer(rpc)
-    vault = signer.vault
+def run(rpc, files):
+    vault = core.Vault()
     core.mine_live(rpc, vault, "main")
     core.mine_live(rpc, vault, "fork")
-    address = rpc.call("decodescript", core.MINER_SCRIPT.hex())["address"]
-    payment = core.mine_funding(rpc, vault)
-    txid, height = payment["fundingTxidRpc"], payment["fundingHeight"]
+    shared = light_wallets.keys(rpc)
+    signer = Signer(rpc, shared["refundKey"], shared["cooperativeKey"])
+    paid = light_wallets.pay(rpc, payment(rpc, agreed(signer.terms, core.CSV_DELAY)))
+    txid, height = paid["fundingTxidRpc"], paid["fundingHeight"]
     for state, step in ((None, "wait"), (REGISTERED, "wait"), (AUTHORIZED, "release")):
         answer = signer.decides(step, txid, state)
     require(answer["before"] == height + core.CSV_DELAY and answer["payout"]["script"] == f"5120{core.RECIPIENT.hex()}",
             "Expected the recipient and the refund's first block")
-    payout = vault.payout(bytes.fromhex(txid)[::-1])
-    # In the mempool the payout has spent the output already.
-    rpc.call("sendrawtransaction", payout.serialize().hex())
+    # As the program prints it.
+    file = files / "payout.json"
+    file.write_text(json.dumps({**answer["payout"], "before": answer["before"]}), encoding="utf-8")
+    sent = light_wallets.payout(rpc, file, 2)
     signer.decides("over", txid, AUTHORIZED)
-    core.mine(rpc, address, payment["tip"] + 1, [payout], branch=1)
-    signer.decides("over", txid, AUTHORIZED)
-    print(f"PASS: Bitcoin Core took the payout at {payment['tip'] + 1}, before a refund at {answer['before']}", flush=True)
+    print(f"PASS: Bitcoin Core took the payout of {sent['signers']} signers at {sent['payoutHeight']}, before a refund "
+          f"at {answer['before']}", flush=True)
 
     # Core refuses a refund until the decision's last block has passed.
+    signer = Signer(rpc, vault.refund_key.hex(), core.xonly(vault.internal).hex())
+    address = rpc.call("decodescript", core.MINER_SCRIPT.hex())["address"]
     funding = vault.funding(core.coinbase_txid(rpc, rpc.call("getblockhash", 4)))
     refund = vault.refund(funding).serialize().hex()
     height = rpc.call("getblockcount") + 1
@@ -81,8 +85,8 @@ def main():
     parser.add_argument("datadir", type=Path)
     parser.add_argument("bitcoind", type=Path)
     args = parser.parse_args()
-    with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
-        run(rpc)
+    with TemporaryDirectory() as files, start_regtest(args.bitcoind, args.datadir) as rpc:
+        run(rpc, Path(files))
 
 
 if __name__ == "__main__":

@@ -398,7 +398,9 @@ the output's descriptor, since Core takes none without. No other step touches
 it, and it never leaves the machine. A
 [test](../../../tests/regtest_light_wallet.py) goes through these steps with
 Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
-and once with a third signer who never signs.
+and once with a third signer who never signs. In the
+[devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets have
+paid for a deposit and signed its payout this way.
 
 ## Watching from outside
 

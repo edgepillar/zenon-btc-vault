@@ -227,6 +227,9 @@ SUPPLEMENTS = {
         ("0bf2f8e09da82469ae0e304791167e4d1df27aa4b4d36ed1abadc15c3aeb1e18",
          "manifest-2026-12-26-light-vault-mainnet-rehearsal.json",
          "SHA256SUMS-2026-12-26-light-vault-mainnet-rehearsal"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-26-light-vault-shared-key.json":
+        ("665b871cd80624a8c8eb02bb796d3e812829c7cf86a36a213cc532137899aaaa",
+         "manifest-2026-12-26-light-vault-shared-key.json", "SHA256SUMS-2026-12-26-light-vault-shared-key"),
 }
 
 
