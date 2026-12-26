@@ -33,6 +33,16 @@ mkdir "$work/calls"
 source "$here/sp1.sh"
 CALLS="$work/calls" CARGO_TARGET_DIR="$work/call-target" cargo +1.96.0 test --release --locked \
   --manifest-path "$here/call/Cargo.toml" --features recorded -- --include-ignored
+# What the interpreter does in each call, counted by a changed copy of it.
+wasmi=("${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/wasmi-2.0.6)
+mkdir -p "$work/steps/header-proving"
+cp -R "${wasmi[0]}" "$work/steps/wasmi"
+cp -R "$here/call" "$work/steps/header-proving"
+cp -R "$research/state-tree" "$work/steps"
+python3 -B "$here/count_steps.py" "$work/steps/wasmi"
+CARGO_TARGET_DIR="$work/call-target" cargo +1.96.0 run --release --config "patch.crates-io.wasmi.path='$work/steps/wasmi'" \
+  --manifest-path "$work/steps/header-proving/call/Cargo.toml" --features steps --bin steps -- \
+  "$work/calls" "$work/calls.log" "$@"
 # The interpreter needs its crates optimized as one.
 export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 build_guest call-guest
