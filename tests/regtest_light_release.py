@@ -1,9 +1,10 @@
 """A payout from the vault on a light client goes out on Bitcoin Core only when the signer's decision says so.
 
-Two wallets share the release's key and pay as in the devnet run, with the commands of `tests.light_wallets`. The
-decision waits for the payment's second block, the deposit and its authorization. Then both sign, and Core takes the
-payout. Another payment, to the fixture's vault, is left alone until its refund could come first, and then the decision
-lets no payout out. The vault's record is written here by hand.
+Two wallets share the release's key and pay as in the devnet run, with the commands of `tests.light_wallets`. The first
+payment comes back to the depositor after the CSV delay, and a heavier branch confirms this refund one block later. For
+the second one the decision waits for the payment's second block, the deposit and its authorization. Then both sign,
+and Core takes the payout. Another payment, to the fixture's vault, is left alone until its refund could come first, and
+then the decision lets no payout out. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_release <empty directory> <bitcoind>
 """
@@ -44,12 +45,26 @@ class Signer:
 
 
 def run(rpc, files):
-    vault = core.Vault()
-    core.mine_live(rpc, vault, "main")
-    core.mine_live(rpc, vault, "fork")
-    shared = light_wallets.keys(rpc)
-    signer = Signer(rpc, shared["refundKey"], shared["cooperativeKey"])
-    paid = light_wallets.pay(rpc, payment(rpc, agreed(signer.terms, core.CSV_DELAY)))
+    light_wallets.start(rpc)
+
+    def pay(index):
+        shared = light_wallets.keys(rpc, index)
+        signer = Signer(rpc, shared["refundKey"], shared["cooperativeKey"])
+        return signer, light_wallets.pay(rpc, payment(rpc, agreed(signer.terms, core.CSV_DELAY)))
+
+    signer, paid = pay(0)
+    signer.decides("release", paid["fundingTxidRpc"], AUTHORIZED)
+    back = light_wallets.back(rpc, paid["fundingTxidRpc"])
+    signer.decides("over", paid["fundingTxidRpc"], AUTHORIZED)
+    fork = light_wallets.fork(rpc, back["refundTxidRpc"], back["refundHeight"])
+    first = paid["fundingHeight"] + core.CSV_DELAY
+    require((back["refundHeight"], fork["refundHeight"]) == (first, first + 1),
+            "Expected the refund after the CSV delay, and one block later on the heavier branch")
+    signer.decides("over", paid["fundingTxidRpc"], AUTHORIZED)
+    print(f"PASS: the depositor's wallet took {back['refundSats']} sats back at {back['refundHeight']}, and a heavier "
+          f"branch confirmed that at {fork['refundHeight']}", flush=True)
+
+    signer, paid = pay(1)
     txid, height = paid["fundingTxidRpc"], paid["fundingHeight"]
     for state, step in ((None, "wait"), (REGISTERED, "wait"), (AUTHORIZED, "release")):
         answer = signer.decides(step, txid, state)
@@ -64,6 +79,7 @@ def run(rpc, files):
           f"at {answer['before']}", flush=True)
 
     # Core refuses a refund until the decision's last block has passed.
+    vault = core.Vault()
     signer = Signer(rpc, vault.refund_key.hex(), core.xonly(vault.internal).hex())
     address = rpc.call("decodescript", core.MINER_SCRIPT.hex())["address"]
     funding = vault.funding(core.coinbase_txid(rpc, rpc.call("getblockhash", 4)))

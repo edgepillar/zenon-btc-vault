@@ -1,9 +1,11 @@
-"""The wallets of the second deposit in the devnet run of the vault on a light client.
+"""The wallets of the two deposits in the devnet run of the vault on a light client.
 
-The run's Bitcoin node has a wallet of the depositor's and one of an operator's. `keys` makes both, brings them coins
-and lets them share the deposit's release key. `pay` sends what the depositor's program has asked for. `payout` lets
-both sign what `light-release.ts` has released, in two rounds, and the operator pays the fee. The wallets work through
-the program that the vault's page describes, `vault_evidence.light_wallet`. Each command mines the blocks that it needs.
+The run's Bitcoin node has a wallet of the depositor's and one of an operator's. `start` mines a chain with coins for
+both, and `keys` lets them share the release key of a deposit. `pay` sends what the depositor's program has asked for.
+`back` lets the depositor's wallet take the bitcoin back once the CSV delay has passed, and `fork` mines a heavier
+branch that confirms this refund one block later. `payout` lets both sign what `light-release.ts` has released, in two
+rounds, and the operator pays the fee. The wallets work through the program that the vault's page describes,
+`vault_evidence.light_wallet`. Each command mines the blocks that it needs.
 """
 
 import argparse
@@ -18,6 +20,10 @@ from tests import regtest_vault_spv_core as core
 NAMES = ("depositor", "operator")
 COINS_SATS, FEE_SATS = 10_000_000, 10_000
 FEERATE = 5
+# The first coinbase is mature after a hundred more blocks.
+MATURE = 101
+# The blocks on top of a refund, and how many more its heavier branch has than the chain before.
+ABOVE, HEAVIER = 6, 6
 
 
 class Party:
@@ -47,22 +53,28 @@ def mine(rpc, transactions=()):
     return height
 
 
-def keys(rpc):
-    """The keys that the deposit's terms name."""
+def start(rpc):
+    """Mines the chain up to a block with a coin for each wallet."""
+    require(rpc.call("getblockcount") == 0, "Expected a chain without blocks above genesis")
     scripts = []
     for name in NAMES:
         rpc.call("createwallet", name, timeout=60)
         address = rpc.call("getnewaddress", "", "bech32m", wallet=name)
         scripts.append(bytes.fromhex(rpc.call("getaddressinfo", address, wallet=name)["scriptPubKey"]))
-    # Its coinbase pays for nothing else in the run.
-    coinbase = core.coinbase_txid(rpc, rpc.call("getblockhash", 3))
+    for _ in range(MATURE):
+        mine(rpc)
+    coinbase = core.coinbase_txid(rpc, rpc.call("getblockhash", 1))
     left = core.SUBSIDY_SATS - len(scripts) * COINS_SATS - FEE_SATS
     coins = core.Transaction([(coinbase, 0, 0xFFFFFFFD, [b"\x51"])],
                              [*((COINS_SATS, script) for script in scripts), (left, core.MINER_SCRIPT)])
-    mine(rpc, [coins.serialize().hex()])
+    return {"tip": mine(rpc, [coins.serialize().hex()])}
+
+
+def keys(rpc, index):
+    """The keys that the terms of the deposit with this number name."""
     parties = [Party(name, rpc) for name in NAMES]
-    shares = [party.call("share", 0) for party in parties]
-    found = [party.call("join", 0, "--csv-delay", core.CSV_DELAY, "--refund", shares[0]["refund"],
+    shares = [party.call("share", index) for party in parties]
+    found = [party.call("join", index, "--csv-delay", core.CSV_DELAY, "--refund", shares[0]["refund"],
                         *(share["release"] for share in shares)) for party in parties]
     require(found[0] == found[1], "The wallets found different outputs")
     return found[0]
@@ -73,7 +85,38 @@ def pay(rpc, asked):
     sent = rpc.call("send", asked["outputs"], None, "unset", FEERATE, asked["options"], wallet=NAMES[0])
     require(sent["complete"], "The depositor's wallet could not pay")
     height = mine(rpc, [sent["txid"]])
-    return {"fundingTxidRpc": sent["txid"], "fundingHeight": height, "tip": mine(rpc)}
+    output = rpc.call("gettxout", sent["txid"], 0)["scriptPubKey"]["hex"]
+    require(output.startswith("5120"), "Expected the vault's Taproot output first")
+    return {"fundingTxidRpc": sent["txid"], "fundingHeight": height, "outputKey": output[4:], "tip": mine(rpc)}
+
+
+def back(rpc, txid):
+    """Lets the depositor take the bitcoin back in the first block that the CSV delay allows, and mines more on it."""
+    depositor = Party(NAMES[0], rpc)
+    first = rpc.call("getblockcount") + 1 - rpc.call("gettxout", txid, 0)["confirmations"] + core.CSV_DELAY
+    refund = depositor.call("back", txid, "--csv-delay", core.CSV_DELAY, "--feerate", FEERATE)
+    while not refund["sent"]:
+        require(mine(rpc) < first, "Expected the refund in the first block that the delay allows")
+        refund = depositor.call("back", txid, "--csv-delay", core.CSV_DELAY, "--feerate", FEERATE)
+    height = mine(rpc, [refund["txid"]])
+    require(height == first, f"Expected the refund in block {first}, not {height}")
+    for _ in range(ABOVE):
+        mine(rpc)
+    return {"refundTxidRpc": refund["txid"], "refundHeight": height, "refundSats": refund["sats"],
+            "tip": rpc.call("getblockcount")}
+
+
+def fork(rpc, txid, height):
+    """Replaces the refund's block by an empty one, confirms the refund in the next one and mines a longer branch."""
+    tip, block = rpc.call("getblockcount"), rpc.call("getblockhash", height)
+    refund = rpc.call("getrawtransaction", txid, 0, block)
+    rpc.call("invalidateblock", block)
+    require(mine(rpc) == height and mine(rpc, [refund]) == height + 1, "Expected the branch from below the refund")
+    while rpc.call("getblockcount") < tip + HEAVIER:
+        mine(rpc)
+    shown = rpc.call("getrawtransaction", txid, 1, rpc.call("getblockhash", height + 1))
+    require(shown["in_active_chain"], "Expected the refund one block later")
+    return {"refundHeight": height + 1, "tip": rpc.call("getblockcount")}
 
 
 def payout(rpc, file, blocks):
@@ -98,15 +141,22 @@ def main():
     parser.add_argument("--rpc-port", type=int, required=True)
     parser.add_argument("--cookie", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("keys", help="make the wallets and their shared key")
+    commands.add_parser("start", help="make the wallets and a chain with their coins")
+    commands.add_parser("keys", help="let the wallets share a release key").add_argument(
+        "index", type=int, help="the deposit's number")
     commands.add_parser("pay", help="pay for the deposit").add_argument(
         "asked", type=json.loads, help="what light-deposit.ts has printed as the payment")
+    commands.add_parser("back", help="take the bitcoin back and mine it").add_argument("txid", help="the payment")
+    branch = commands.add_parser("fork", help="confirm the refund on a heavier branch, one block later")
+    branch.add_argument("txid", help="the refund")
+    branch.add_argument("height", type=int, help="the refund's block")
     signing = commands.add_parser("payout", help="sign, send and mine the payout")
     signing.add_argument("file", type=Path, help="a file with what light-release.ts has printed as the payout")
     signing.add_argument("--blocks", type=int, required=True)
     args = parser.parse_args()
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
-    answer = {"keys": lambda: keys(rpc), "pay": lambda: pay(rpc, args.asked),
+    answer = {"start": lambda: start(rpc), "keys": lambda: keys(rpc, args.index), "pay": lambda: pay(rpc, args.asked),
+              "back": lambda: back(rpc, args.txid), "fork": lambda: fork(rpc, args.txid, args.height),
               "payout": lambda: payout(rpc, args.file, args.blocks)}[args.command]()
     print(json.dumps(answer), flush=True)
 

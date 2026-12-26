@@ -813,6 +813,11 @@ with two wallets of Bitcoin Core.
 [2026-12-26 light vault shared key manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-shared-key.json) ·
 [2026-12-26 light vault shared key checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-shared-key)
 
+A seventy-second added the log of the run that takes that vault's first deposit
+back with the depositor's wallet.
+[2026-12-26 light vault wallet refund manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-wallet-refund.json) ·
+[2026-12-26 light vault wallet refund checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-wallet-refund)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
