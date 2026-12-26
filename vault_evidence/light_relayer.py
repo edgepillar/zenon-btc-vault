@@ -166,7 +166,8 @@ class Client:
     def deep_for(self, height, depth):
         """For how many Momentums of the clock the best chain has held the block at `height` with as many blocks on it
         as make it `depth` deep, and the work of as many at the root's difficulty. FINAL up to the root, and None if it
-        is not so deep. The contract's `deep_for` answers the same."""
+        is not so deep, or if a block is missing among values that were read at different times. The contract's
+        `deep_for` answers the same."""
         root, tip = self.root, self.tip
         if height <= root.height:
             return FINAL
@@ -185,11 +186,15 @@ class Client:
         low, high = top, tip.height
         while low < high:
             middle = (low + high) // 2
-            if self.best(middle)[0].work < goal:
+            found = self.best(middle)
+            if found is None:
+                return None
+            if found[0].work < goal:
                 low = middle + 1
             else:
                 high = middle
-        return self.clock - self.best(low)[2]
+        found = self.best(low)
+        return None if found is None else self.clock - found[2]
 
     def value(self, key):
         if key not in self.values:
