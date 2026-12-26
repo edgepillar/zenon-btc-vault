@@ -7,9 +7,9 @@ worlds another relayer helps, which now and then is down. Meanwhile a miner keep
 deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. The forger may be paid
 only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
 the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
-with a long coinbase. The deposit and the owner's refund go out from the loop of the owner's programs, in a process as
-well, as `vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same
-world.
+with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
+The deposit and the owner's refund go out from the loop of the owner's programs, in a process as well, as
+`vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
 
@@ -642,11 +642,20 @@ class World(Domain):
             self.off[name] = momentums + 1, enough
             self.longest = max(self.longest, momentums + 1)
 
+    def lost(self):
+        """Whether the client's root is on the miner's branch, so that the client never comes back from there."""
+        root = self.vault.client().root
+        return root.height <= self.seen and not self.public.holds(root.hash, root.height)
+
     def watch(self, tip):
         """Somebody outside with the relayer's node sees another branch exactly when there is one, and no more than the
         relayer has just been allowed."""
         node = Node(self.public, self.seen)
         seen, findings = self.read(lambda client: survey(client, node, self.now, RULES.steps, RULES.patience))
+        assert ("disconnected" in findings) == self.lost(), (seen, findings)
+        if self.lost():
+            self.watched.update(list(findings))
+            return
         height = min(self.seen, tip.height)
         ours = self.read(lambda client: client.hash_at(height)) == node.hash(height)
         assert ("branch" in findings) == (not ours) and seen["node"] == self.seen, (seen, findings)
@@ -680,6 +689,11 @@ class World(Domain):
         self.owner.start()
         for _ in range(6_000):
             self.step(attack=False)
+            if self.lost():
+                # The pauses have left the branch so long that its refund lies below the client's root.
+                self.attack()
+                assert self.forged, "The client's root is on the miner's branch, and the forger was not paid"
+                return
             if not coinbase and not self.owner.paid and self.now % 20 == 0:
                 self.refund(self.public, spare=True)
             if self.random.random() < 1 / 300:
@@ -709,6 +723,7 @@ def main():
         world = World(seed, args.program, args.contract)
         try:
             world.play(args.momentums)
+            lost = world.lost()
         except AssertionError as error:
             print("\n".join(world.story[-40:]))
             raise SystemExit(f"seed {seed}, a miner with {world.share} of the hashrate: {error}")
@@ -717,12 +732,13 @@ def main():
         # Nothing else than a pause or a private branch asks for its operator. A call can still fail when a pause has
         # just begun.
         alerts = world.relayer.alerts
-        assert set(alerts) <= {"behind", "paused", "failed"} and alerts["failed"] <= world.pauses, alerts
+        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected"}, alerts
+        assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
-        # To somebody outside all is well most of the time.
+        # To somebody outside all is well most of the time, unless the miner's branch won.
         watched = world.watched
-        assert 2 * watched["well"] >= watched.total() - 20, watched
+        assert world.forged or 2 * watched["well"] >= watched.total() - 20, watched
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
