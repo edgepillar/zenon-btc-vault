@@ -158,26 +158,26 @@ than the refund in a block with 14 levels.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 670,938 | 1,039,048 |
-| `relay` with four blocks, and four steps of the root | 1,069,731 | 1,533,845 |
-| `tick` | 462,989 | 821,161 |
-| `fill` | 588,125 | 989,169 |
-| `register` | 1,165,805 | 1,570,703 |
-| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,512,433 | 1,922,035 |
-| `authorize` | 460,460 | 814,756 |
-| `refund` | 1,171,450 | 1,577,076 |
-| `refund` from a block that the root has passed, with seven headers | 1,236,542 | 1,621,636 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,436,654 | 1,850,924 |
-| `coinbase` with a piece of 7,936 bytes | 1,280,961 | 1,657,763 |
-| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,222,334 | 1,628,418 |
+| `relay` with a block, and a step of the root | 643,638 | 1,015,732 |
+| `relay` with four blocks, and four steps of the root | 1,004,855 | 1,531,301 |
+| `tick` | 457,163 | 820,557 |
+| `fill` | 577,060 | 984,276 |
+| `register` | 1,051,894 | 1,461,272 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,358,323 | 1,777,123 |
+| `authorize` | 462,863 | 826,915 |
+| `refund` | 1,058,806 | 1,469,450 |
+| `refund` from a block that the root has passed, with seven headers | 1,124,141 | 1,518,899 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,292,507 | 1,714,683 |
+| `coinbase` with a piece of 7,936 bytes | 1,195,435 | 1,589,495 |
+| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,096,591 | 1,506,857 |
 
 One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
 blocks from height 689,300 on, some 145 days with eleven changes of the
 difficulty, among them the fall by 27.9 percent. The root waits for a depth of
 576 blocks and for six hours. The relayer sends an input for every four blocks
-and at least one an hour. With the new table the dearest of them takes 1,905,319
-gas, and all of them together 61 million a day. A relayer that starts four days
-behind needs 53 inputs. With today's table it is 42 million a day, where the
+and at least one an hour. With the new table the dearest of them takes 1,798,327
+gas, and all of them together 59 million a day. A relayer that starts four days
+behind needs 48 inputs. With today's table it is 39 million a day, where the
 checkpoint of `contract-spv` takes about 200 million at that depth.
 
 On 25 December 2026 the same test, with the module of that day, followed the
@@ -198,39 +198,64 @@ cost test reads, writes and returns. The
 the root of a state with 100,000 other values and a proof of each value that the
 call needs. It runs the contract in
 [wasmi](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R14-wasmi-runtime-configuration.md),
-the interpreter that Zeno has chosen. All 150 recorded calls end there with the
-same gas, the same result and the same new root as in the executor, which uses
-another interpreter.
+the interpreter that Zeno has chosen. Each of some 150 recorded calls ends there
+with the same gas, the same result and the same new root as in the executor,
+which uses another interpreter.
 
-| Call | Gas | Units | Units for a further one | Units for each gas of it |
-| --- | ---: | ---: | ---: | ---: |
-| `tick` | 821,161 | 15.9 million | 2.0 million | 15 |
-| `fill` | 989,169 | 17.3 million | 3.4 million | 18 |
-| `authorize` | 814,756 | 16.3 million | 2.4 million | 19 |
-| `relay` with a block, and a step of the root | 1,039,048 | 18.9 million | 4.8 million | 15 |
-| `relay` with four blocks, and four steps of the root | 1,533,845 | 25.7 million | 11.6 million | 15 |
-| `register` | 1,570,703 | 28.7 million | 14.7 million | 17 |
-| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,922,035 | 35.0 million | 20.9 million | 17 |
-| `refund` | 1,577,076 | 28.6 million | 14.6 million | 17 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,850,924 | 33.4 million | 19.4 million | 17 |
+| Call | Gas | Units | Units for a further one | Units for each gas of it | Steps of it |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tick` | 820,557 | 15.7 million | 1.5 million | 13 | 29,204 |
+| `fill` | 984,276 | 16.7 million | 2.4 million | 15 | 42,729 |
+| `authorize` | 826,915 | 16.3 million | 2.1 million | 18 | 48,845 |
+| `relay` with a block, and a step of the root | 1,015,732 | 18.0 million | 3.6 million | 13 | 82,488 |
+| `relay` with four blocks, and four steps of the root | 1,531,301 | 23.7 million | 9.3 million | 13 | 223,834 |
+| `register` | 1,461,272 | 24.5 million | 10.1 million | 14 | 320,644 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,777,123 | 28.6 million | 14.2 million | 14 | 473,170 |
+| `refund` | 1,469,450 | 24.4 million | 10.0 million | 13 | 318,204 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,714,683 | 27.6 million | 13.2 million | 13 | 436,427 |
 
 A unit is SP1's own measure of the work. The third column has the whole proof of
 one call. Of that, some 14 million go into the module: the interpreter checks
-and translates its 68 KB, counters of gas included. A batch does that once for
+and translates its 70 KB, counters of gas included. A batch does that once for
 all of its calls, so the fourth column has what one more call in the same proof
-takes, and the last one divides that by the gas that is not for loading the
+takes, and the fifth one divides that by the gas that is not for loading the
 module.
-[Run at `99df71d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51944443370/job/160602155574)
+[Run at `3eda71e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51999867586/job/160777319073)
 
-The table is a warning. Zeno wants a unit of gas to stand for [at most six
+The gas does not tell what a proof costs. The interpreter turns the module into
+operators of its own, and a step through one of them takes about 27 units,
+whether it does the work of one of the module's operators or of four. A
+[copy of it](header-proving/count_steps.py) counts these steps. Two things make
+more of them than the gas says:
+
+- Zeno puts counters into every module. They take 8 steps for each block of code
+  and 22 more for each call of a function, which is two thirds of a `tick` and a
+  quarter of a `refund`. So loops and small functions cost more than what they
+  do.
+- The interpreter keeps the last result at hand. One that has to wait for
+  another result is put away first, which is a step of its own.
+
+Until 26 December 2026 the contract was written for the gas alone, and a
+`refund` took [14.6 million
+units](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51944443370/job/160602155574)
+in 465,295 steps. Now SHA-256 goes through its terms in the interpreter's order,
+the block of padding after each Merkle node has its schedule in a table, and
+copies, records and sums take fewer loops. That saves a third of a `refund` and
+a `register` and a quarter of a `relay`, and each of them takes less gas as
+well. Only an `authorize` takes a little more, since the module has grown by 1.7
+KB.
+
+The table is still a warning. Zeno wants a unit of gas to stand for [at most six
 units](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
 of work, and the starting values of its table come from a measurement of other
-code, where the typical one took about five. This contract takes 15 to 19. Its
-code has the interpreter make about one step for each gas, and a step takes
-about as many units. If the final table makes up for that, its calls cost some
-three times the gas. A `relay` of a block would still fit an input then, but no
-`register` and no `refund` would. They would have to come in pieces, as a long
-coinbase does, or the domain would have to offer a function for SHA-256.
+code, where the typical one took about five. This contract takes 13 to 18. If
+the final table makes up for that, a `relay` of a block takes 1.3 million gas
+and still fits an input, but a `refund` and a `register` take 2.4 million and do
+not. More than half of their work is SHA-256. SP1 has a circuit for it, so they
+would fit if the domain offered a function for it. Without one, a call before
+them would have to bring the coinbase with its branch. By the same figures even
+that is not enough in a block with 14 levels. Zeno has been
+[asked](https://github.com/Zeno-L2/zeno-executor/issues/7).
 
 One call has really been proven, a `tick` of 16.6 million units. That took 2,250
 seconds on a machine with four CPUs and 16 GB, and the proof verified.
@@ -284,7 +309,8 @@ Four things made it fit:
 - Hashing and dividing. The `sha2` crate takes about 15,300 gas of the new table
   for each block of 64 bytes, at the settings that the SDK fixes, and the
   verifier's plain division a step for each of 256 bits. With its feature `lean`
-  the verifier has code of its own for both, and a block takes 5,300.
+  the verifier has code of its own for both, and a block takes 5,100, or 3,700
+  if it is the padding after a Merkle node.
   `contract-spv` keeps the crate, so its module stays the recorded one.
 - Copying. The compiler's own functions for it take 3 KB of the module, which
   every call pays for, and are made for long stretches. The contract has
@@ -299,13 +325,13 @@ Four things made it fit:
 
 What speaks for a client in the runtime all the same:
 
-- Proving costs more. A block takes 4.8 million units here and four in one call
-  11.6 million, [besides the module](#what-proving-a-call-costs), where the
+- Proving costs more. A block takes 3.6 million units here and four in one call
+  9.3 million, [besides the module](#what-proving-a-call-costs), where the
   runtime's client takes 466,000 for each. On Zeno's [reference
   machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
-  the core proofs of a day would take over four hours instead of forty minutes,
-  and over nine if each input has a batch of its own.
-- Three quarters of a `tick` go into loading the module, which has 54 KB. Every
+  the core proofs of a day would take over three hours instead of forty minutes,
+  and over eight if each input has a batch of its own.
+- Three quarters of a `tick` go into loading the module, which has 55 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
   Bitcoin holds a client of its own and has to be relayed to.
@@ -316,7 +342,7 @@ What speaks for a client in the runtime all the same:
   of its block, and beyond some 4 KB it does not fit 2 million gas beside the
   rest. The depositor then sends the coinbase with `coinbase` first, in pieces
   of up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
-  A coinbase as long as a block allows takes 125 calls of 1.66 million gas each,
+  A coinbase as long as a block allows takes 125 calls of 1.59 million gas each,
   so a miner can no longer lock a deposit in custody. A deposit has no such way,
   since it comes with the proof of its funding. Beside a coinbase of more than
   2,816 bytes the owner's program registers none, and the depositor takes the
