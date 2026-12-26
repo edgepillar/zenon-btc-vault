@@ -88,9 +88,10 @@ decisions of a relayer and of an owner run against the contract, with a miner
 who forges a refund, pauses, a node that lags, a proven state that lies minutes
 behind, and now and then a second relayer. The forger is paid only where, during
 the contract's whole delay, the public chain never led for longer than the
-relayer needs to answer. The owner's calls go out when the decision says so, and
-the contract has to take them then. CI plays 35 of these worlds with every
-change, and 2,500 others on request.
+relayer needs to answer. That time counts from the end of the last pause, since
+nobody can hand over the blocks that come in one. The owner's calls go out when
+the decision says so, and the contract has to take them then. CI plays 38 of
+these worlds with every change, and 2,500 others on request.
 
 Another [test](../../../tests/light_vault_history.py) plays three weeks of
 mainnet's own blocks with the [configuration below](#running-a-relayer). The
@@ -452,7 +453,10 @@ also says what the vault holds for it.
   [the price](../registrar-spv.md#a-vault-that-holds-a-light-client) bounds what
   they may hold together.
 - Those of the [light client](../light-client/README.md#known-limits). Above
-  all, one honest relayer has to show the public chain within the delay.
+  all, one honest relayer has to show the public chain within the delay. After a
+  pause of Settlement it has that long for all the blocks that came meanwhile.
+  With mainnet's rules the delay is six hours, and after a pause of a week the
+  relayer needs less than three.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.64 million gas each.
