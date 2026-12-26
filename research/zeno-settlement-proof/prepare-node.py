@@ -25,7 +25,7 @@ DISPATCH_ANCHOR = '\t\t\tcabi.SettlementSubmitBatchMethodName:'
 DISPATCH_ENTRY = '\t\t\t"VerifyRecordedBatch": &implementation.SettlementVerifyRecordedBatchMethod{MethodName: "VerifyRecordedBatch"},\n'
 
 
-def fetch(url, limit, waits=(5, 15, 30)):
+def fetch(url, limit, waits=(5, 15, 30, 60)):
     """Up to `limit` bytes. The server turns requests away at times, so this asks again after each of `waits` seconds.
     The caller compares the digest."""
     for wait in (*waits, None):
