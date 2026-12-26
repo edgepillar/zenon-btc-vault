@@ -130,10 +130,22 @@ class Domain:
         self.shown = Shown(vault(), late) if late else None
         # The Momentum of each call that Settlement has taken, and each account's last one, counted from 1.
         self.taken, self.newest = [], {}
+        # Whether the domain's executor is down.
+        self.outage = 0
 
     @property
     def now(self):
         return self.vault.momentum
+
+    def stop(self):
+        """The domain's executor goes down. Settlement goes on to take calls, but nobody sees what became of them until
+        it is back."""
+        self.shown.down, self.outage = self.now, 1
+        self.note("the executor is down")
+
+    def resume(self):
+        self.shown.down, self.outage = None, 0
+        self.note("the executor is back")
 
     @property
     def edge(self):
@@ -502,8 +514,8 @@ class OwnerNode(Node):
 class World(Domain):
     def __init__(self, seed, program, directory):
         self.random, self.fixture = Random(seed), Fixture(FIXTURE)
-        # For how many Momentums more the domain's executor is down, and how often it was.
-        self.executor, self.outage, self.outages = Random(f"executor {seed}"), 0, 0
+        # When the domain's executor is back, if it is down, and how often it was.
+        self.executor, self.back, self.outages = Random(f"executor {seed}"), 0, 0
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
         self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
@@ -663,20 +675,17 @@ class World(Domain):
         self.call(STRANGER, "relay", arguments)
 
     def stand(self):
-        """The domain's executor goes down now and then. Settlement goes on to take calls, but nobody sees what became
-        of them until it is back."""
+        """The domain's executor goes down now and then, where the state lies behind anyway."""
         if self.outage:
-            self.outage -= 1
-            if not self.outage:
-                self.shown.down = None
-                self.note("the executor is back")
+            if self.now >= self.back:
+                self.resume()
         elif self.shown is not None and self.executor.random() < 1 / 1_200:
-            self.outage = self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
-            self.shown.down, self.outages = self.now, self.outages + 1
+            self.back = self.now + self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
+            self.outages += 1
+            self.stop()
             for relayer in filter(None, (self.relayer, self.helper)):
                 if relayer.process is not None:
                     relayer.given.clear()
-            self.note(f"the executor is down for {self.outage}")
 
     def step(self, attack=True):
         """One Momentum."""

@@ -127,16 +127,19 @@ up the storage quota, but for the room. The forger is paid only where, during
 the contract's whole delay, the public chain never led for longer than the
 relayer needs to answer. That time counts from the end of the last pause, since
 nobody can hand over the blocks that come in one. The owner's calls go out when
-the decision says so, and the contract has to take them then. CI plays 38 of
+the decision says so, and the contract has to take them then. In half of the
+worlds the domain's executor is down now and then, for up to five hours. No
+block and no call of the owner may go twice because of that. CI plays 39 of
 these worlds with every change, and 2,500 others on request.
 
-Another [test](../../../tests/light_vault_history.py) plays three weeks of
+Another [test](../../../tests/light_vault_history.py) plays four weeks of
 mainnet's own blocks with the [configuration below](#running-a-relayer). The
 relayer comes when the client is four days behind, is down for two days, and
-finds Settlement closed for a week. Each time the client has to be level with
-the network within three hours. Its clock may not stand after that, and the
-operator hears of the pause and of nothing else. On 25 December 2026 that also
-held for the blocks from height 959,144 on
+finds Settlement closed for a week. Then the domain's executor is down for four
+days, in which the relayer makes 158 calls. Each time the client has to be level
+with the network within three hours. Its clock may not stand after that, and the
+operator hears of the pause and the outage, and of nothing else. On 25 December
+2026 that also held, without the outage, for the blocks from height 959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
