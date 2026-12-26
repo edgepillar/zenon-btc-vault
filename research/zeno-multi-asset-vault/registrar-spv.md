@@ -896,31 +896,33 @@ than the refund in a block with 14 levels.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 631,644 | 1,004,819 |
-| `relay` with four blocks, and four steps of the root | 1,045,257 | 1,506,924 |
-| `tick` | 445,046 | 784,512 |
-| `register` | 1,148,179 | 1,533,933 |
-| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,520,159 | 1,910,873 |
-| `authorize` | 439,715 | 775,653 |
-| `refund` | 1,140,553 | 1,524,505 |
-| `refund` from a block that the root has passed, with seven headers | 1,204,622 | 1,568,168 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,405,757 | 1,798,353 |
-| `coinbase` with a piece of 7,936 bytes | 1,279,291 | 1,640,859 |
-| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,207,457 | 1,594,927 |
+| `relay` with a block, and a step of the root | 670,938 | 1,039,048 |
+| `relay` with four blocks, and four steps of the root | 1,069,731 | 1,533,845 |
+| `tick` | 462,989 | 821,161 |
+| `fill` | 588,125 | 989,169 |
+| `register` | 1,165,805 | 1,570,703 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,512,433 | 1,922,035 |
+| `authorize` | 460,460 | 814,756 |
+| `refund` | 1,171,450 | 1,577,076 |
+| `refund` from a block that the root has passed, with seven headers | 1,236,542 | 1,621,636 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,436,654 | 1,850,924 |
+| `coinbase` with a piece of 7,936 bytes | 1,280,961 | 1,657,763 |
+| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,222,334 | 1,628,418 |
 
 One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
 blocks from height 689,300 on, some 145 days with eleven changes of the
 difficulty, among them the fall by 27.9 percent. The root waits for a depth of
 576 blocks and for six hours. The relayer sends an input for every four blocks
-and at least one an hour. With the new table the dearest of them takes 1,842,034
-gas, and all of them together 60 million a day. A relayer that starts four days
-behind needs 47 inputs. With today's table it is 41 million a day, where the
+and at least one an hour. With the new table the dearest of them takes 1,905,319
+gas, and all of them together 61 million a day. A relayer that starts four days
+behind needs 53 inputs. With today's table it is 42 million a day, where the
 checkpoint of `contract-spv` takes about 200 million at that depth.
 
-On 25 December 2026 the same test followed the 22,300 blocks from height 959,144
-up to that day's tip, with [`light_root.py`](../../vault_evidence/light_root.py)
-pinning the first of them as the root. The dearest input took 1,827,868 gas with
-the new table, and a day 58 million.
+On 25 December 2026 the same test, with the module of that day, followed the
+22,300 blocks from height 959,144 up to that day's tip, with
+[`light_root.py`](../../vault_evidence/light_root.py) pinning the first of them
+as the root. The dearest input took 1,827,868 gas with the new table, and a day
+58 million.
 ([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51713924342/job/159864333092))
 
 With mainnet's rules a deposit and its refund wait for 144 blocks and six hours.
@@ -944,16 +946,16 @@ longer delay or a deeper refund raises it, for the time that an honest owner
 then waits. The figures assume a relayer that shows the public chain at once.
 One that takes three minutes lowers them by a few percent at most.
 
-The storage quota needed a remedy of its own. A contract holds only as many bytes
-as somebody has bought for it, and a call that needs more fails as a whole. Until
-December 2026 anyone could use this vault's quota up with small deposits that
-come back. From then on every call with a public block failed, while a miner
-could buy just the bytes that the calls with a private branch needed. The prices
-below would have bought much less than they say. Now the contract keeps room in
+The storage quota needed a remedy of its own. A contract holds only as many
+bytes as somebody has bought for it, and a call that needs more fails as a
+whole. Until December 2026 anyone could use this vault's quota up with small
+deposits that come back. From then on every call with a public block failed,
+while a miner could buy just the bytes that the calls with a private branch
+needed. The prices above would not have held. Now the contract keeps room in
 leaves of zeros, 208 bytes for each block to come. A block's leaves come out of
 that room and go back into it, so the call as a whole needs no quota. The vault
 takes a deposit only while it has room for 1,500 blocks, and takes a fee with it
-that has to pay for more storage than the deposit uses. A
+that has to cover what the deposit's storage costs. A
 [test](contract-light-client/src/tests.rs) uses the quota up and then lets the
 public chain take the lead back from a private branch, and the deposit goes back
 to its owner. In a third of the random worlds below the quota is used up too.
@@ -994,7 +996,7 @@ What speaks for the runtime all the same:
   of its block, and beyond some 4 KB it does not fit 2 million gas beside the
   rest. The depositor then sends the coinbase with `coinbase` first, in pieces
   of up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
-  A coinbase as long as a block allows takes 125 calls of 1.64 million gas each,
+  A coinbase as long as a block allows takes 125 calls of 1.66 million gas each,
   so a miner can no longer lock a deposit in custody. A deposit has no such way,
   since it comes with the proof of its funding. Beside a coinbase of more than
   2,816 bytes the owner's program registers none, and the depositor takes the

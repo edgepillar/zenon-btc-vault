@@ -856,9 +856,14 @@ fn the_contract_runs_the_client_in_random_worlds() {
         let mut known = vec![genesis];
         let mut used = domain.quota().1;
         for _ in 0..80 {
-            // Only a call that finds no more room takes more quota.
+            // What the client drops goes back into the room. So only a call that finds
+            // no more room takes quota, and only one that has filled it gives some back.
             let before = std::mem::replace(&mut used, domain.quota().1);
-            assert!(used <= before || domain.room() == 0, "{before} {used}");
+            let room = domain.room();
+            assert!(
+                used == before || room == 0 || used < before && room == MOST_ROOM,
+                "{before} {used} {room}"
+            );
             domain.pass(random.below(RULES.patience + 5));
             if random.below(4) == 0 {
                 beside.tick(&mut domain);
