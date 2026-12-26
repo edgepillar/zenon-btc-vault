@@ -402,8 +402,10 @@ it, and it never leaves the machine. A
 [test](../../../tests/regtest_light_wallet.py) goes through these steps with
 Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
 and once with a third signer who never signs. In the
-[devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets have
-paid for a deposit and signed its payout this way.
+[devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets
+share the keys of two deposits this way. They sign the payout of one, and the
+depositor's wallet takes the bitcoin of the other back, for which the vault pays
+the deposit back.
 
 ## Watching from outside
 

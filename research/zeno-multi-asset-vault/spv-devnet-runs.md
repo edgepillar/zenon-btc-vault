@@ -15,7 +15,22 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `dc1ea29`, passed on 26 December 2026 in 77 minutes once the
+The latest run, at `49fd4b2`, passed on 26 December 2026 in 84 minutes once the
+devnet was up. Two wallets of Bitcoin Core
+[shared the release's key](contract-light-client/README.md#sharing-the-releases-key)
+of both deposits, and the depositor's wallet paid for both. The first payment
+lay in block 103. The vault took the deposit and the depositor's authorization,
+but no payout came. So the depositor's wallet took the bitcoin back in block
+109, the first that the CSV delay of six blocks allows. On the heavier branch
+that Core mined then, the same refund lay in block 110. The vault paid the
+deposit back for it with 749,131 gas. In the runs before, the flow had made and
+signed that refund itself, with a key that it knew. The second deposit was paid
+out in block 124, four blocks before a refund could have come. The relayer made
+58 calls with 42,579,959 gas and 1,179,580 for the dearest.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has them all.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51892398331/job/160436639024)
+
+The run before, at `dc1ea29`, passed on the same day in 77 minutes once the
 devnet was up. Two wallets of Bitcoin Core
 [shared the release's key](contract-light-client/README.md#sharing-the-releases-key)
 of the second deposit. The depositor's wallet paid what
@@ -27,10 +42,10 @@ them in block 124, and a refund could not have come before block 128. In the
 runs before, the flow had signed the payout itself. The wallets' first coins
 took one more Bitcoin block, and with it one relay and one tick took 145,098 gas
 more. The relayer's 56 calls came to 41,962,098. Every other call took the same
-gas. [`light-devnet-receipt.json`](light-devnet-receipt.json) has them all.
+gas.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51880554014/job/160398655413)
 
-The run before, at `da4022b`, passed on 25 December 2026 in 77 minutes once the
+Another one, at `da4022b`, passed on 25 December 2026 in 77 minutes once the
 devnet was up. [`light-status.ts`](light-status.ts) looked at the vault three
 times, as somebody outside with a Bitcoin node and no key. Once the client was
 level with the node it found nothing wrong. While Settlement paused and Core's
