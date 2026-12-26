@@ -21,7 +21,7 @@ export const run = promisify(execFile)
 export const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 // For how long a node may not answer while Settlement takes a call.
-const SILENT_MS = 60_000
+export const SILENT_MS = 60_000
 // Among how many of the account's last blocks its newest call is looked for.
 const RECENT_BLOCKS = 50
 // How often a read is tried while the gateway and the node are a batch
@@ -218,8 +218,9 @@ export async function retried<T>(read: () => Promise<T>): Promise<T> {
 // nothing about it, so that ends the wait only after `silentMs`. A check that
 // fails ends it at once.
 export async function awaited<T>(
-  what: string, poll: () => Promise<T | undefined>, { timeoutMs = RECEIPT_TIMEOUT_MS, silentMs = timeoutMs, pollMs = POLL_MS } = {},
+  what: string, poll: () => Promise<T | undefined>, options: { timeoutMs?: number; silentMs?: number; pollMs?: number } = {},
 ): Promise<T> {
+  const { timeoutMs = RECEIPT_TIMEOUT_MS, silentMs = timeoutMs, pollMs = POLL_MS } = options
   const start = Date.now()
   let silent: { since: number; error: unknown } | undefined
   for (;;) {

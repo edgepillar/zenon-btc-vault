@@ -39,7 +39,7 @@ class Documented(Relayer):
     @property
     def options(self):
         config = self.config
-        return {"intervalMs": config["intervalMs"], "lost": config["lost"],
+        return {"intervalMs": config["intervalMs"],
                 "budget": {"limit": config["budget"]["gasPerDay"], "windowMs": 86_400_000, "spent": []}}
 
     def answer(self, op, **asked):

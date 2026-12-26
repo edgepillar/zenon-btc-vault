@@ -208,14 +208,16 @@ mainnet's rules a configuration looks like this:
     { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
-  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000", "storageAlert": 262144,
+  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "plasmaLimit": "2000000", "storageAlert": 262144,
   "budget": { "gasPerDay": 500000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
 ```
 
-`margin` says how many Momentums before the clock would stand it sends an input,
-and `lost` after how many it sends a block again that the client does not show.
+`margin` says how many Momentums before the clock would stand it sends an input.
+Each block goes once. It goes again only if its call has failed, or if the
+vault's state holds the call and does not show the block. So a domain whose
+executor was down for a week finds each block once, and has soon caught up.
 After a piece that needs more gas than an input has, it sends half as many
 blocks, and only after eight that fit twice as many again. A tick goes right
 before a single block that did not fit, since the root's steps come first in an
@@ -252,7 +254,7 @@ An alert is posted once when it begins and once when it ends.
 | `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
-| `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer sends the blocks again after `lost` Momentums |
+| `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has neither room nor storage quota left |
 | `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |

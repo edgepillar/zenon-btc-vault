@@ -17,6 +17,7 @@ The deposit and the owner's refund go out from the loop of the owner's programs,
 """
 
 import argparse
+from bisect import bisect_right
 from collections import Counter, deque
 from contextlib import redirect_stdout
 from io import StringIO
@@ -42,11 +43,11 @@ DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
 BLOCK = 60
 INPUT_GAS = 2_000_000
-# After so many Momentums beside the state's delay a block that the client does not show counts as not sent.
-LOST = 60
-# The contract's errors for evidence from another chain, for headers on a block that it does not know, for a block that
-# is not deep enough, for a vault that has paid, and for a piece of a coinbase that does not go on from the last one.
-BITCOIN, UNKNOWN_PARENT, TOO_EARLY, CLOSED, MISSING_PIECE = 1, 2, 7, 13, 14
+# After so many Momentums without a receipt a program gives up on it.
+RECEIPT = 60
+# The contract's errors for evidence from another chain, for headers on a block that it does not know, and for a block
+# that is not deep enough.
+BITCOIN, UNKNOWN_PARENT, TOO_EARLY = 1, 2, 7
 
 
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client/fixture.txt"
@@ -102,12 +103,18 @@ class Shown:
 
     def __init__(self, vault, late):
         self.vault, self.late, self.waiting = vault, late, deque()
+        # Since when the domain's executor is down. Settlement goes on to take calls.
+        self.down = None
+
+    def edge(self, now):
+        """The Momentum up to which the state holds the calls."""
+        return (now if self.down is None else self.down) - self.late
 
     def call(self, momentum, *call):
         self.waiting.append((momentum, call))
 
     def leaf(self, key, now):
-        while self.waiting and self.waiting[0][0] <= now - self.late:
+        while self.waiting and self.waiting[0][0] <= self.edge(now):
             self.vault.momentum, (sender, method, arguments, proof, more) = self.waiting.popleft()
             self.vault.call(sender, method, arguments, proof, **more)
         return self.vault.leaf(key)
@@ -120,16 +127,30 @@ class Domain:
     def __init__(self, vault, late):
         self.vault, self.late, self.story = vault(), late, []
         self.shown = Shown(vault(), late) if late else None
+        # The Momentum of each call that Settlement has taken, and each account's last one, counted from 1.
+        self.taken, self.newest = [], {}
 
     @property
     def now(self):
         return self.vault.momentum
+
+    @property
+    def edge(self):
+        """The Momentum up to which the proven state holds the calls."""
+        return self.now if self.shown is None else self.shown.edge(self.now)
+
+    @property
+    def inputs(self):
+        """How many calls the proven state holds."""
+        return bisect_right(self.taken, self.edge)
 
     def note(self, text):
         self.story.append(f"{self.now}: {text}")
 
     def call(self, sender, method, arguments=b"", proof=None, **more):
         receipt = self.vault.call(sender, method, arguments, proof, **more)
+        self.taken.append(self.now)
+        self.newest[sender] = len(self.taken)
         if self.shown is not None:
             self.shown.call(self.now, sender, method, arguments, proof, more)
         self.note(f"{method} {receipt['status']} {receipt['abortCode']} with {receipt['gasUsed']} gas")
@@ -244,7 +265,13 @@ class Owner(Program):
         if op == "open":
             yield 2
             closed = {"closed": world.closed and {**world.closed, "short": False}}
-            return {"momentum": world.now, "head": self.proven(HEAD.hex()), "record": self.proven(self.key), **closed}
+            return {"momentum": world.now, "inputs": world.inputs, "head": self.proven(HEAD.hex()),
+                    "record": self.proven(self.key), **closed}
+        if op == "newest":
+            made = world.newest.get(OWNER)
+            return made and {"hash": str(made), "received": True}
+        if op == "received":
+            return len(world.taken)
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -273,21 +300,24 @@ class Owner(Program):
         else:
             arguments = txid + (step["at"].to_bytes(4, "big") if step["method"] == "coinbase" else b"")
         proof = None if step["evidence"] is None else bytes.fromhex(step["evidence"])
-        receipt = world.call(OWNER, step["method"], arguments, proof, **more)
+        receipt, made = world.call(OWNER, step["method"], arguments, proof, **more), world.now
+        number = world.newest[OWNER]
         self.calls.append((step["method"], receipt["status"], receipt["abortCode"]))
         if receipt["status"] != "SUCCESS":
             # The state that it has read lies behind. The client follows another chain now, or its root has passed the
-            # proven block on the way, or a process that has been killed has already made the call.
-            again = (CLOSED, MISSING_PIECE) if self.starts > 1 else ()
+            # proven block on the way. A process that has been killed may have made a call, which none makes again.
             moved = world.vault.client().root.height != self.root
             assert world.late or moved and receipt["abortCode"] == BITCOIN, receipt
-            assert receipt["abortCode"] in (BITCOIN, TOO_EARLY, *again), receipt
+            assert receipt["abortCode"] in (BITCOIN, TOO_EARLY), receipt
         elif step["method"] == "refund":
             assert len(receipt["outbox"]) == 1, receipt
             self.paid = True
-        # The program goes on once the proven state holds the call.
-        yield MOMENTUM * world.late
-        return {key: receipt[key] for key in ("status", "abortCode", "gasUsed")}
+        # The program goes on once the proven state holds the call, or once it has waited for that too long.
+        while world.edge < made:
+            if world.now >= made + world.late + RECEIPT:
+                raise RegtestError("Timed out waiting for the receipt")
+            yield MOMENTUM
+        return {"input": number, **{key: receipt[key] for key in ("status", "abortCode", "gasUsed")}}
 
 
 class Relayer(Program):
@@ -311,7 +341,7 @@ class Relayer(Program):
 
     @property
     def options(self):
-        return {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
+        return {"intervalMs": 1_000 * MOMENTUM * self.interval,
                 "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
 
     def start(self):
@@ -348,14 +378,20 @@ class Relayer(Program):
     def answered(self, number, receipt):
         """The process hears of its own calls alone, and not of those of the one before it."""
         if number in self.own:
-            self.untold.append((self.world.now + self.world.late, {"id": number, **{key: receipt[key] for key in (
+            self.untold.append((self.world.now, {"id": number, **{key: receipt[key] for key in (
                 "status", "abortCode", "gasUsed")}}))
 
     def shown(self, op):
         """What has become of its calls. The process first has to know the number of one."""
-        told = []
-        while op != "submit" and self.untold and self.untold[0][0] <= self.world.now:
-            told.append(self.untold.popleft()[1])
+        told, world = [], self.world
+        while op != "submit" and self.untold:
+            made, end = self.untold[0]
+            if made > world.edge:
+                if world.now < made + world.late + RECEIPT:
+                    break
+                end = {**end, "status": None}
+            self.untold.popleft()
+            told.append(end)
         return told
 
     def answer(self, op, **asked):
@@ -365,7 +401,7 @@ class Relayer(Program):
             self.closed = world.closed
             quota = world.leaf(QUOTA, proven=True)
             bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
-            return {"momentum": world.now, "closed": self.closed, "storageLeft": bought - used}
+            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": bought - used}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -385,7 +421,7 @@ class Relayer(Program):
             self.flying.append((world.now + self.latency, number, asked["method"], arguments))
             while any(call[1] == number for call in self.flying):
                 yield MOMENTUM
-            return number
+            return {"id": number, "inputs": len(world.taken)}
         if op == "sleep":
             yield asked["ms"] / 1_000
         else:

@@ -46,10 +46,10 @@ const PAYOUT_BLOCKS = 2
 const LIMITS = { behind: 4, silent: 90, waiting: 90, storage: 16_384, room: 96 }
 // The storage of some 120 blocks and of the room for more, and the vaults' records.
 const STORAGE = 196_608n
-// The relayer looks at its node every ten seconds and gives a call half an hour to show in the state. The devnet settles
-// about a batch a minute, and with inputs as often its backlog would never shrink. So the relayer sends one only when the
-// client's clock would stand, which it then does for some Momentums.
-const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180, storageAlert: 16_384, gasPerDay: 1_000_000_000 }
+// The relayer looks at its node every ten seconds. The devnet settles about a batch a minute, and with inputs as often its
+// backlog would never shrink. So the relayer sends one only when the client's clock would stand, which it then does for
+// some Momentums.
+const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, storageAlert: 16_384, gasPerDay: 1_000_000_000 }
 // The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
@@ -239,8 +239,8 @@ async function lightVault(ctx: Ctx) {
     const acted = (steps: string[]) => steps.filter((step) => step !== "failed")
     assert.deepEqual([found.ended, acted(found.steps), found.made], [0, ["registered"], []])
     assert.deepEqual([handedOverToo.ended, acted(handedOverToo.steps)], [0, ["register", "authorize", "authorized"]])
-    const kept = (await ctx.gateway.getReceipt(lost.hash)).unverified
-    expectStatus(kept, "SUCCESS")
+    const receipt = (await ctx.gateway.getReceipt(lost.hash)).unverified
+    expectStatus(receipt, "SUCCESS")
     // Both deposits and the authorization are one call each.
     assert.equal((await newestBlock(ctx)).height, lost.height + 2)
     assert.equal(lost.height, earlier.height + 1)
@@ -281,7 +281,7 @@ async function lightVault(ctx: Ctx) {
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       outage: {
-        sendHash: lost.hash, globalInputIndex: Number(kept.globalInputIndex), batchId: Number(kept.batchId), told: silent.message,
+        sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,

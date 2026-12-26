@@ -39,12 +39,12 @@ async function lightMainnet(ctx: Ctx) {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const shown = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, json]) => JSON.parse(json ?? "") as object)
-  const { vault: { rules }, intervalMs, lagAlert, margin, lost, storageAlert, budget: { gasPerDay } } = shown[0] as LightServiceConfig
+  const { vault: { rules }, intervalMs, lagAlert, margin, storageAlert, budget: { gasPerDay } } = shown[0] as LightServiceConfig
   const { limits } = shown.at(-1) as LightStatusConfig
   assert.ok(rules !== undefined)
   const vault = await openVault(ctx, {
     artifact, work, repo, storage: STORAGE, rules: { relayer: rules },
-    relayer: { intervalMs, lagAlert, margin, lost, storageAlert, gasPerDay, bitcoin: nodes },
+    relayer: { intervalMs, lagAlert, margin, storageAlert, gasPerDay, bitcoin: nodes },
     owner: { intervalMs, bitcoin: node },
   })
   const { peek, roomFor, startRelayer, status } = vault

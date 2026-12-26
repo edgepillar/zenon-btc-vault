@@ -13,8 +13,8 @@ import { fileURLToPath } from "node:url"
 import { parseInterface } from "zeno-client"
 import { relayLight, type LightDecision, type LightIO, type NodeAlert } from "./light-relayer.js"
 import {
-  checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, VaultClient, type KeyConfig,
-  type NodeConfig, type ZenonConfig,
+  awaited, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
+  type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
 import { AlertOutbox, Heartbeat, loadSpent, saveSpent, sendAlert } from "./spv-relayer-service.js"
 import type { GasBudget } from "./spv-relayer.js"
@@ -51,9 +51,6 @@ export interface LightServiceConfig {
   intervalMs: number
   // How many Momentums before the client's clock would stand an input goes out.
   margin: number
-  // After how many Momentums a block that the client does not show counts as not sent. It has to be longer than a batch
-  // takes to reach Settlement.
-  lost: number
   // The input gas budget of each call, as Settlement's CallL2 takes it.
   plasmaLimit: string
   // Below how many bytes of storage quota left the operator hears of it. Anyone can buy the vault more.
@@ -80,7 +77,6 @@ export function parseLightConfig(text: string): LightServiceConfig {
   for (const node of config.bitcoin) checkNode(node, fail)
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
-  if (!isInteger(config.lost, 1)) fail("needs a number of Momentums after which a block counts as lost")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
     fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
   }
@@ -188,8 +184,8 @@ async function service(configPath: string): Promise<void> {
       if (outbox.pending.length > 0) await deliver()
       // The own executor shows a call before Settlement holds its batch.
       const tag = client.beside ? "pending" : "latest"
-      const { leaf, quota } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
-      const kept = await retried(quota)
+      const { leaf, quota, inputs } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
+      const [kept, held] = [await retried(quota), await retried(inputs)]
       const momentum = await client.momentum()
       // Every call of the relayer fits one send, which a paused status lets pass.
       const { closed } = (await client.domain()).domain
@@ -197,7 +193,7 @@ async function service(configPath: string): Promise<void> {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
       return {
-        momentum, read: async (raw) => await leaf(`0x${raw}`),
+        momentum, inputs: held, read: async (raw) => await leaf(`0x${raw}`),
         ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
         ...(closed === undefined || closed.short ? {} : { closed }),
       }
@@ -222,7 +218,11 @@ async function service(configPath: string): Promise<void> {
       const args = method !== "relay" ? [] : [BigInt(height ?? 0), Buffer.from(parent ?? "", "hex"), headers]
       const { record } = await client.send(method, args, headers.length, (made) =>
         console.log("LIGHT_RELAYER_CALL", JSON.stringify(made)))
-      return { gas: record.then(({ gasUsed }) => gasUsed) }
+      const gas = record.then(({ gasUsed }) => gasUsed)
+      // The loop has to take care of the call even if the node does not answer now.
+      gas.catch(() => undefined)
+      const inputs = await awaited("the domain's inputs", async () => (await client.domain()).received, { silentMs: SILENT_MS })
+      return { inputs, gas }
     },
     sleep,
     // The loop takes a budget that a full disk does not hold for a failure, and goes on.
@@ -238,7 +238,7 @@ async function service(configPath: string): Promise<void> {
   }
   console.log("LIGHT_RELAYER_STARTED", JSON.stringify({ caller: key.address.toString(), contract, spent: budget.spent.length }))
   await relayLight(io, {
-    intervalMs: config.intervalMs, lost: config.lost, storageAlert: config.storageAlert, budget, stopped: () => stopping,
+    intervalMs: config.intervalMs, storageAlert: config.storageAlert, budget, stopped: () => stopping,
   })
   client.close()
   if (outbox.pending.length > 0) await deliver()

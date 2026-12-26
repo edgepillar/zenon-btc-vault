@@ -45,7 +45,7 @@ export interface FlowConfig {
   repo: string
   // The contract's storage quota in bytes.
   storage: bigint
-  relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "lost" | "storageAlert"> & { gasPerDay: number }
+  relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "storageAlert"> & { gasPerDay: number }
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
   // The module's rules, if they are not regtest's, for the programs that a run starts.
   rules?: { relayer: ClientRules; deposit?: LightRules; refund?: LightRules; release?: ReleaseRules }

@@ -10,7 +10,8 @@ const ask = (op, fields) => question(op, fields, ({ shown }) => {
   for (const { id, status, abortCode, gasUsed } of shown) {
     const { method, resolve, reject } = calls.get(id)
     calls.delete(id)
-    if (status === "SUCCESS") resolve(gasUsed)
+    if (status === null) reject(new Error(`Timed out waiting for the receipt of ${id}`))
+    else if (status === "SUCCESS") resolve(gasUsed)
     else reject(new RevertedCall(method, status, abortCode, gasUsed))
   }
 })
@@ -18,15 +19,15 @@ const ask = (op, fields) => question(op, fields, ({ shown }) => {
 const options = JSON.parse(process.argv[2])
 await relayLight({
   open: async () => {
-    const { momentum, closed, storageLeft } = await ask("open")
-    return { momentum: BigInt(momentum), read: (key) => ask("read", { key }), storageLeft, ...domain(closed) }
+    const { momentum, inputs, closed, storageLeft } = await ask("open")
+    return { momentum: BigInt(momentum), inputs: BigInt(inputs), read: (key) => ask("read", { key }), storageLeft, ...domain(closed) }
   },
   decide: (values, momentum, { last, sent, cap, filling, spare }) => ask("decide", {
     values, momentum: Number(momentum), last: Number(last), sent: sent && [sent.height, sent.hash], cap, filling, spare,
   }),
   submit: async ({ method, height, parent, records }) => {
-    const id = await ask("submit", { method, height, parent, records })
-    return { gas: new Promise((resolve, reject) => calls.set(id, { method, resolve, reject })) }
+    const { id, inputs } = await ask("submit", { method, height, parent, records })
+    return { inputs: BigInt(inputs), gas: new Promise((resolve, reject) => calls.set(id, { method, resolve, reject })) }
   },
   sleep: (ms) => ask("sleep", { ms }),
   alert: (alert) => ask("alert", alert),
