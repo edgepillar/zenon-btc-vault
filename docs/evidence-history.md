@@ -803,6 +803,11 @@ that vault without a key.
 [2026-12-25 light vault status manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-status.json) ·
 [2026-12-25 light vault status checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-status)
 
+A seventieth added the log of the run that rehearses that vault's deployment on
+mainnet's own blocks.
+[2026-12-26 light vault mainnet rehearsal manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-mainnet-rehearsal.json) ·
+[2026-12-26 light vault mainnet rehearsal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-mainnet-rehearsal)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

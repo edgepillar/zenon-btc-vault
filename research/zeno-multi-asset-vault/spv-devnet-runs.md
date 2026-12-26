@@ -174,6 +174,36 @@ Both runs show that the programs work with blocks that come when they come. They
 say nothing about the price of an attack, since Signet's blocks take so little
 work that anybody can forge them.
 
+### On mainnet's own blocks
+
+[`light-mainnet.ts`](light-mainnet.ts) rehearses a deployment. The vault runs on
+the devnet with [mainnet's rules](contract-light-client/src/mainnet.rs), and its
+client follows mainnet while the blocks come. The relayer and the look from
+outside have the configurations that the contract's page shows. Their
+[two Bitcoin nodes](../../tests/header_node.py) know headers alone, which they
+ask of public nodes and check for their work. Nobody pays anything, so there is
+no deposit.
+
+The run at `bab47bc` passed on 26 December 2026 in 95 minutes once the devnet
+was up. It took block 981,019 as the root, built the module with it and deployed
+50,698 bytes with code hash `d3fbaf04…`. The client then lay 593 blocks behind
+mainnet, four days. The relayer handed eight blocks to a call and had it level
+after 34 minutes and 73 calls with 74.6 million gas, of the 500 million that its
+budget allows a day. In the hour after that nine more blocks came. The relayer
+sent them four at a time, for about 769,000 gas a call. In the median Settlement
+held a block in the client seven minutes after the node had it, and 30 minutes
+at most. The dearest of all 78 calls took 1,063,551 gas of the 2 million that an
+input may use.
+
+Somebody outside looked five times, a quarter of an hour apart, and found
+nothing wrong. The relayer raised no alert. The 604 blocks above the root took
+126 KB of the vault's storage quota. The root itself did not move, since a block
+has to lie 576 deep for six hours before it can. A
+[test](../../tests/light_vault_history.py) plays that part with three weeks of
+older blocks.
+[`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
+[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51863068228/job/160342338666)
+
 ## On the newer sources
 
 The run at `a9e6f33` passed. The flow took 115 minutes once the devnet was up.
