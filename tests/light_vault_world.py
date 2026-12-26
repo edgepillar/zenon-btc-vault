@@ -32,12 +32,12 @@ from tests.spv_vault_world import (
     MOMENTUM, OWNER, RELAYER, SECOND, STRANGER, ZNN, Branch, Fixture, Vault, end)
 from regtest import RegtestError
 from vault_evidence import light_owner, light_relayer
-from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, shared
+from vault_evidence.light_relayer import FILL, FINAL, HEAD, Action, Client, Missing, Rules, shared
 from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
 
 # The contract's rules on regtest. A refund waits for so many blocks and for the delay.
-RULES = Rules(depth=20, patience=10, steps=4, margin=3)
+RULES = Rules(depth=20, patience=10, steps=4, margin=3, room=96)
 DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
 BLOCK = 60
@@ -49,13 +49,20 @@ LOST = 60
 BITCOIN, UNKNOWN_PARENT, TOO_EARLY, CLOSED, MISSING_PIECE = 1, 2, 7, 13, 14
 
 
+FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client/fixture.txt"
+# What the vault takes with a deposit in ZNN, and where the contract's storage quota lies.
+FEE, QUOTA = 100_000_000, bytes([0, 5])
+# What the client's head, the root's hash and a deposit's record count besides the room for blocks.
+BESIDE = 344 + 96 + 260
+
+
 class LightVault(Vault):
     module = "btc_vault_light"
 
     def __init__(self, program, directory, storage=1 << 20, **more):
+        self.storage = storage
         super().__init__(program, directory, **more)
         self.plasma_limit = INPUT_GAS
-        self.send("buyStorage", OWNER, bytes=storage)
 
     def client(self):
         return Client({HEAD: self.leaf(HEAD)})
@@ -127,6 +134,11 @@ class Domain:
             self.shown.call(self.now, sender, method, arguments, proof, more)
         self.note(f"{method} {receipt['status']} {receipt['abortCode']} with {receipt['gasUsed']} gas")
         return receipt
+
+    def buy(self, storage):
+        """The proven state shows it at once."""
+        for vault in (self.vault, *([] if self.shown is None else [self.shown.vault])):
+            vault.send("buyStorage", OWNER, bytes=storage)
 
     def leaf(self, key, proven=False):
         """A value of the vault's storage, now or as the proven state has it."""
@@ -252,9 +264,9 @@ class Owner(Program):
             raise RegtestError("Settlement takes no calls")
         step, txid, more = asked["step"], world.vault.txid + bytes(4), {}
         if step["method"] == "register":
-            raw = world.fixture.raw
-            arguments = bytes(4) + OWNER + raw("recipient") + raw("output_key") + raw("refund_key")
-            more = {"deposit": int(world.fixture["payout_sats"])}
+            raw, sats = world.fixture.raw, int(world.fixture["payout_sats"]).to_bytes(8, "big")
+            arguments = bytes(4) + sats + OWNER + raw("recipient") + raw("output_key") + raw("refund_key")
+            more = {"deposit": int(world.fixture["deposit"]) + FEE}
         elif step["method"] == "authorize":
             sats = int(world.fixture["payout_sats"]).to_bytes(8, "big")
             arguments = txid + ZNN + sats + world.fixture.raw("recipient")
@@ -295,7 +307,7 @@ class Relayer(Program):
         self.flying, self.sent = deque(), 0
         # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
         # after one.
-        self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_300_000]), 0
+        self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_400_000]), 0
 
     @property
     def options(self):
@@ -321,14 +333,23 @@ class Relayer(Program):
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
             if receipt["status"] != "SUCCESS":
+                # Another relayer has taken the quota for more room.
+                if method == "fill" and receipt["status"] == "STORAGE_QUOTA_EXCEEDED":
+                    assert world.helper is not None, receipt
+                    self.answered(number, receipt)
+                    continue
                 # A piece that needs too much gas, or one after it, whose parent the client then does not know.
                 self.lost += 1
                 assert self.limit < INPUT_GAS, receipt
                 assert receipt["status"] == "OUT_OF_GAS" or receipt["abortCode"] == UNKNOWN_PARENT, receipt
-            if number in self.own:
-                self.untold.append((now + world.late, {"id": number, **{key: receipt[key] for key in (
-                    "status", "abortCode", "gasUsed")}}))
+            self.answered(number, receipt)
         self.advance()
+
+    def answered(self, number, receipt):
+        """The process hears of its own calls alone, and not of those of the one before it."""
+        if number in self.own:
+            self.untold.append((self.world.now + self.world.late, {"id": number, **{key: receipt[key] for key in (
+                "status", "abortCode", "gasUsed")}}))
 
     def shown(self, op):
         """What has become of its calls. The process first has to know the number of one."""
@@ -342,7 +363,9 @@ class Relayer(Program):
         if op == "open":
             yield 1
             self.closed = world.closed
-            return {"momentum": world.now, "closed": self.closed}
+            quota = world.leaf(QUOTA, proven=True)
+            bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
+            return {"momentum": world.now, "closed": self.closed, "storageLeft": bought - used}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -371,11 +394,13 @@ class Relayer(Program):
             world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
         return None
 
-    def decide(self, values, momentum, last, sent=None, cap=None):
+    def decide(self, values, momentum, last, filling, sent=None, cap=None, spare=None):
         """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
         rules = self.rules
         arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", rules.depth,
-                     "--patience", rules.patience, "--steps", rules.steps, "--margin", rules.margin, "--last", last]
+                     "--patience", rules.patience, "--steps", rules.steps, "--margin", rules.margin, "--last", last,
+                     "--room", rules.room, "--filling", filling]
+        arguments += [] if spare is None else ["--spare", spare]
         arguments += [] if sent is None else ["--sent", *sent]
         arguments += [] if cap is None else ["--cap", cap]
         node = Node(self.world.public, self.seen)
@@ -430,13 +455,17 @@ class OwnerNode(Node):
 
 class World(Domain):
     def __init__(self, seed, program, directory):
-        self.random, self.fixture = Random(seed), Fixture()
+        self.random, self.fixture = Random(seed), Fixture(FIXTURE)
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
         self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
         # Whether the owner allows a payout. None comes, and the refund ends the authorization.
         self.authorizes = seed % 2 == 0
-        super().__init__(lambda: LightVault(program, directory), late)
+        # In a third of the worlds somebody has used up the storage quota before the first deposit, but for the room for
+        # blocks to come. The operator buys a little more now and then.
+        self.scarce = seed % 3 == 0
+        storage = RULES.most_room + BESIDE if self.scarce else 1 << 20
+        super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
         self.public, self.private = Branch(self.fixture.blocks[:]), None
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2))
@@ -468,6 +497,8 @@ class World(Domain):
 
     def register(self):
         fixture, chain = self.fixture, self.public
+        while self.vault.leaf(HEAD) is None or self.vault.client().room < RULES.most_room:
+            assert self.call(STRANGER, "fill")["status"] == "SUCCESS"
         first = Node(chain, 8)
         action = Action("follow", "", 0, chain.block(0).hash, tuple(map(first.header, range(1, 9))))
         assert self.call(STRANGER, "relay", action.arguments)["status"] == "SUCCESS"
@@ -597,6 +628,9 @@ class World(Domain):
             # Settlement says when the pause ends at the latest. Its administrator can lift it before.
             self.until = self.now + self.pause + random.choice([0, 0, 50])
             self.note(f"Settlement pauses for {self.pause}")
+        if self.scarce and self.now % 1_500 == 0:
+            self.note("the operator buys storage quota")
+            self.buy(2 * FILL)
         client = self.vault.client()
         if self.pause:
             # Nobody can hand over the blocks that come now, so a lead counts from the end of the pause on.

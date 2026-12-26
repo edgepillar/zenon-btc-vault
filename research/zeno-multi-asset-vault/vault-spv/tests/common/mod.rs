@@ -91,6 +91,27 @@ pub fn admission_commitment(refund_key: [u8; 32]) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// The deposit that the vault on a light client takes for the output, in ZNN's
+/// smallest unit. It names the bitcoin apart from the deposit.
+pub const LIGHT_DEPOSIT: u64 = 700_000_000;
+
+/// The commitment of the vault on a light client, for the same terms and this
+/// deposit.
+pub fn light_commitment(refund_key: [u8; 32]) -> [u8; 32] {
+    let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/light-admission/v1\0");
+    hash.update(unhex(CHAIN_ID));
+    hash.update(contract_id());
+    hash.update(0u32.to_be_bytes());
+    hash.update(depositor());
+    hash.update(znn());
+    hash.update(LIGHT_DEPOSIT.to_be_bytes());
+    hash.update(VAULT_SATS.to_be_bytes());
+    hash.update(RECIPIENT);
+    hash.update(refund_key);
+    hash.update(CSV_DELAY.to_be_bytes());
+    hash.finalize().into()
+}
+
 /// Room for the hashes of 370 headers, as many as the fixture's contract
 /// takes, that lives as long as the test.
 pub fn hashes() -> &'static mut [[u8; 32]] {

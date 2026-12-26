@@ -16,7 +16,8 @@ export interface LightOwnerConfig {
   zenon: ZenonConfig
   // rules are those of the contract's module that shape the owner's calls, the regtest fixture's by default: how many
   // final blocks share a kept hash, how deep and for how long a block has to have been, and for a deposit how many blocks
-  // after its funding the owner alone can take the bitcoin back.
+  // after its funding the owner alone can take the bitcoin back, for how many blocks to come the vault has to have room, and
+  // the fee that it takes, in the asset's smallest unit.
   vault: { contract: string; interface: string; rules?: LightRules }
   // The key of the account that the deposit belongs to.
   key: KeyConfig
@@ -37,6 +38,8 @@ export interface LightRules {
   kept: number
   settled: { depth: number; delay: number }
   csvDelay?: number
+  room?: number
+  fee?: number
 }
 
 export interface LightStep extends OwnerStep {

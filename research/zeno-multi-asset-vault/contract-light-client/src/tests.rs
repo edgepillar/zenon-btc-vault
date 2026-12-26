@@ -1,7 +1,7 @@
-//! Runs the vault on the pinned executor. The Bitcoin evidence comes from the SPV
-//! probe's `fixture.txt`, Signet's headers from the verifier's `signet.txt` and the
-//! miner from the light client's own tests; `check.sh` copies them next to this
-//! crate.
+//! Runs the vault on the pinned executor. The Bitcoin evidence in `fixture.txt`
+//! comes from the verifier's test `probe_fixture.rs`. Signet's headers come from the
+//! verifier's `signet.txt` and the miner from the light client's own tests;
+//! `check.sh` copies those next to this crate.
 //!
 //! `check.sh` runs these tests twice: under the gas table of today, and with
 //! `INPUT_GAS=2000000` under the starting values of the next one. No call may
@@ -14,9 +14,9 @@ use vault_spv::{ChainPoint, Network, TxProof, WitnessProof, compact_header, spli
 use zeno_contract::{AssetId, ContractId, Hash32};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256};
 
-use crate::network::{ROOT, ROOT_TIMES, RULES};
+use crate::network::{FEE_QSR, FEE_ZNN, ROOT, ROOT_TIMES, RULES};
 use crate::vault::VaultError;
-use crate::{QSR, ZNN};
+use crate::{FILL, LEAST_ROOM, MOST_ROOM, QSR, ZNN};
 use miner::{Mined, Random, header_hash, mine};
 
 #[allow(dead_code)]
@@ -44,6 +44,8 @@ const MERKLE_MISMATCH: u8 = 9;
 const WITNESS_COMMITMENT: u8 = 11;
 const FUNDING_MISMATCH: u8 = 12;
 const NOT_CSV_REFUND: u8 = 13;
+/// The SDK's abort code for a call that writes more than 8 KiB.
+const CAP_EXCEEDED: i32 = -4;
 
 fn field(name: &str) -> &'static str {
     let mut lines = FIXTURE.lines().filter_map(|line| line.split_once(' '));
@@ -86,6 +88,11 @@ struct Domain {
 
 impl Domain {
     fn new(artifact: &str) -> Self {
+        Self::with(artifact, 1 << 22)
+    }
+
+    /// A contract that has so many bytes of storage quota.
+    fn with(artifact: &str, quota: u64) -> Self {
         let mut domain = TestDomain::new();
         let owner = domain.account(0xa1);
         let missing = domain.contract_at(ContractId::new([0; 32]));
@@ -94,7 +101,7 @@ impl Domain {
             assert_eq!(receipt.status, Status::ValidationFailed);
         }
         let contract = domain.deploy_immutable(artifact, &owner);
-        let bought = domain.buy_storage(&contract, &owner, 1 << 22);
+        let bought = domain.buy_storage(&contract, &owner, quota);
         bought.assert_success();
         if let Some(gas) = input_gas() {
             domain.set_plasma_limit(gas);
@@ -150,24 +157,43 @@ impl Domain {
         }
     }
 
+    /// Makes as much room for blocks as the contract keeps, and returns how many
+    /// calls that took.
+    fn fill(&mut self) -> usize {
+        let mut before = None;
+        for calls in 0.. {
+            let receipt = self.domain.call(&self.contract, &self.anyone, "fill", ());
+            receipt.assert_success();
+            let room = self.room();
+            if before == Some(room) {
+                return calls;
+            }
+            before = Some(room);
+        }
+        unreachable!("the room has an end")
+    }
+
+    /// Attaches so much for an output of so many satoshis.
     fn register(
         &mut self,
         from: Account,
-        deposit: (AssetId, impl Into<U256>),
+        payout_sats: u64,
+        (asset, attached): (AssetId, impl Into<U256>),
         evidence: &[u8],
     ) -> Receipt {
         let owner = self.owner.address();
         let terms = (
             0u32,
+            payout_sats,
             owner,
             hash("recipient"),
             hash("output_key"),
             hash("refund_key"),
             evidence,
         );
-        let (asset, amount) = (deposit.0, deposit.1.into());
+        let attached = attached.into();
         self.domain
-            .call_with_deposit(&self.contract, &from, "register", terms, asset, amount)
+            .call_with_deposit(&self.contract, &from, "register", terms, asset, attached)
     }
 
     fn authorize(&mut self, from: Account, asset: AssetId, payout_sats: u64) -> Receipt {
@@ -196,6 +222,29 @@ impl Domain {
         let head = self.leaf(b"head").expect("a client");
         u32::from_be_bytes(head[32..36].try_into().expect("4 bytes"))
     }
+
+    /// The room for blocks, which the head's last bytes say and leaves hold.
+    fn room(&mut self) -> u32 {
+        let head = self.leaf(b"head").expect("a client");
+        let room = head[head.len() - 4..].try_into().expect("4 bytes");
+        let (room, mut held) = (u32::from_be_bytes(room), 0);
+        for place in 0u16.. {
+            let key = [b"room/", &place.to_be_bytes()[..]].concat();
+            let Some(leaf) = self.leaf(&key) else { break };
+            assert!(!leaf.is_empty() && leaf.iter().all(|byte| *byte == 0));
+            held += 64 + leaf.len() as u32;
+        }
+        assert_eq!(held, room);
+        room
+    }
+
+    /// The storage quota that was bought, and how much of it the leaves take.
+    fn quota(&mut self) -> (u64, u64) {
+        let leaf = self.leaf(&[0x00, 0x05]).expect("a quota");
+        let (bought, used) = leaf.split_at(8);
+        let number = |bytes: &[u8]| u64::from_be_bytes(bytes.try_into().expect("8 bytes"));
+        (number(bought), number(used))
+    }
 }
 
 /// The fixture's chains. All start at regtest's genesis block, and block 4 funds
@@ -205,6 +254,9 @@ struct Fixture {
     first: Vec<[u8; 80]>,
     second: Vec<[u8; 80]>,
     payout_sats: u64,
+    /// The deposit, which comes back, and what goes along with the call for it.
+    deposit: u64,
+    attached: (AssetId, u64),
     funding: Vec<u8>,
     first_refund: Vec<u8>,
     second_refund: Vec<u8>,
@@ -229,8 +281,11 @@ fn fixture() -> Fixture {
     }
     assert_eq!(first[..9], second[..9]);
     let (_, funding) = split_evidence(&admit).expect("evidence");
+    let deposit = field("deposit").parse().expect("a number");
     Fixture {
         payout_sats: field("payout_sats").parse().expect("a number"),
+        deposit,
+        attached: (ZNN, deposit + FEE_ZNN),
         funding: evidence(&first, 4, 4, funding),
         first_refund: evidence(&first, 10, 10, refund),
         second_refund: evidence(&second, 11, 11, &bytes("replace_witness")),
@@ -261,16 +316,21 @@ fn the_root_is_regtests_genesis_block() {
 
 /// A vault whose deposit the contract has taken, on a chain up to block 9.
 fn registered(fixture: &Fixture) -> Domain {
-    let mut domain = Domain::new("btc_vault_light");
+    registered_with(fixture, 1 << 22)
+}
+
+fn registered_with(fixture: &Fixture, quota: u64) -> Domain {
+    let mut domain = Domain::with("btc_vault_light", quota);
     let (owner, sats) = (domain.owner, fixture.payout_sats);
+    domain.fill();
     domain.relay(0, &fixture.first[..5]).assert_success();
     domain.wait(29);
-    let early = domain.register(owner, (ZNN, sats), &fixture.funding);
+    let early = domain.register(owner, sats, fixture.attached, &fixture.funding);
     early.assert_error(&VaultError::TooEarly);
     domain.wait(1);
-    let receipt = domain.register(owner, (ZNN, sats), &fixture.funding);
+    let receipt = domain.register(owner, sats, fixture.attached, &fixture.funding);
     receipt.assert_success();
-    assert_eq!(receipt.claimed_deposit, U256::from(sats));
+    assert_eq!(receipt.claimed_deposit, U256::from(fixture.attached.1));
     domain.relay(5, &fixture.first[5..9]).assert_success();
     domain
 }
@@ -279,31 +339,122 @@ fn registered(fixture: &Fixture) -> Domain {
 fn a_deposit_needs_a_settled_funding_output_with_its_terms() {
     let fixture = fixture();
     let mut domain = Domain::new("btc_vault_light");
-    let (owner, sats) = (domain.owner, fixture.payout_sats);
-    let missing = domain.register(owner, (ZNN, sats), &fixture.funding);
+    let (owner, sats, funding) = (domain.owner, fixture.payout_sats, &fixture.funding);
+    let (asset, attached) = fixture.attached;
+    domain.fill();
+    let missing = domain.register(owner, sats, fixture.attached, funding);
     missing.assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
     domain.relay(0, &fixture.first[..5]).assert_success();
     domain.wait(30);
-    // The output commits to its depositor, asset and amount.
-    let foreign = domain.register(domain.anyone, (ZNN, sats), &fixture.funding);
+    // The output commits to its depositor, asset and both amounts.
+    let foreign = domain.register(domain.anyone, sats, fixture.attached, funding);
     foreign.assert_error(&VaultError::InvalidTarget);
-    for other in [(QSR, sats), (ZNN, sats + 1)] {
-        let receipt = domain.register(owner, other, &fixture.funding);
+    let others = [
+        (sats, (QSR, fixture.deposit + FEE_QSR)),
+        (sats, (asset, attached + 1)),
+        (sats - 1, fixture.attached),
+    ];
+    for (sats, deposit) in others {
+        let receipt = domain.register(owner, sats, deposit, funding);
         receipt.assert_error(&bitcoin(FUNDING_MISMATCH));
         assert_eq!(receipt.claimed_deposit, U256::ZERO);
     }
+    // The fee is no deposit.
+    for (asset, fee) in [(ZNN, FEE_ZNN), (QSR, FEE_QSR)] {
+        for attached in [1, fee] {
+            let receipt = domain.register(owner, sats, (asset, attached), funding);
+            receipt.assert_error(&VaultError::MissingFee);
+        }
+    }
     // The lower half of an amount is not the amount.
-    let mut amount = U256::from(sats).to_be_bytes();
-    amount[23] = 1;
-    let more = domain.register(owner, (ZNN, U256::from_be_bytes(amount)), &fixture.funding);
+    let mut more = U256::from(attached).to_be_bytes();
+    more[23] = 1;
+    let more = domain.register(owner, sats, (asset, U256::from_be_bytes(more)), funding);
     more.assert_error(&VaultError::InvalidTarget);
-    let unknown = (AssetId::from_zts([7; 10]), sats);
-    let receipt = domain.register(owner, unknown, &fixture.funding);
+    let unknown = (AssetId::from_zts([7; 10]), attached);
+    let receipt = domain.register(owner, sats, unknown, funding);
     receipt.assert_error(&VaultError::UnsupportedAsset);
-    let receipt = domain.register(owner, (ZNN, sats), &fixture.funding);
+    let receipt = domain.register(owner, sats, fixture.attached, funding);
     receipt.assert_success();
-    let again = domain.register(owner, (ZNN, sats), &fixture.funding);
+    let again = domain.register(owner, sats, fixture.attached, funding);
     again.assert_error(&VaultError::AlreadyRegistered);
+}
+
+#[test]
+fn a_deposit_needs_room_for_the_blocks_to_come() {
+    let fixture = fixture();
+    let mut domain = Domain::new("btc_vault_light");
+    let (owner, sats) = (domain.owner, fixture.payout_sats);
+    domain.relay(0, &fixture.first[..5]).assert_success();
+    domain.wait(30);
+    assert_eq!(domain.room(), 0);
+    loop {
+        let room = domain.room();
+        let receipt = domain.register(owner, sats, fixture.attached, &fixture.funding);
+        if room >= LEAST_ROOM {
+            receipt.assert_success();
+            break;
+        }
+        receipt.assert_error(&VaultError::NoRoom);
+        let fill = domain
+            .domain
+            .call(&domain.contract, &domain.anyone, "fill", ());
+        fill.assert_success();
+        assert_eq!(domain.room(), room + FILL);
+    }
+    // It keeps no more than it may need, whoever calls.
+    let calls = domain.fill();
+    assert_eq!(domain.room(), MOST_ROOM);
+    assert_eq!(
+        calls,
+        (MOST_ROOM - LEAST_ROOM.next_multiple_of(FILL)).div_ceil(FILL) as usize
+    );
+}
+
+/// The quota that a vault needs with a deposit, on a chain up to block 16.
+fn with_a_refund(fixture: &Fixture, quota: u64) -> Domain {
+    let mut domain = registered_with(fixture, quota);
+    domain.relay(9, &fixture.first[9..13]).assert_success();
+    domain.relay(13, &fixture.first[13..16]).assert_success();
+    domain
+}
+
+#[test]
+fn a_used_up_quota_still_takes_the_public_chain_and_pays_back() {
+    let fixture = fixture();
+    let (_, used) = with_a_refund(&fixture, 1 << 22).quota();
+    // This one has no more quota than its leaves take.
+    let mut domain = with_a_refund(&fixture, used);
+    let owner = domain.owner;
+    assert_eq!(domain.quota(), (used, used));
+    let more = domain.domain.call(&domain.contract, &owner, "fill", ());
+    let room = domain.room();
+    assert_eq!(
+        more.status == Status::StorageQuotaExceeded,
+        room < MOST_ROOM
+    );
+    // Somebody shows a heavier chain all the same, and its refund is paid.
+    for (height, end) in [(9, 13), (13, 17)] {
+        let headers = &fixture.second[height..end];
+        domain.relay(height as u32, headers).assert_success();
+        assert_eq!(domain.quota().1, used);
+    }
+    // The blocks 10 to 16 are there twice and block 17 once, and the best chain has
+    // another part.
+    assert_eq!(domain.room(), room - 7 * 144 - 208 - 20);
+    domain.wait(60);
+    let (_, coinbase, _) = longer_coinbase(20_000);
+    let piece = domain.coinbase(owner, 0, &coinbase[..PIECE]);
+    piece.assert_success();
+    assert_eq!(domain.quota().1, used);
+    domain
+        .authorize(owner, ZNN, fixture.payout_sats)
+        .assert_success();
+    let receipt = domain.refund(owner, &fixture.second_refund);
+    receipt.assert_success();
+    assert_eq!(receipt.outbox.len(), 1);
+    // What the record held for a coinbase is free again.
+    assert_eq!(domain.quota().1, used - 77);
 }
 
 #[test]
@@ -346,7 +497,7 @@ fn refunds(authorized: bool) {
         source_contract: domain.contract.id().to_bytes(),
         recipient: owner.address(),
         asset: ZNN,
-        amount: U256::from(sats),
+        amount: U256::from(fixture.deposit),
     };
     assert_eq!(receipt.outbox, [paid]);
     for again in [
@@ -587,6 +738,11 @@ fn pieces_go_on_where_the_last_one_ended() {
     closed.assert_error(&VaultError::Closed);
 }
 
+/// Whether a call needed more gas or wrote more bytes than one may.
+fn too_much(receipt: &Receipt) -> bool {
+    receipt.status == Status::OutOfGas || receipt.abort_code == CAP_EXCEEDED
+}
+
 type Values = BTreeMap<Vec<u8>, Vec<u8>>;
 
 /// The client that the contract holds, run beside it with the same inputs.
@@ -601,7 +757,7 @@ struct Beside {
 impl Beside {
     /// The contract's client starts with the first call.
     fn new(domain: &mut Domain, rules: Rules, root: [u8; 80], times: [u32; 10]) -> Self {
-        domain.tick().assert_success();
+        domain.fill();
         let (height, root) = (domain.now().height, ChainPoint::from_bytes(&root));
         let client = LightClient::new(rules, root, times, height, Values::new());
         let first = root.height;
@@ -614,16 +770,17 @@ impl Beside {
 
     /// Gives both the same blocks, which both take or both refuse. A refused call
     /// leaves nothing in the contract, and neither does one that needs more gas
-    /// than an input has. One header always fits once a tick has moved the root.
+    /// than an input has, or writes more than the SDK takes in a call. One header
+    /// always fits once a tick has moved the root.
     fn relay(&mut self, domain: &mut Domain, height: u32, headers: &[[u8; 80]]) -> Receipt {
         let receipt = domain.relay(height, headers);
-        if receipt.status == Status::OutOfGas {
-            assert!(input_gas().is_some());
+        if too_much(&receipt) {
+            assert!(receipt.status == Status::Revert || input_gas().is_some());
             if headers.len() == 1 {
                 self.ticked += 1;
                 self.tick(domain);
                 let receipt = domain.relay(height, headers);
-                assert_ne!(receipt.status, Status::OutOfGas, "One header after a tick");
+                assert!(!too_much(&receipt), "One header after a tick");
                 return self.follow(domain, height, headers, receipt);
             }
             return receipt;
@@ -666,10 +823,14 @@ impl Beside {
         let level = |height: u32| [b"level/", &height.to_be_bytes()[..]].concat();
         // The heights below the root have lost their values, but for a few.
         let heights = self.first..=self.client.tip().height + 1;
-        for key in heights.map(level).chain([b"head".to_vec()]) {
+        for key in heights.map(level) {
             let name = String::from_utf8_lossy(&key).into_owned();
             assert_eq!(domain.leaf(&key).as_ref(), store.get(&key), "{name}");
         }
+        // The contract's head also says how much room there is.
+        let (head, room) = (domain.leaf(b"head").expect("a client"), domain.room());
+        let kept = store.get(&b"head"[..]).expect("a client");
+        assert_eq!(head, [&kept[..], &room.to_be_bytes()].concat());
     }
 }
 
@@ -693,7 +854,16 @@ fn the_contract_runs_the_client_in_random_worlds() {
         let mut beside = Beside::new(&mut domain, RULES, ROOT, ROOT_TIMES);
         // Everything that anybody has mined, and what the client has taken.
         let mut known = vec![genesis];
+        let mut used = domain.quota().1;
         for _ in 0..80 {
+            // What the client drops goes back into the room. So only a call that finds
+            // no more room takes quota, and only one that has filled it gives some back.
+            let before = std::mem::replace(&mut used, domain.quota().1);
+            let room = domain.room();
+            assert!(
+                used == before || room == 0 || used < before && room == MOST_ROOM,
+                "{before} {used} {room}"
+            );
             domain.pass(random.below(RULES.patience + 5));
             if random.below(4) == 0 {
                 beside.tick(&mut domain);
@@ -804,10 +974,11 @@ fn large_refund(fixture: &Fixture) {
 }
 
 /// A deposit whose funding lies in a block with 14 levels and a coinbase of
-/// 3,072 bytes, the longest for which `vault_evidence.light_owner` registers one.
+/// 2,816 bytes, the longest for which `vault_evidence.light_owner` registers one.
 fn longest_funding(fixture: &Fixture) {
-    let length = 3_072;
+    let length = 2_816;
     let mut domain = Domain::new("btc_vault_light");
+    domain.fill();
     let owner = domain.owner;
     let proof = &fixture.funding[4 + 2 + 80..];
     let whole = TxProof::decode(proof).expect("a proof");
@@ -840,8 +1011,8 @@ fn longest_funding(fixture: &Fixture) {
     domain.relay(0, &headers).assert_success();
     domain.wait(30);
     let evidence = evidence(&headers, 4, 4, &proof);
-    let receipt = domain.register(owner, (ZNN, fixture.payout_sats), &evidence);
-    report("register beside a coinbase of 3,072 bytes", &receipt);
+    let receipt = domain.register(owner, fixture.payout_sats, fixture.attached, &evidence);
+    report("register beside a coinbase of 2,816 bytes", &receipt);
 }
 
 #[test]
@@ -857,12 +1028,17 @@ fn what_each_call_costs() {
     report("refund", &domain.refund(owner, &fixture.first_refund));
     large_refund(&fixture);
     let mut domain = Domain::new("btc_vault_light");
+    let fill = domain
+        .domain
+        .call(&domain.contract, &domain.anyone, "fill", ());
+    report("fill", &fill);
+    domain.fill();
     domain.relay(0, &fixture.first[..5]).assert_success();
     domain.wait(30);
-    let deposit = (ZNN, fixture.payout_sats);
+    let (sats, deposit) = (fixture.payout_sats, fixture.attached);
     report(
         "register",
-        &domain.register(owner, deposit, &fixture.funding),
+        &domain.register(owner, sats, deposit, &fixture.funding),
     );
 
     longest_funding(&fixture);

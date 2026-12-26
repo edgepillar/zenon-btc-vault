@@ -23,6 +23,7 @@ import { join } from "node:path"
 import { settlement } from "znn-typescript-sdk"
 import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import { ZNN_ASSET, flow, send, user, type Ctx } from "./lib.js"
+import { FEES } from "./light-deposit.js"
 import { KEPT, bitcoinVersion, hex, openVault, python, saveReceipt, type Args, type RunningRelayer } from "./light-flow.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
@@ -36,9 +37,9 @@ const BLOCK_NOT_IN_CHAIN = "06"
 const CSV_DELAY = 6
 const PAYOUT_BLOCKS = 2
 // What a watcher from outside puts up with. The relayer here lets the client's clock stand for some Momentums.
-const LIMITS = { behind: 4, silent: 90, waiting: 90, storage: 16_384 }
-// The storage of some 120 blocks with their proofs' heights, and the vault's record.
-const STORAGE = 131_072n
+const LIMITS = { behind: 4, silent: 90, waiting: 90, storage: 16_384, room: 96 }
+// The storage of some 120 blocks and of the room for more, and the vaults' records.
+const STORAGE = 196_608n
 // The relayer looks at its node every ten seconds and gives a call half an hour to show in the state. The devnet settles
 // about a batch a minute, and with inputs as often its backlog would never shrink. So the relayer sends one only when the
 // client's clock would stand, which it then does for some Momentums.
@@ -46,7 +47,8 @@ const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180, storage
 // The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
-// What both deposits have in common.
+// What both deposits have in common: seven ZNN for 0.0125 BTC.
+const DEPOSIT = 700_000_000
 const SATS = 1_250_000
 const RECIPIENT = "42".repeat(32)
 
@@ -98,7 +100,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
+  const { call, open, peek, head, roomFor, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -119,13 +121,14 @@ async function lightVault(ctx: Ctx) {
     const coins = await wallets<{ tip: number }>("start")
     running = startRelayer()
     await waitForTip(coins.tip)
+    await roomFor(LIMITS.room)
     assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
 
     // The depositor's program says what to pay. Once the wallet has paid that and the client has settled it, the program
     // hands the deposit over.
     const pay = async (index: number, file: string) => {
       const { refundKey, cooperativeKey } = await wallets<{ refundKey: string; cooperativeKey: string }>("keys", String(index))
-      const terms = { asset: "ZNN", amount: SATS, recipient: RECIPIENT, refundKey, cooperativeKey } as const
+      const terms = { asset: "ZNN", amount: DEPOSIT, sats: SATS, recipient: RECIPIENT, refundKey, cooperativeKey } as const
       const asked = await runDeposit(file, terms)
       assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
       const payment = await wallets<Payment>("pay", JSON.stringify(asked.payment))
@@ -139,10 +142,10 @@ async function lightVault(ctx: Ctx) {
     const funding = await prove(first.fundingTxidRpc)
     const recipient = Buffer.from(RECIPIENT, "hex")
     const register: Args = [
-      0n, user.address.toString(), recipient, Buffer.from(first.outputKey, "hex"), Buffer.from(first.terms.refundKey, "hex"),
-      Buffer.from(funding.evidence, "hex"),
+      0n, BigInt(SATS), user.address.toString(), recipient, Buffer.from(first.outputKey, "hex"),
+      Buffer.from(first.terms.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
     ]
-    const deposit = BigInt(SATS)
+    const deposit = BigInt(DEPOSIT + FEES.ZNN)
     // Another account cannot use the funding, and neither can the depositor again. Both get their deposits back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
     await call(user, "register", register, { deposit, abortCode: REGISTERED, outbox: 1 })
@@ -153,7 +156,7 @@ async function lightVault(ctx: Ctx) {
     await call(stranger, "relay", [BigInt(funding.height - 1), header.subarray(4, 36), record])
     // The contract takes a txid in the order of its bytes, which Bitcoin Core shows reversed.
     const outpoint: Args = [Buffer.from(first.fundingTxidRpc, "hex").reverse(), 0n]
-    const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, recipient]
+    const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), BigInt(SATS), recipient]
     await call(user, "authorize", authorize)
     await call(user, "authorize", authorize, { abortCode: CLOSED })
 
@@ -189,7 +192,7 @@ async function lightVault(ctx: Ctx) {
     await call(user, "refund", refund(refunding.evidence), { abortCode: TOO_EARLY })
 
     // The depositor's program waits for the delay, and proves the refund wherever the root is by then.
-    const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, deposit)
+    const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, BigInt(DEPOSIT))
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
@@ -230,7 +233,7 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v5", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v6", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },

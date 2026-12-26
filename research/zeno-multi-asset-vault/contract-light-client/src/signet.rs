@@ -28,6 +28,14 @@ pub const REFUND: Settled = Settled {
 /// How many blocks after the funding its depositor can take the bitcoin back. The
 /// deposit, its authorization and the end of the batch's delay take some six.
 pub const CSV_DELAY: u16 = 12;
+/// For how many blocks the contract keeps room besides those that it has. That is more
+/// than come in a day.
+pub const ROOM: u32 = 200;
+/// What a deposit in each asset pays for the storage of its record, 260 bytes, in
+/// the asset's smallest unit. Without it anyone could use up the storage quota with
+/// small deposits that come back. A test asks for as much as the fixture.
+pub const FEE_ZNN: u64 = 100_000_000;
+pub const FEE_QSR: u64 = 1_000_000_000;
 /// Block 336,700. The headers prove no work below it, so it counts from one.
 pub const ROOT: [u8; 80] = [
     0xfe, 0x79, 0xe9, 0xab, 0xb4, 0x09, 0x4f, 0x37, 0x86, 0x43, 0x19, 0x17, 0xec, 0x68, 0x4e, 0xc2,

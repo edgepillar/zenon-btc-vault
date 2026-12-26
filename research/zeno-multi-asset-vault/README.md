@@ -186,7 +186,7 @@ they are.
 
 A [second version](contract-light-client/README.md) takes its place, and only
 that one still gets new features. It holds a Bitcoin light client in its own
-storage. Six calls take the place of sixteen, and all of them
+storage. Seven calls take the place of sixteen, and all of them
 [fit](registrar-spv.md#a-vault-that-holds-a-light-client) the smaller inputs
 that Zeno plans for its mainnet. It is a prototype.
 

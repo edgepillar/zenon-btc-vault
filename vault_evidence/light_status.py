@@ -8,6 +8,7 @@ for each thing that needs somebody's attention:
 - `disconnected`: the node's chain does not hold the client's root. One of the two is on another chain for good;
 - `branch`: the client follows a branch that leaves the node's chain;
 - `behind`: more than `behind` of the node's blocks are missing in the client;
+- `room`: the vault has room for fewer than `room` blocks to come, so it takes no deposit;
 - `silent`: no input has reached the client for more than `silent` Momentums, so its clock stands or soon will.
 
 Each can pass by itself, as when two blocks come at the same time, so a watcher looks again before it wakes anybody.
@@ -22,17 +23,20 @@ import sys
 
 from regtest import BitcoinRPC, RegtestError
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED, Vault, vault_key
-from vault_evidence.light_relayer import Client, Missing, Node, shared
+from vault_evidence.light_relayer import LEVEL, Client, Missing, Node, shared
 from vault_evidence.spv_owner import hash_of, known
 
 STATES = {REGISTERED: "registered", AUTHORIZED: "authorized", REFUNDED: "refunded"}
 
 
-def survey(client, node, momentum, behind, silent):
+def survey(client, node, momentum, behind, silent, room=0):
     """What the client shows beside the node's chain, and the findings by key."""
     root, tip = client.root, client.tip
-    seen = {"root": root.height, "tip": tip.height, "node": node.height, "lacks": None, "lastInput": client.last}
+    seen = {"root": root.height, "tip": tip.height, "node": node.height, "lacks": None, "lastInput": client.last,
+            "room": client.room // LEVEL}
     findings = {}
+    if client.room < LEVEL * room:
+        findings["room"] = f"The vault has room for {seen['room']} blocks to come only, so it takes no deposit"
     if momentum - client.last > silent:
         findings["silent"] = f"No input has reached the client for {momentum - client.last} Momentums"
     if node.height < root.height:
@@ -66,7 +70,7 @@ def main():
             record = client.value(vault_key(txid, 0))
             state = "none" if record is None else STATES[Vault.read(record).state]
         seen, findings = survey(client, Node(BitcoinRPC(args.rpc_port, args.cookie)), asked["momentum"],
-                                asked["behind"], asked["silent"])
+                                asked["behind"], asked["silent"], asked.get("room", 0))
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex()}))
         return

@@ -40,6 +40,12 @@ def fields(interface):
     return {**(fields(base) if base else {}), **own}
 
 
+def numbers(source, *names):
+    """The module's constants of these names."""
+    found = (re.search(rf"^pub const {name}: u\d+ = ([\d_]+);$", source, re.M)[1] for name in names)
+    return [int(number.replace("_", "")) for number in found]
+
+
 class OperatingTests(unittest.TestCase):
     def fits(self, given, interface):
         known = fields(interface)
@@ -116,13 +122,15 @@ class OperatingTests(unittest.TestCase):
             {name: int(value.replace("_", "")) for name, value in re.findall(r"^    (\w+): ([\d_]+),$", body, re.M)}
             for body in re.findall(r"^pub const (?:RULES|FUNDING): \w+ = \w+ \{\n(.*?)^\};", source, re.M | re.S))
         self.assertIn("pub const REFUND: Settled = FUNDING;", source)
+        csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
         self.assertEqual(LIGHT_RELAYER["vault"]["rules"],
-                         {name: rules[name] for name in ("depth", "patience", "steps")})
-        csv_delay, = re.findall(r"^pub const CSV_DELAY: u16 = ([\d_]+);$", source, re.M)
+                         {**{name: rules[name] for name in ("depth", "patience", "steps")}, "room": room})
         settled = {"kept": rules["kept"], "settled": funding}
-        self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"], {**settled, "csvDelay": int(csv_delay)})
+        self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"],
+                         {**settled, "csvDelay": csv_delay, "room": room, "fee": fee})
+        self.assertEqual(LIGHT_STATUS["limits"]["room"], room)
         self.assertEqual(LIGHT_REFUND["vault"]["rules"], settled)
-        self.assertEqual(LIGHT_RELEASE["vault"]["rules"], {"depth": funding["depth"], "csvDelay": int(csv_delay)})
+        self.assertEqual(LIGHT_RELEASE["vault"]["rules"], {"depth": funding["depth"], "csvDelay": csv_delay})
         # The one who releases the bitcoin has agreed on what the depositor names.
         self.assertEqual({**LIGHT_DEPOSIT["deposit"], "owner": LIGHT_DEPOSIT["key"]["address"],
                           "txid": LIGHT_REFUND["deposit"]["txid"]}, LIGHT_RELEASE["deposit"])
@@ -133,17 +141,19 @@ class OperatingTests(unittest.TestCase):
             {name: int(value) for name, value in re.findall(r"^    (\w+): (\d+),$", body, re.M)}
             for body in re.findall(r"^pub const (?:RULES|FUNDING|REFUND): \w+ = \w+ \{\n(.*?)^\};", source,
                                    re.M | re.S))
-        csv_delay, = re.findall(r"^pub const CSV_DELAY: u16 = (\d+);$", source, re.M)
+        csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
         shown = lambda fields: ", ".join(f"{name}: {value}" for name, value in fields.items())  # noqa: E731
         run = (VAULT / "light-signet.ts").read_text(encoding="utf-8")
+        relayer = {**{name: rules[name] for name in ("depth", "patience", "steps")}, "room": room}
         for line in (
-                f"relayer: {{ {shown({name: rules[name] for name in ('depth', 'patience', 'steps')})} }},",
-                f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay} }},",
+                f"relayer: {{ {shown(relayer)} }},",
+                f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay}, room: {room}, "
+                f"fee: {fee:_} }},",
                 f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},",
                 f"release: {{ depth: {funding['depth']}, csvDelay: {csv_delay} }},"):
             self.assertIn(line, run)
         self.assertIn(f"export const KEPT = {rules['kept']}\n", (VAULT / "light-flow.ts").read_text(encoding="utf-8"))
-        self.assertEqual(int(csv_delay), signet_light_vault.CSV_DELAY)
+        self.assertEqual(csv_delay, signet_light_vault.CSV_DELAY)
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
         for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):

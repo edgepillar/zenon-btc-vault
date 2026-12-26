@@ -93,10 +93,10 @@ class Depositor:
     def terms(self):
         coins = self.purse.coins()
         # The payment has one more output than the two that `rest` counts with change.
-        amount = min(MOST, self.purse.rest(coins, {"vault": 0, "commitment": 0}))
-        require(amount >= DUST, f"The purse lacks {DUST - amount} sats")
+        sats = min(MOST, self.purse.rest(coins, {"vault": 0, "commitment": 0}))
+        require(sats >= DUST, f"The purse lacks {DUST - sats} sats")
         program = self.rpc.call("validateaddress", self.purse.address)["witness_program"]
-        return {"amount": amount, "recipient": program, "refundKey": self.refund_key,
+        return {"sats": sats, "recipient": program, "refundKey": self.refund_key,
                 "cooperativeKey": self.cooperative_key}
 
     def pay(self, outputs):
@@ -127,14 +127,14 @@ class Depositor:
         txid = self.rpc.call("sendrawtransaction", signed["hex"])
         return (txid, True) if wait else txid
 
-    def refund(self, txid, amount):
+    def refund(self, txid, sats):
         """The refund's txid, and whether it went out: before the CSV delay has passed no node takes it."""
         # One input through the leaf, and one output.
-        back = amount - ceil(130 * FEERATE)
+        back = sats - ceil(130 * FEERATE)
         refund, sent = self._send(
             [{"txid": txid, "vout": 0, "sequence": CSV_DELAY}], [{self.purse.address: f"{back / 10**8:.8f}"}],
             self._output(self.cooperative_key, test_wif(self._secrets[1])), wait=True)
-        return {"txid": refund, "sent": sent is not None, "amount": back}
+        return {"txid": refund, "sent": sent is not None, "sats": back}
 
     def sweep(self, txid, feerate=FEERATE):
         """Brings the bitcoin back through the key path, unless something has spent it. The vault's recipient is the
@@ -165,7 +165,7 @@ def main():
         if name in ("refund", "sweep"):
             each.add_argument("txid", help="the payment")
         if name == "refund":
-            each.add_argument("amount", type=int)
+            each.add_argument("sats", type=int)
         if name == "sweep":
             each.add_argument("--feerate", type=float, default=FEERATE, help="sats for a virtual byte")
     args = parser.parse_args()
@@ -179,7 +179,7 @@ def main():
             require(key, "Set LANE_A_SIGNET_FUNDING to the descriptor of the pilot's coins")
             depositor = Depositor(BitcoinRPC(args.rpc_port, args.cookie), key, args.contract)
             answer = {"terms": lambda: depositor.terms(), "pay": lambda: depositor.pay(args.outputs),
-                      "refund": lambda: depositor.refund(args.txid, args.amount),
+                      "refund": lambda: depositor.refund(args.txid, args.sats),
                       "sweep": lambda: depositor.sweep(args.txid, args.feerate)}[args.command]()
     except (RegtestError, OSError) as error:
         parser.exit(1, f"The Signet side failed: {error}\n")

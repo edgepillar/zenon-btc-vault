@@ -48,5 +48,11 @@ unsafe impl GlobalAlloc for Heap {
         start as *mut u8
     }
 
+    /// The memory starts as zeros, and no part of it is used twice.
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the same as for `alloc`.
+        unsafe { self.alloc(layout) }
+    }
+
     unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
 }

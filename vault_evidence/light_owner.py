@@ -38,7 +38,7 @@ from pathlib import Path
 import sys
 
 from regtest import BitcoinRPC, RegtestError, RPCError, require
-from vault_evidence.light_relayer import FINAL, HEAD, PIECE, Client, Missing, prove
+from vault_evidence.light_relayer import FINAL, HEAD, LEVEL, PIECE, Client, Missing, prove
 from vault_evidence.spv_deposit import ALL, DUST, Terms, payment
 from vault_evidence.spv_evidence import Chain, hash256, parse_transaction
 from vault_evidence.spv_owner import Wait, find, hash_of, known
@@ -47,10 +47,12 @@ from vault_evidence.spv_owner import Wait, find, hash_of, known
 REGISTERED, AUTHORIZED, REFUNDED = 1, 2, 3
 # A refund's proof carries its block's coinbase up to so many bytes, and leaves a longer one to `coinbase` calls. A
 # deposit's proof always carries it. Each byte takes about 100 gas. Beside so many, in a block with 14 levels, the call
-# leaves some 90,000 of its 2 million gas for the two blocks more that it reads after a fall of the difficulty.
-WHOLE, LONGEST_FUNDING = 2_048, 3_072
+# leaves some 80,000 of its 2 million gas for the two blocks more that it reads after a fall of the difficulty.
+WHOLE, LONGEST_FUNDING = 2_048, 2_816
 # What a vault keeps of a coinbase that came in pieces: the whole one, or SHA-256's state and where the next piece goes.
 WHOLE_COINBASE, READING = 64, 76
+# The length of a vault's record without that.
+RECORD = 119
 
 
 @dataclass(frozen=True)
@@ -60,10 +62,29 @@ class Settled:
     delay: int
 
 
-# The regtest fixture's, in contract-light-client/src/regtest.rs.
-FUNDING, REFUND, CSV_DELAY = Settled(2, 30), Settled(7, 60), 6
+# The regtest fixture's, in contract-light-client/src/regtest.rs. ROOM is for how many blocks to come the vault has to
+# have room before it takes a deposit.
+FUNDING, REFUND, CSV_DELAY, ROOM = Settled(2, 30), Settled(7, 60), 6, 96
 # Two hours without an input: twice the longest that a relayer leaves mainnet's rules without one.
 QUIET = 720
+
+
+@dataclass(frozen=True)
+class LightTerms(Terms):
+    """The terms of a deposit in this vault, which names the bitcoin apart from the deposit: `amount` is the deposit in
+    the asset's smallest unit, and `sats` the bitcoin in the output."""
+    sats: int = 0
+
+    @property
+    def commitment(self):
+        return sha3_256(
+            b"zenon-btc-vault/light-admission/v1\0" + self.chain + self.contract + (0).to_bytes(4, "big") + self.owner
+            + self.asset + self.amount.to_bytes(8, "big") + self.sats.to_bytes(8, "big") + self.recipient
+            + self.refund_key + self.csv_delay.to_bytes(2, "big")).digest()
+
+    @property
+    def outputs(self):
+        return (self.sats, b"\x51\x20" + self.output_key), (0, b"\x6a\x20" + self.commitment)
 
 
 def vault_key(txid, vout):
@@ -76,7 +97,9 @@ class Vault:
     """A vault's record in the contract's storage."""
     depositor: bytes
     asset: bytes
-    payout: int
+    # The deposit in the asset's smallest unit, and the bitcoin in the output.
+    amount: int
+    sats: int
     recipient: bytes
     refund_key: bytes
     state: int
@@ -84,9 +107,14 @@ class Vault:
 
     @classmethod
     def read(cls, record):
-        require(len(record) in (111, 111 + WHOLE_COINBASE, 111 + READING), "Expected a vault's record")
-        return cls(record[:20], record[20:30], int.from_bytes(record[30:38], "big"), record[38:70], record[70:102],
-                   record[102], record[111:])
+        """What the contract writes: the fields and the input that wrote them last, and while the vault holds the
+        deposit the length of what it has read of a coinbase, with room for the longest."""
+        ended = record[RECORD - 9:RECORD - 8] == bytes([REFUNDED])
+        require(len(record) == RECORD + (0 if ended else 1 + READING), "Expected a vault's record")
+        read = record[RECORD + 1:RECORD + 1 + record[RECORD]] if len(record) > RECORD else b""
+        require(len(read) in (0, WHOLE_COINBASE, READING), "Expected a coinbase or a part of one")
+        return cls(record[:20], record[20:30], *(int.from_bytes(record[at:at + 8], "big") for at in (30, 38)),
+                   record[46:78], record[78:110], record[110], read)
 
 
 @dataclass(frozen=True)
@@ -156,7 +184,14 @@ def _missing_refund(node, funding, refunds):
             "raised, its txid has to be named too. If it is the payout, the vault pays nothing back")
 
 
-def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING, authorize=False):
+def _roomy(client, room):
+    """Waits for a vault that takes a deposit now."""
+    if client.room < LEVEL * room:
+        raise Wait(f"The vault has room for {client.room // LEVEL} blocks to come and takes no deposit below {room}. "
+                   "Its relayer makes more once somebody has bought it the storage quota")
+
+
+def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING, authorize=False, room=ROOM):
     """The owner's next step towards a deposit. `record` is the vault's record for the output, and `txid` the funding's
     in the contract's byte order, or None before the owner's wallet has made it. After `quiet` Momentums without an
     input nobody seems to keep the client running. With `authorize` the owner also allows the payout."""
@@ -171,6 +206,7 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
     try:
         _follows(client, node, momentum, quiet)
         if txid is None:
+            _roomy(client, room)
             return Step("pay", "The client follows the node's chain, so the bitcoin can go out")
         found = node.find([txid])
         waiting = node.waiting(txid) if found is None else None
@@ -185,6 +221,7 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
             return Step("refused", f"The funding's block has a coinbase of {len(coinbase)} bytes, too long for the "
                         "vault's call. Take the bitcoin back")
         _settled(client, node, height, settled, momentum)
+        _roomy(client, room)
         return Step("register", f"The client has settled the funding's block {height}", "register",
                     node.prove(txid, height, client.root.height, witness=False))
     except Wait as wait:
@@ -262,11 +299,12 @@ class Node:
 
 def agreed(named, csv_delay):
     """The terms of a deposit from a program's JSON."""
-    terms = Terms(
+    terms = LightTerms(
         *(hash_of(named[key]) for key in ("chain", "contract")), bytes.fromhex(named["owner"]), hash_of(named["asset"]),
-        named["amount"], *(hash_of(named[key]) for key in ("recipient", "refundKey", "cooperativeKey")), csv_delay)
-    require(len(terms.owner) == 20 and any(terms.recipient) and DUST <= terms.amount <= ALL,
-            "The vault takes no deposit with these terms")
+        named["amount"], *(hash_of(named[key]) for key in ("recipient", "refundKey", "cooperativeKey")), csv_delay,
+        named["sats"])
+    require(len(terms.owner) == 20 and any(terms.recipient) and 0 < terms.amount < 1 << 64 and
+            DUST <= terms.sats <= ALL, "The vault takes no deposit with these terms")
     return terms
 
 
@@ -298,7 +336,7 @@ def main():
         if args.way == "deposit":
             terms = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY))
             step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled,
-                           held.get("authorize", False))
+                           held.get("authorize", False), rules.get("room", ROOM))
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:

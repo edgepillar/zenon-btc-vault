@@ -11,8 +11,12 @@
 //! claims of its own. One call takes a deposit for a funding output that Bitcoin
 //! has confirmed, and one gives it back for a refund that Bitcoin has confirmed.
 //! A coinbase too long for the refund's proof comes before it, in pieces.
-//! The terms, the admission commitment and the one authorization are those of
-//! `../contract-spv`.
+//!
+//! A contract's storage quota can run out, and anyone can use it up. The contract
+//! keeps room for the blocks to come, so the client follows the public chain all
+//! the same. It takes a deposit only while it has that room, and a deposit pays
+//! for the storage that it takes and takes all of it at once. So whoever has a
+//! deposit in the vault gets it back even when the quota is used up.
 //!
 //! The fixture runs on regtest and starts at its genesis block. The feature
 //! `mainnet` has mainnet's rules, a real block as its root and the depths and
@@ -48,7 +52,15 @@ use zeno_contract::write_bytes;
 #[cfg_attr(not(any(feature = "mainnet", feature = "signet")), path = "regtest.rs")]
 mod network;
 
-use network::{CSV_DELAY, FUNDING, REFUND, ROOT, ROOT_TIMES, RULES};
+use network::{CSV_DELAY, FEE_QSR, FEE_ZNN, FUNDING, REFUND, ROOM, ROOT, ROOT_TIMES, RULES};
+
+/// The least room for the client's values with which the vault takes a deposit,
+/// and the most that it keeps. A block takes 208 bytes, and more than one at a
+/// height less. A quarter more lets deposits go on while blocks come and go.
+const LEAST_ROOM: u32 = 208 * ROOM;
+const MOST_ROOM: u32 = LEAST_ROOM + LEAST_ROOM / 4;
+/// What one `fill` adds to the room.
+const FILL: u32 = 4_096;
 
 /// How deep a block must be, and for how many Momentums.
 #[derive(Clone, Copy)]
@@ -96,6 +108,8 @@ mod vault {
         TimeTooNew = 4,
         /// A header's version is below 4.
         VersionTooOld = 5,
+        /// The attached amount leaves no deposit after the vault's fee.
+        MissingFee = 6,
         /// The block is not deep enough, or not for long enough.
         TooEarly = 7,
         /// The deposit, recipient program or caller cannot make a vault.
@@ -113,6 +127,9 @@ mod vault {
         /// The piece of a coinbase does not go on where the last one ended, or the
         /// vault has none that is whole.
         MissingPiece = 14,
+        /// The vault has too little room for the blocks to come. Anyone may `fill`
+        /// it, and buy it the storage quota for that.
+        NoRoom = 15,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -145,6 +162,9 @@ mod vault {
     struct Vault {
         depositor: L1Address,
         asset: AssetId,
+        /// The deposit, in the asset's smallest unit.
+        amount: u64,
+        /// The bitcoin in the output, which the payout and the refund spend.
         payout_sats: u64,
         recipient_program: Hash32,
         refund_key: Hash32,
@@ -156,7 +176,11 @@ mod vault {
         coinbase: Vec<u8>,
     }
 
-    const VAULT_SIZE: usize = 20 + 10 + 8 + 32 + 32 + 1 + 8;
+    const VAULT_SIZE: usize = 20 + 10 + 8 + 8 + 32 + 32 + 1 + 8;
+    /// The record of a vault that holds a deposit has a byte for the length of what
+    /// it has read of a coinbase, and always the room for that. So no later call
+    /// needs more storage. One that has paid back ends before.
+    const OPEN_SIZE: usize = VAULT_SIZE + 1 + Reading::SIZE;
 
     impl Vault {
         fn key(funding_txid: Hash32, funding_vout: u32) -> [u8; 32] {
@@ -173,12 +197,16 @@ mod vault {
             let vault = Self {
                 depositor: L1Address::new(take(&mut rest)),
                 asset: AssetId::from_zts(take(&mut rest)),
+                amount: u64::from_be_bytes(take(&mut rest)),
                 payout_sats: u64::from_be_bytes(take(&mut rest)),
                 recipient_program: Hash32::new(take(&mut rest)),
                 refund_key: Hash32::new(take(&mut rest)),
                 state: take::<1>(&mut rest)[0],
                 input: u64::from_be_bytes(take(&mut rest)),
-                coinbase: rest.to_vec(),
+                coinbase: match rest.split_first() {
+                    Some((length, read)) => read[..usize::from(*length)].to_vec(),
+                    None => Vec::new(),
+                },
             };
             if l1_caller(vault.depositor) != ctx.caller() {
                 return Err(VaultError::UnknownVault);
@@ -187,15 +215,20 @@ mod vault {
         }
 
         fn save(&self, ctx: &mut Ctx, key: &[u8; 32]) {
-            let mut record = Vec::with_capacity(VAULT_SIZE + self.coinbase.len());
+            let mut record = Vec::with_capacity(OPEN_SIZE);
             record.extend_from_slice(&self.depositor.to_bytes());
             record.extend_from_slice(&self.asset.to_zts());
+            record.extend_from_slice(&self.amount.to_be_bytes());
             record.extend_from_slice(&self.payout_sats.to_be_bytes());
             record.extend_from_slice(&self.recipient_program.to_bytes());
             record.extend_from_slice(&self.refund_key.to_bytes());
             record.push(self.state);
             record.extend_from_slice(&self.input.to_be_bytes());
-            record.extend_from_slice(&self.coinbase);
+            if self.state != REFUNDED {
+                record.push(self.coinbase.len() as u8);
+                record.extend_from_slice(&self.coinbase);
+                record.resize(OPEN_SIZE, 0);
+            }
             write_bytes(ctx, key, &record);
         }
     }
@@ -252,7 +285,7 @@ mod vault {
     ) -> Result<(), VaultError> {
         let mut client = client(ctx);
         client.relay(height, &parent.to_bytes(), records, now(ctx))?;
-        client.store().take().save(ctx);
+        client.store().take().save(ctx, 0, MOST_ROOM);
         Ok(())
     }
 
@@ -262,18 +295,31 @@ mod vault {
     pub fn tick(ctx: &mut Ctx) {
         let mut client = client(ctx);
         client.tick(now(ctx));
-        client.store().take().save(ctx);
+        client.store().take().save(ctx, 0, MOST_ROOM);
+    }
+
+    /// Adds `FILL` bytes to the room for the blocks to come, out of the storage
+    /// quota that is left, until there is enough. Anyone may call it.
+    #[method]
+    pub fn fill(ctx: &mut Ctx) {
+        let client = client(ctx);
+        client.store().keep_head();
+        client.store().take().save(ctx, FILL, MOST_ROOM);
     }
 
     /// Takes the attached deposit for the funding output that `evidence` proves.
     /// That is the height of a block whose hash the client has, the number of whole
     /// headers up to it from the output's block on, those headers and the
-    /// transaction's proof. The output has to commit to these terms and to the caller, who is `depositor`. The
-    /// fixture maps one unit of the asset to one satoshi.
+    /// transaction's proof. The output has to commit to these terms and to the
+    /// caller, who is `depositor`. The deposit is what is attached less the fee,
+    /// which the vault keeps for the storage that it takes. How much of the asset
+    /// stands for how much bitcoin is for the parties to agree on.
     #[method(payable)]
+    #[allow(clippy::too_many_arguments)]
     pub fn register(
         ctx: &mut Ctx,
         funding_vout: u32,
+        payout_sats: u64,
         depositor: L1Address,
         recipient_program: Hash32,
         output_key: Hash32,
@@ -281,12 +327,17 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let deposit = ctx.deposit().ok_or(VaultError::InvalidTarget)?;
-        if deposit.asset != ZNN && deposit.asset != QSR {
-            return Err(VaultError::UnsupportedAsset);
+        let fee = match deposit.asset {
+            ZNN => FEE_ZNN,
+            QSR => FEE_QSR,
+            _ => return Err(VaultError::UnsupportedAsset),
+        };
+        let attached = deposit.amount.to_be_bytes();
+        let (high, low) = attached.split_last_chunk().expect("32 bytes");
+        let amount = u64::from_be_bytes(*low).saturating_sub(fee);
+        if amount == 0 {
+            return Err(VaultError::MissingFee);
         }
-        let amount = deposit.amount.to_be_bytes();
-        let (high, low) = amount.split_last_chunk().expect("32 bytes");
-        let payout_sats = u64::from_be_bytes(*low);
         if high != [0; 24]
             || recipient_program == Hash32::default()
             || !(P2TR_DUST_SATS..=MAX_BITCOIN_SATS).contains(&payout_sats)
@@ -295,12 +346,13 @@ mod vault {
         {
             return Err(VaultError::InvalidTarget);
         }
-        let mut commitment = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v2\0");
+        let mut commitment = Sha3_256::new_with_prefix(b"zenon-btc-vault/light-admission/v1\0");
         commitment.update(ctx.chain_id().to_bytes());
         commitment.update(ctx.contract_id().to_bytes());
         commitment.update(funding_vout.to_be_bytes());
         commitment.update(depositor.to_bytes());
         commitment.update(deposit.asset.to_bytes());
+        commitment.update(amount.to_be_bytes());
         commitment.update(payout_sats.to_be_bytes());
         commitment.update(recipient_program.to_bytes());
         commitment.update(refund_key.to_bytes());
@@ -312,6 +364,9 @@ mod vault {
             commitment: Some(commitment.finalize().into()),
         };
         let client = client(ctx);
+        if client.store().room() < LEAST_ROOM {
+            return Err(VaultError::NoRoom);
+        }
         let (top, headers, proof) = split_final_evidence(evidence)?;
         let proof = TxProof::decode(proof)?;
         let coinbase = Coinbase::read(proof.coinbase)?;
@@ -325,6 +380,7 @@ mod vault {
         let vault = Vault {
             depositor,
             asset: deposit.asset,
+            amount,
             payout_sats,
             recipient_program,
             refund_key,
@@ -446,7 +502,7 @@ mod vault {
         vault.coinbase = Vec::new();
         vault.input = ctx.input_index();
         vault.save(ctx, &key);
-        ctx.withdraw(vault.depositor, vault.asset, U256::from(vault.payout_sats));
+        ctx.withdraw(vault.depositor, vault.asset, U256::from(vault.amount));
         Ok(())
     }
 }

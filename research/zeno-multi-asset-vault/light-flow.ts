@@ -175,7 +175,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     const bytes = Buffer.from(value, "hex")
     return {
       root: bytes.readUInt32BE(32), tip: bytes.readUInt32BE(152), tipHash: hex(bytes.subarray(120, 152)),
-      clock: bytes.readBigUInt64BE(240), last: bytes.readBigUInt64BE(248),
+      clock: bytes.readBigUInt64BE(240), last: bytes.readBigUInt64BE(248), room: bytes.readUInt32BE(bytes.length - 4),
     }
   }
   const head = async () => {
@@ -183,6 +183,10 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     assert.ok(found !== undefined, "The vault holds no client")
     return found
   }
+
+  // The vault takes a deposit once it has room for so many blocks to come, which the relayer makes when no block waits.
+  const roomFor = async (blocks: number) => await waitFor(`room for ${blocks} blocks`, 60 * 60_000, async () =>
+    ((await peek())?.room ?? 0) >= 208 * blocks ? true : undefined)
 
   // The programs' files, what they have printed, and the alerts that the relayer's command has written down.
   const files = join(work, "light-relayer")
@@ -330,15 +334,16 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
 
   // What every run's receipt has.
   const receipt = async () => {
-    const { root, tip, clock } = await head()
+    const { root, tip, clock, room } = await head()
     return {
       contract, codeHash, wasmBytes: wasm.length, chainId, inputGas: Number(INPUT_GAS),
       dearestCall: Math.max(...[...calls, ...owned, ...relayed].map(({ gasUsed }) => gasUsed)),
-      root, tip, clock: clock.toString(), calls, owned, relayed,
+      root, tip, clock: clock.toString(), room, calls, owned, relayed,
     }
   }
   return {
-    contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack, receipt,
+    contract, chainId, call, open, peek, head, roomFor, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack,
+    receipt,
   }
 }
 

@@ -64,9 +64,8 @@ path.write_text(text.replace(members, members + 'exclude = ["vault-spv", "light-
 PY
 contract=examples/btc_vault_light
 cp -R "$here" "$contract"
-# The tests read the probe's evidence and Signet's headers, and mine with the
-# light client's miner.
-cp "$research/vault-spv-probe/fixture.txt" "$research/vault-spv/tests/signet.txt" "$contract/"
+# The tests read Signet's headers and mine with the light client's miner.
+cp "$research/vault-spv/tests/signet.txt" "$contract/"
 cp "$research/light-client/tests/common/mod.rs" "$contract/miner.rs"
 if [[ -n "${MAINNET_FIRST:-}" ]]; then
   PYTHONPATH="$research/../.." python3 -B -m vault_evidence.light_root "$MAINNET_HEADERS" "$MAINNET_FIRST" \

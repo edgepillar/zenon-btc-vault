@@ -18,11 +18,11 @@ const ask = (op, fields) => question(op, fields, ({ shown }) => {
 const options = JSON.parse(process.argv[2])
 await relayLight({
   open: async () => {
-    const { momentum, closed } = await ask("open")
-    return { momentum: BigInt(momentum), read: (key) => ask("read", { key }), ...domain(closed) }
+    const { momentum, closed, storageLeft } = await ask("open")
+    return { momentum: BigInt(momentum), read: (key) => ask("read", { key }), storageLeft, ...domain(closed) }
   },
-  decide: (values, momentum, last, sent, cap) => ask("decide", {
-    values, momentum: Number(momentum), last: Number(last), sent: sent && [sent.height, sent.hash], cap,
+  decide: (values, momentum, { last, sent, cap, filling, spare }) => ask("decide", {
+    values, momentum: Number(momentum), last: Number(last), sent: sent && [sent.height, sent.hash], cap, filling, spare,
   }),
   submit: async ({ method, height, parent, records }) => {
     const id = await ask("submit", { method, height, parent, records })

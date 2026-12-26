@@ -26,6 +26,15 @@ pub const REFUND: Settled = Settled {
 };
 /// How many blocks after the funding its depositor can take the bitcoin back.
 pub const CSV_DELAY: u16 = 6;
+/// For how many blocks the contract keeps room besides those that it has. The tests'
+/// longest pauses and branches take fewer.
+pub const ROOM: u32 = 96;
+/// What a deposit in each asset pays for the storage of its record, 260 bytes, in
+/// the asset's smallest unit. Without it anyone could use up the storage quota with
+/// small deposits that come back. The fixture asks for one ZNN or ten
+/// QSR.
+pub const FEE_ZNN: u64 = 100_000_000;
+pub const FEE_QSR: u64 = 1_000_000_000;
 /// Regtest's genesis block, as `ChainPoint::to_bytes` writes it. A test checks it.
 pub const ROOT: [u8; 80] = [
     0x06, 0x22, 0x6e, 0x46, 0x11, 0x1a, 0x0b, 0x59, 0xca, 0xaf, 0x12, 0x60, 0x43, 0xeb, 0x5b, 0xbf,
