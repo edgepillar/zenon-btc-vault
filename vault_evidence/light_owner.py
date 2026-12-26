@@ -46,9 +46,9 @@ from vault_evidence.spv_owner import Wait, find, hash_of, known
 # The states of a vault in the contract.
 REGISTERED, AUTHORIZED, REFUNDED = 1, 2, 3
 # A refund's proof carries its block's coinbase up to so many bytes, and leaves a longer one to `coinbase` calls. A
-# deposit's proof always carries it. Each byte takes about 100 gas, and beside so many the call still fits 2 million gas
-# in a block with 14 levels and after a fall of the difficulty.
-WHOLE, LONGEST_FUNDING = 2_048, 2_560
+# deposit's proof always carries it. Each byte takes about 100 gas. Beside so many, in a block with 14 levels, the call
+# leaves some 90,000 of its 2 million gas for the two blocks more that it reads after a fall of the difficulty.
+WHOLE, LONGEST_FUNDING = 2_048, 3_072
 # What a vault keeps of a coinbase that came in pieces: the whole one, or SHA-256's state and where the next piece goes.
 WHOLE_COINBASE, READING = 64, 76
 
