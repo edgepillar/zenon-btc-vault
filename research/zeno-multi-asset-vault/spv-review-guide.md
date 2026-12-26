@@ -1,5 +1,10 @@
 # Reviewing the SPV-checked vault
 
+**This is the older one of two vaults.** A review helps more at the
+[vault on a light client](contract-light-client/README.md#what-has-to-hold),
+which takes its place. Its page lists its rules with their code and tests in the
+same way. Both vaults rest on the same verifier.
+
 This page is for someone who reads the [SPV-checked
 vault](contract-spv/src/lib.rs) for the first time, to find what is wrong with
 it. It says what to read, which rules have to hold, where the code and the tests
