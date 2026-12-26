@@ -26,7 +26,7 @@
 //! takes the lead, only the head changes, and the root moves by a few blocks in
 //! each input.
 //!
-//! `../registrar-spv.md` gives the reasons. This is a prototype, and no part
+//! `../light-vault-design.md` gives the reasons. This is a prototype, and no part
 //! of Zeno.
 
 #![no_std]

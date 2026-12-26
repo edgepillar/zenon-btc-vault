@@ -1,5 +1,5 @@
 //! Mainnet's rules for the measurements, with parameters that a deployment could
-//! choose. `../../registrar-spv.md` prices what a miner pays to defeat them.
+//! choose. `../../light-vault-design.md` prices what a miner pays to defeat them.
 
 use btc_light_client::Rules;
 use vault_spv::{ANCESTOR_TIMES, Network};

@@ -148,7 +148,8 @@ class DelayRaceTests(unittest.TestCase):
                     self.assertGreater(spent[1], 0.95 * strategy.cost)
 
     def test_the_design_quotes_the_report(self):
-        design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
+        design = "".join((RACE.parent / page).read_text(encoding="utf-8")
+                         for page in ("registrar-spv.md", "light-vault-design.md"))
         rows = [line for line in REPORT.splitlines() if line.startswith("|")]
         self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6 + 2 + 2 + 2 + 3)
         for row in rows:
