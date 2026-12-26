@@ -18,7 +18,7 @@ from random import Random
 from tests.light_vault_world import HEAD, INPUT_GAS, Domain, LightVault, Relayer
 from tests.spv_vault_history import Recorded, shown_configuration
 from tests.spv_vault_world import MOMENTUM, RELAYER
-from vault_evidence.light_relayer import Rules
+from vault_evidence.light_relayer import LEVEL, Rules
 
 DAY = 86_400 // MOMENTUM
 
@@ -103,12 +103,14 @@ def play(world, blocks, name, alerts, up=True):
           + (f"level after {'ever' if level is None else level} Momentums and then {stood} without an input at most, "
              if up else "") +
           f"the root {client.tip.height - client.root.height} blocks deep, "
-          f"{int.from_bytes(world.vault.leaf(0x00, 0x05)[8:], 'big') / 1e3:.0f} KB of storage, "
+          f"{int.from_bytes(world.vault.leaf(0x00, 0x05)[8:], 'big') / 1e3:.0f} KB of storage with room for "
+          f"{client.room // LEVEL} more blocks, "
           f"alerts: {', '.join(heard) or 'none'}", flush=True)
     assert heard == alerts, (heard, alerts)
     if up:
         assert level is not None and level < DAY / 8, "The client is not level with the network within three hours"
         assert stood <= relayer.rules.patience, "The client's clock has stood"
+        assert client.room >= LEVEL * relayer.rules.room, "The vault would take no deposit"
 
 
 def main():

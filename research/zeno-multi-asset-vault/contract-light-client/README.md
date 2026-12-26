@@ -27,11 +27,12 @@ the programs below, and its client has followed the
 
 The Bitcoin output commits to the contract, the depositor, the deposit, the
 bitcoin and its recipient. The deposit and the bitcoin are two amounts, so the
-parties agree on how much of one stands for the other. A proof starts with the whole headers from the
-transaction's block up to one whose hash the client has. From the client's root
-on that is the block itself. The proof carries the block's coinbase without its
-witness. A coinbase too long for that comes with `coinbase` first, in pieces of
-up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
+parties agree on how much of one stands for the other. A proof starts with the
+whole headers from the transaction's block up to one whose hash the client has.
+From the client's root on that is the block itself. The proof carries the
+block's coinbase without its witness. A coinbase too long for that comes with
+`coinbase` first, in pieces of up to 7,936 bytes, and the vault keeps SHA-256's
+state between two of them.
 [`light_relayer.py`](../../../vault_evidence/light_relayer.py) builds these
 proofs and decides what a relayer sends.
 
@@ -147,10 +148,10 @@ held for the blocks from height 959,144 on
    follow from them. `CSV_DELAY` says how many blocks after the funding its
    depositor can take the bitcoin back alone. The deposit takes about 180 of
    them with these rules, and the payout has to confirm in the rest. So it is
-   1,008 there, a week. The module does not build with rules that contradict each
-   other, such as a root that settles sooner than a refund. `ROOM` says for how
-   many blocks to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a
-   deposit pays for its storage. Set them at least at what 260 bytes of quota
+   1,008 there, a week. The module does not build with rules that contradict
+   each other, such as a root that settles sooner than a refund. `ROOM` says for
+   how many blocks to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what
+   a deposit pays for its storage. Set them at least at what 260 bytes of quota
    cost.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
