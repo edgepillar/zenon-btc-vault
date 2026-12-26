@@ -52,6 +52,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
     [{ zenon: { ...CONFIG.zenon, executor: "" } }, /own executor/],
+    [{ zenon: { ...CONFIG.zenon, gateway: "wss://gateway.example" } }, /never opens again/],
+    [{ zenon: { ...CONFIG.zenon, executor: "ws://127.0.0.1:36004" } }, /never opens again/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
     [{ vault: { ...CONFIG.vault, firstCheckpoint: -1 } }, /first checkpoint/],
     [{ vault: { ...CONFIG.vault, firstCheckpoint: 1.5 } }, /first checkpoint/],

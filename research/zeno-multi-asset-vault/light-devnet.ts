@@ -12,9 +12,13 @@
 // depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
 // deposit back. The withdrawal is relayed, released and received on L1.
 //
-// The depositor then hands a second deposit over, and this one is paid out. light-release.ts, the program of whoever signs
-// a payout, waits until Settlement has finalized the depositor's authorization and says that the payout may go out. Both
-// wallets sign it, the operator's pays the fee, and Core takes it before a refund could come.
+// The depositor then hands two more deposits over from the same account. While the call for the first of them is on its
+// way, the domain's executor and its gateway stop, and the program is killed. Started again, it sees a state without its
+// call, as the gateway is back before the executor, and must not make the call again.
+//
+// The other one is paid out. light-release.ts, the program of whoever signs a payout, waits until Settlement has finalized
+// the depositor's authorization and says that the payout may go out. Both wallets sign it, the operator's pays the fee, and
+// Core takes it before a refund could come.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -22,9 +26,11 @@ import { createServer } from "node:net"
 import { join } from "node:path"
 import { settlement } from "znn-typescript-sdk"
 import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
-import { ZNN_ASSET, flow, send, user, type Ctx } from "./lib.js"
+import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
 import { FEES } from "./light-deposit.js"
-import { KEPT, bitcoinVersion, hex, openVault, python, saveReceipt, type Args, type RunningRelayer } from "./light-flow.js"
+import {
+  KEPT, bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args, type RunningRelayer,
+} from "./light-flow.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
 // The contract's errors, and vault-spv's for a block that is not in the best chain.
@@ -196,11 +202,48 @@ async function lightVault(ctx: Ctx) {
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
+    const other = await pay(2, "other-payment.json")
     const second = await pay(1, "second-payment.json")
     // Whoever signs the payout watches from the start, and lets nothing out before the authorization.
     const releasing = runRelease("release.json", second.terms, PAYOUT_BLOCKS)
-    const handedOverToo = await runDeposit("second.json", { ...second.terms, authorize: true })
-    assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "authorize", "authorized"]])
+    // Settlement takes the call for the other deposit while nothing runs it and nobody shows the state.
+    const domainGateway = await serviceContainer("gateway")
+    const earlier = await newestBlock(ctx)
+    const outage: { stopped?: Promise<string>; kill?: () => void } = {}
+    const killed = runDeposit("other.json", other.terms, ({ step }, kill) => {
+      if (step !== "register") return
+      outage.stopped = docker("stop", ctx.executor, domainGateway)
+      outage.kill = kill
+    })
+    const lost = await waitFor("Settlement to receive a call while nothing runs it", 60 * 60_000, async () => {
+      const newest = await newestBlock(ctx)
+      return newest.height > earlier.height && newest.received ? newest : undefined
+    })
+    await outage.stopped
+    // The relayer goes without the state meanwhile, and tells its operator why.
+    const silent = await waitFor("the relayer to say that no gateway answers", 300_000, async () =>
+      (await vault.alerts()).find(({ key, message }) => key === "failed" && message.startsWith("fetch failed: ")))
+    outage.kill?.()
+    assert.deepEqual([(await killed).ended, (await killed).made], [null, []])
+    await docker("start", domainGateway)
+    await waitFor("the gateway to show the state again", 300_000, async () => await peek())
+    let lacked = false
+    const again = runDeposit("other-again.json", other.terms, ({ reason }) => {
+      lacked ||= reason === `The vault's state may lack the account's last call ${lost.hash}`
+    })
+    const handingOver = runDeposit("second.json", { ...second.terms, authorize: true })
+    await waitFor("the program to see that its call is missing", 300_000, async () => lacked ? true : undefined)
+    await startExecutor(ctx.executor)
+    const [found, handedOverToo] = [await again, await handingOver]
+    // A round can fail while the gateway and the node are some batches apart.
+    const acted = (steps: string[]) => steps.filter((step) => step !== "failed")
+    assert.deepEqual([found.ended, acted(found.steps), found.made], [0, ["registered"], []])
+    assert.deepEqual([handedOverToo.ended, acted(handedOverToo.steps)], [0, ["register", "authorize", "authorized"]])
+    const kept = (await ctx.gateway.getReceipt(lost.hash)).unverified
+    expectStatus(kept, "SUCCESS")
+    // Both deposits and the authorization are one call each.
+    assert.equal((await newestBlock(ctx)).height, lost.height + 2)
+    assert.equal(lost.height, earlier.height + 1)
     const released = await releasing
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
     const { payout } = released
@@ -217,7 +260,7 @@ async function lightVault(ctx: Ctx) {
 
     assert.deepEqual(await running.end("SIGTERM"), [0, null])
     running = undefined
-    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
+    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outage.
     const raised = await vault.alerts()
     assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
     const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
@@ -233,10 +276,13 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v6", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v7", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
+      outage: {
+        sendHash: lost.hash, globalInputIndex: Number(kept.globalInputIndex), batchId: Number(kept.batchId), told: silent.message,
+      },
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,

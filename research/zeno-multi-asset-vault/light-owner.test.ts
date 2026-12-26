@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { parseDepositConfig, type LightDepositConfig } from "./light-deposit.js"
-import { decided, recordKey } from "./light-owner.js"
+import { decided, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
@@ -156,4 +156,29 @@ test("a decision gets each value that it asks for once", async () => {
   assert.deepEqual(await decided<{ step: string }>({ a: "00" }, ask, fetch), { step: "00 null" })
   assert.deepEqual(read, ["b"])
   await assert.rejects(decided<{ step: string }>({ a: "00" }, async () => ({ missing: "a" }), fetch), /asks for a again/)
+})
+
+test("a state may lack the account's newest call until it holds what Settlement had received", async () => {
+  let newest: { hash: string; received: boolean } | undefined
+  let received = 40n
+  const own = new OwnCalls({ newest: async () => newest, received: async () => received })
+  const lacks = async (inputs: bigint) => await own.lacking(async () => inputs) !== undefined
+  // An account that has made no call yet.
+  assert.equal(await lacks(3n), false)
+  // A call of an earlier run, or one whose receipt never came. Later inputs of others make no difference.
+  newest = { hash: "aa", received: false }
+  assert.equal(await lacks(40n), true)
+  newest = { hash: "aa", received: true }
+  received = 42n
+  assert.equal(await lacks(41n), true)
+  received = 90n
+  assert.deepEqual([await lacks(41n), await lacks(42n)], [true, false])
+  // A call with a record is input 90, and others follow it.
+  newest = { hash: "bb", received: true }
+  own.made({ sendHash: "bb", globalInputIndex: 90 })
+  received = 95n
+  assert.deepEqual([await lacks(90n), await lacks(91n)], [true, false])
+  // One that came after it has none again.
+  newest = { hash: "cc", received: true }
+  assert.deepEqual([await lacks(94n), await lacks(95n)], [true, false])
 })

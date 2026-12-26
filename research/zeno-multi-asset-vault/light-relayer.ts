@@ -22,7 +22,7 @@
 // of `storage`, Settlement has `paused` and takes no calls, the contract `refused` a call, no batch held one for long
 // (`unsettled`), or a round has `failed`. A spent budget withholds every call but an answer to a branch. While Settlement
 // takes no calls the loop sends none, and it goes on once the pause ends.
-import { RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
+import { reasonOf, RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
 export const MOMENTUM_MS = 10_000
@@ -118,8 +118,6 @@ export interface LightOptions {
 
 export const HEAD = Buffer.from("head").toString("hex")
 export const RECORD_DIGITS = 88
-
-const text = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 // Reads the client value by value, as the decision asks for them.
 async function decided(io: LightIO, view: LightView, memory: LightMemory): Promise<LightDecision> {
@@ -217,7 +215,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
           (error: unknown) => {
             if (!(error instanceof RevertedCall)) {
               // The call may still come, and `lost` tells when to send its blocks again.
-              unsettled = text(error)
+              unsettled = reasonOf(error)
               return
             }
             // A refused call has used its gas as well.
@@ -231,10 +229,10 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
               cap = Math.floor(blocks / 2)
               if (blocks === 1) {
                 // One block that does not fit after so many ticks needs the operator.
-                if (ticks === MOST_TICKS) refused = text(error)
+                if (ticks === MOST_TICKS) refused = reasonOf(error)
                 ticks = left = ticks === 0 ? 1 : Math.min(2 * ticks, MOST_TICKS)
               }
-            } else refused = text(error)
+            } else refused = reasonOf(error)
             sent = undefined
             unsettled = undefined
           },
@@ -253,7 +251,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       })
       await set("failed", undefined)
     } catch (error) {
-      await set("failed", text(error))
+      await set("failed", reasonOf(error))
     }
     // A decision that names the present as its next moment still leaves the node and the gateway a second.
     if (!stopped()) await io.sleep(Math.max(pause, 1_000))

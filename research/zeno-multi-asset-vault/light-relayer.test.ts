@@ -29,7 +29,7 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>
+    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
   const events: string[] = []
@@ -62,7 +62,7 @@ async function rounds(
       return { gas: outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome) }
     },
     sleep: async (ms) => { events.push(`sleep ${ms}`) },
-    log: () => undefined,
+    log: options.log ?? (() => undefined),
     alert: async (alert) => { events.push(`${alert.state} ${alert.key}`) },
   }
   await relayLight(io, {
@@ -245,6 +245,18 @@ test("it tells the operator when the node is no help, and goes on after a failed
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), [
     "raised behind", "cleared behind", "raised disconnected", "raised failed", "cleared disconnected", "cleared failed",
   ])
+})
+
+test("a disk that takes no more keeps no call back", async () => {
+  let full = true
+  const { events, budget } = await rounds(
+    [piece("answer", 25, 29), decision("tick"), decision("wait"), decision("wait")], {
+      log: () => { if (full) throw new Error("ENOSPC: no space left on device, write") },
+      during: (round) => { full = round < 4 },
+    },
+  )
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["answer from 25", "raised failed", "tick", "cleared failed"])
+  assert.equal(budget.spent.length, 2)
 })
 
 test("it tells the operator before the vault runs out of storage", async () => {

@@ -254,7 +254,7 @@ An alert is posted once when it begins and once when it ends.
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer sends the blocks again after `lost` Momentums |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has neither room nor storage quota left |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
@@ -262,7 +262,10 @@ An alert is posted once when it begins and once when it ends.
 Two programs take the owner's steps, and
 [`light_owner.py`](../../../vault_evidence/light_owner.py) decides each from the
 vault's proven state and the owner's Bitcoin node. They keep no state, so they
-can be stopped at any time and started again.
+can be stopped at any time and started again. Before each call they make sure
+that the state holds the account's last one. So a program that has lost sight of
+its call, or was started again right after it, does not hand a deposit over
+twice.
 
 With mainnet's rules the owner has to plan for these times, at ten minutes a
 block. A pause of Settlement adds its own length to each wait of the vault.

@@ -225,9 +225,10 @@ async function service(configPath: string): Promise<void> {
       return { gas: record.then(({ gasUsed }) => gasUsed) }
     },
     sleep,
+    // The loop takes a budget that a full disk does not hold for a failure, and goes on.
     log: (round) => {
-      saveSpent(config.budget.state, budget.spent)
       console.log("LIGHT_RELAYER_ROUND", JSON.stringify(round))
+      saveSpent(config.budget.state, budget.spent)
     },
     alert: async (alert) => {
       console.log("LIGHT_RELAYER_ALERT", JSON.stringify(alert))
@@ -239,9 +240,9 @@ async function service(configPath: string): Promise<void> {
   await relayLight(io, {
     intervalMs: config.intervalMs, lost: config.lost, storageAlert: config.storageAlert, budget, stopped: () => stopping,
   })
-  saveSpent(config.budget.state, budget.spent)
   client.close()
   if (outbox.pending.length > 0) await deliver()
+  saveSpent(config.budget.state, budget.spent)
   console.log("LIGHT_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
 }
 
