@@ -17,7 +17,7 @@
 //   tsx spv-relayer-service.ts relayer.json
 //   tsx spv-relayer-service.ts --check relayer.json
 import { spawn } from "node:child_process"
-import { realpathSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, fsyncSync, openSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseInterface } from "zeno-client"
@@ -195,9 +195,16 @@ export async function loadSpent(path: string): Promise<GasBudget["spent"]> {
 }
 
 // Replaces the state file in one rename, so a crash leaves the old or the
-// new state.
+// new state. The new one is on the disk before that, or a power cut could
+// leave an empty file, with which the relayer does not start again.
 export function saveSpent(path: string, spent: GasBudget["spent"]): void {
-  writeFileSync(`${path}.next`, JSON.stringify({ spent }) + "\n", { mode: 0o600 })
+  const file = openSync(`${path}.next`, "w", 0o600)
+  try {
+    writeFileSync(file, JSON.stringify({ spent }) + "\n")
+    fsyncSync(file)
+  } finally {
+    closeSync(file)
+  }
   renameSync(`${path}.next`, path)
 }
 
