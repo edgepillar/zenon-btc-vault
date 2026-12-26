@@ -826,6 +826,11 @@ A seventy-fourth added the logs of two runs that measure what proving that
 vault's calls costs, one of them with a proof.
 [2026-12-26 light vault proof manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-proof.json) ·
 [2026-12-26 light vault proof checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-proof)
+A seventy-fifth added the logs of three runs with that vault's code arranged for
+the interpreter: what proving its calls costs then, the devnet, and 2,500 random
+worlds.
+[2026-12-26 light vault cheaper manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-cheaper.json) ·
+[2026-12-26 light vault cheaper checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-cheaper)
 
 ## Multi-asset and payable evidence
 
