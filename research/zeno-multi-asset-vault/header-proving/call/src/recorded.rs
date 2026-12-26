@@ -7,7 +7,7 @@ use std::vec::Vec;
 use sha3::{Digest, Sha3_256};
 use state_tree::{Hash, Tree};
 
-use crate::{path, run, writes, Call, Prices, ABSENT};
+use crate::{path, run, writes, Call, Prepared, Prices, ABSENT};
 
 /// How many other values the state holds.
 const OTHERS: u32 = 100_000;
@@ -106,17 +106,16 @@ impl Recorded {
     }
 
     /// Runs the call again and compares what the executor has written down.
-    pub fn replay(&self, before: Hash, after: Hash, proofs: &[u8]) {
+    pub fn replay(&self, prepared: &Prepared, before: Hash, after: Hash, proofs: &[u8]) {
         let call = Call {
             prices: self.prices,
             contract: self.contract,
-            module: &self.module,
             frame: &self.frame,
             budget: self.budget,
             proofs,
             quota: self.quota.as_deref(),
         };
-        let again = run(before, &call);
+        let again = run(prepared, before, &call);
         assert_eq!((again.gas, again.root), (self.engine_gas, after));
         assert_eq!(again.result, self.result);
     }

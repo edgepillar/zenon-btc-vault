@@ -89,5 +89,5 @@ jobs:
             register "blocks and steps of the root, 1 each" "blocks and steps of the root, 4 each" \
             "refund with 3142 bytes of evidence" "register beside a coinbase of 2,816 bytes" 2>&1 |
             tee "$work/measure.log"
-          test "$(grep -c '^PROVING ' "$work/measure.log")" = 9
+          test "$(grep -c '^PROVING ' "$work/measure.log")" = 18
           [[ "$CALL_TO_PROVE" == none ]] || grep '^PROVED ' "$work/measure.log"

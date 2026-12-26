@@ -4,7 +4,7 @@
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
-use contract_call::{run, Call, Prices};
+use contract_call::{run, Call, Prepared, Prices};
 use sha3::{Digest, Sha3_256};
 use sp1_zkvm::io;
 use state_tree::Hash;
@@ -17,6 +17,8 @@ fn main() {
         witness: io::read(),
     };
     let budget = io::read();
+    // How the interpreter prepares the module, and how often the call runs, each time on the same state.
+    let (lazy, times): (bool, u32) = (io::read(), io::read());
     let root: Hash = io::read_vec().try_into().expect("a root");
     let contract = io::read_vec().try_into().expect("a contract's ID");
     let (module, frame) = (io::read_vec(), io::read_vec());
@@ -24,13 +26,16 @@ fn main() {
     let call = Call {
         prices,
         contract,
-        module: &module,
         frame: &frame,
         budget,
         proofs: &proofs,
         quota: (!quota.is_empty()).then_some(&quota),
     };
-    let outcome = run(root, &call);
+    let prepared = Prepared::new(&module, lazy);
+    let mut outcome = run(&prepared, root, &call);
+    for _ in 1..times {
+        outcome = run(&prepared, root, &call);
+    }
     io::commit_slice(&root);
     io::commit_slice(&Sha3_256::digest(&frame));
     io::commit_slice(&outcome.root);

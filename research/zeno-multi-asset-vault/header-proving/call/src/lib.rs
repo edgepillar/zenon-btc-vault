@@ -21,7 +21,9 @@ use alloc::vec::Vec;
 
 use sha3::{Digest, Sha3_256};
 use state_tree::{Hash, Tree};
-use wasmi::{Caller, Config, Engine, Error, Linker, Memory, Module, Store, TypedFunc};
+use wasmi::{
+    Caller, CompilationMode, Config, Engine, Error, Linker, Memory, Module, Store, TypedFunc,
+};
 
 /// The most frames and bytes of the interpreter's stack, twice what the gas table lets a contract use.
 const FRAMES: usize = 1_024;
@@ -47,8 +49,6 @@ pub struct Prices {
 pub struct Call<'a> {
     pub prices: Prices,
     pub contract: Hash,
-    /// The module with the counters of gas that Zeno puts into it.
-    pub module: &'a [u8],
     pub frame: &'a [u8],
     pub budget: u64,
     /// For each key of the state: its path, the value's length or `ABSENT`, the value, the proof's length, the proof.
@@ -132,7 +132,7 @@ fn read(
     Ok(value.len() as i64)
 }
 
-fn config() -> Config {
+fn config(lazy: bool) -> Config {
     let mut config = Config::default();
     config
         .wasm_mutable_global(true)
@@ -149,15 +149,43 @@ fn config() -> Config {
         .floats(false)
         .consume_fuel(false)
         .allow_start_fn(false)
+        .compilation_mode(if lazy {
+            CompilationMode::LazyTranslation
+        } else {
+            CompilationMode::Eager
+        })
         .set_max_recursion_depth(FRAMES)
         .set_max_stack_height(STACK);
     config
 }
 
+/// A contract's module, ready to run. A batch prepares each module once, for all of its calls.
+pub struct Prepared {
+    engine: Engine,
+    module: Module,
+    hash: Hash,
+}
+
+impl Prepared {
+    /// `module` has the counters of gas that Zeno puts into it. With `lazy` the interpreter translates a function when
+    /// something calls it first, and otherwise all of them at once.
+    pub fn new(module: &[u8], lazy: bool) -> Self {
+        let engine = Engine::new(&config(lazy));
+        Self {
+            module: Module::new(&engine, module).expect("a module"),
+            engine,
+            hash: Sha3_256::digest(module).into(),
+        }
+    }
+}
+
 /// Runs the module. Everything that can go wrong in a call ends the program, since only calls that succeed are here.
-fn interpret(call: &Call, values: BTreeMap<Hash, Option<Vec<u8>>>) -> (u64, Vec<u8>) {
-    let engine = Engine::new(&config());
-    let module = Module::new(&engine, call.module).expect("a module");
+fn interpret(
+    prepared: &Prepared,
+    call: &Call,
+    values: BTreeMap<Hash, Option<Vec<u8>>>,
+) -> (u64, Vec<u8>) {
+    let Prepared { engine, module, .. } = prepared;
     let host = Host {
         prices: call.prices,
         contract: call.contract,
@@ -165,8 +193,8 @@ fn interpret(call: &Call, values: BTreeMap<Hash, Option<Vec<u8>>>) -> (u64, Vec<
         witnessed: BTreeSet::new(),
         own: None,
     };
-    let mut store = Store::new(&engine, host);
-    let mut linker = Linker::new(&engine);
+    let mut store = Store::new(engine, host);
+    let mut linker = Linker::new(engine);
     linker
         .func_wrap("env", "storage_read", read)
         .expect("a new name");
@@ -174,7 +202,7 @@ fn interpret(call: &Call, values: BTreeMap<Hash, Option<Vec<u8>>>) -> (u64, Vec<
         |_: i32, _: i32, _: i32| -> Result<(), Error> { Err(Error::new("the contract gave up")) };
     linker.func_wrap("env", "abort", stop).expect("a new name");
     let instance = linker
-        .instantiate_and_start(&mut store, &module)
+        .instantiate_and_start(&mut store, module)
         .expect("an instance");
     let own = Own {
         memory: instance.get_memory(&store, "memory").expect("its memory"),
@@ -229,7 +257,7 @@ pub fn writes<'a>(result: &'a [u8], contract: &Hash) -> Vec<(Hash, Option<&'a [u
 }
 
 /// Runs the call on the state with this root.
-pub fn run(root: Hash, call: &Call) -> Outcome {
+pub fn run(prepared: &Prepared, root: Hash, call: &Call) -> Outcome {
     let mut tree = Tree::closed(root);
     let mut values = BTreeMap::new();
     let mut rest = call.proofs;
@@ -241,12 +269,8 @@ pub fn run(root: Hash, call: &Call) -> Outcome {
     }
     let deployed = values.get(&path(&call.contract, &CODE_HASH));
     let deployed = deployed.expect("a proof of the module's hash").as_deref();
-    assert_eq!(
-        deployed,
-        Some(&Sha3_256::digest(call.module)[..]),
-        "another module"
-    );
-    let (gas, result) = interpret(call, values);
+    assert_eq!(deployed, Some(&prepared.hash[..]), "another module");
+    let (gas, result) = interpret(prepared, call, values);
     let mut changed = writes(&result, &call.contract);
     if let Some(quota) = call.quota {
         changed.push((path(&call.contract, &QUOTA), Some(quota)));

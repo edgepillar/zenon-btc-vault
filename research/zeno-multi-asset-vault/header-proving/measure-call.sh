@@ -33,5 +33,8 @@ mkdir "$work/calls"
 source "$here/sp1.sh"
 CALLS="$work/calls" CARGO_TARGET_DIR="$work/call-target" cargo +1.96.0 test --release --locked \
   --manifest-path "$here/call/Cargo.toml" --features recorded -- --include-ignored
+# The interpreter needs its crates optimized as one.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 build_guest call-guest
+unset CARGO_PROFILE_RELEASE_LTO CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 run call-host -- "$work/call-guest" "$work/calls" "$work/calls.log" "$@"
