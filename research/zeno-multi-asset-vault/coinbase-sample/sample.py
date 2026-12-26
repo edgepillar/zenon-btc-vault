@@ -7,6 +7,8 @@ default) and records, for each block, its transaction count and the
 stripped size of its coinbase. Before recording a block it checks that the
 reported header fields hash to the block hash and that the coinbase bytes
 hash to the reported coinbase txid. The transaction count is the API's.
+`pool` does the same with the last blocks of one mining pool, as the API
+assigns them. A pool that pays its miners from the coinbase has the longest.
 
 `summarize` turns a sample into the room that one send leaves for headers
 next to the vault's refund in each block. Settlement takes a longer payload in
@@ -14,6 +16,7 @@ chunks.
 
 Usage, from the repository root:
     python3 -B research/zeno-multi-asset-vault/coinbase-sample/sample.py fetch --tip <height> <output.json>
+    python3 -B research/zeno-multi-asset-vault/coinbase-sample/sample.py pool --tip <height> <name> <output.json>
     python3 -B research/zeno-multi-asset-vault/coinbase-sample/sample.py summary <sample.json>
 """
 
@@ -43,6 +46,7 @@ FINAL_LINK = 48
 # descendants.
 RECENT_LINK = 7
 LARGE_COINBASE = 1000
+FIELDS = ["height", "hash", "tx_count", "coinbase_stripped_bytes", "coinbase_bytes"]
 
 
 def hash256(data):
@@ -50,7 +54,7 @@ def hash256(data):
 
 
 def fetch(path, binary=False, attempts=5):
-    request = urllib.request.Request(API + path, headers={"User-Agent": "zenon-btc-vault-research"})
+    request = urllib.request.Request(API + path, headers={"User-Agent": "coinbase-sample"})
     for attempt in range(attempts):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
@@ -72,6 +76,23 @@ def header_hash(block):
     return hash256(header)[::-1].hex()
 
 
+def measured(block, pace):
+    """The record of a block that the API describes, once its header and its coinbase fit their hashes."""
+    if header_hash(block) != block["id"]:
+        raise ValueError(f"Block {block['height']}: the header fields do not hash to its id")
+    txid = fetch(f"/block/{block['id']}/txid/0", binary=True).decode("ascii")
+    raw = bytes.fromhex(fetch(f"/tx/{txid}/hex", binary=True).decode("ascii"))
+    coinbase, end = parse_transaction(raw)
+    if end != len(raw) or coinbase.txid[::-1].hex() != txid:
+        raise ValueError(f"Block {block['height']}: the coinbase bytes do not hash to its txid")
+    time.sleep(pace)
+    return [block["height"], block["id"], block["tx_count"], len(coinbase.stripped), len(raw)]
+
+
+def pool_of(block):
+    return block.get("extras", {}).get("pool", {}).get("name")
+
+
 def sample(tip, blocks, stride, pace):
     """Every `stride`-th block from `tip` down over `blocks` heights."""
     wanted = set(range(tip, tip - blocks, -stride))
@@ -80,24 +101,32 @@ def sample(tip, blocks, stride, pace):
         for block in fetch(f"/blocks/{page}"):
             if block["height"] not in wanted:
                 continue
-            if header_hash(block) != block["id"]:
-                raise ValueError(f"Block {block['height']}: the header fields do not hash to its id")
-            txid = fetch(f"/block/{block['id']}/txid/0", binary=True).decode("ascii")
-            raw = bytes.fromhex(fetch(f"/tx/{txid}/hex", binary=True).decode("ascii"))
-            coinbase, end = parse_transaction(raw)
-            if end != len(raw) or coinbase.txid[::-1].hex() != txid:
-                raise ValueError(f"Block {block['height']}: the coinbase bytes do not hash to its txid")
-            records.append([block["height"], block["id"], block["tx_count"], len(coinbase.stripped), len(raw)])
-            if len(coinbase.stripped) > LARGE_COINBASE:
-                pool = fetch(f"/v1/block/{block['id']}").get("extras", {}).get("pool", {})
-                pools[str(block["height"])] = pool.get("name")
-            time.sleep(pace)
+            records.append(measured(block, pace))
+            if records[-1][3] > LARGE_COINBASE:
+                pools[str(block["height"])] = pool_of(fetch(f"/v1/block/{block['id']}"))
     records.sort()
     if len(records) != len(wanted):
         raise ValueError(f"Expected {len(wanted)} blocks, found {len(records)}")
-    return {"source": API, "tip": tip, "blocks": blocks, "stride": stride,
-            "fields": ["height", "hash", "tx_count", "coinbase_stripped_bytes", "coinbase_bytes"],
-            "records": records, "large_coinbase_pools": pools}
+    return {"source": API, "tip": tip, "blocks": blocks, "stride": stride, "fields": FIELDS, "records": records,
+            "large_coinbase_pools": pools}
+
+
+def pool_sample(name, tip, blocks, pace):
+    """The last `blocks` blocks of the pool `name` up to `tip`."""
+    records, pools, below = [], {}, tip + 1
+    while len(records) < blocks:
+        # The API gives the blocks below a height, the newest first.
+        page = [block for block in fetch(f"/v1/mining/pool/{name}/blocks/{below}") if block["height"] < below]
+        if not page:
+            raise ValueError(f"Expected {blocks} blocks, found {len(records)}")
+        for block in page[:blocks - len(records)]:
+            records.append(measured(block, pace))
+            if records[-1][3] > LARGE_COINBASE:
+                pools[str(block["height"])] = pool_of(block)
+        below = page[-1]["height"]
+    records.sort()
+    return {"source": API, "tip": tip, "pool": name, "blocks": blocks, "fields": FIELDS, "records": records,
+            "large_coinbase_pools": pools}
 
 
 def depth(tx_count):
@@ -153,15 +182,21 @@ def main():
     fetch_command.add_argument("--tip", type=int, required=True)
     fetch_command.add_argument("--blocks", type=int, default=2016)
     fetch_command.add_argument("--stride", type=int, default=4)
-    fetch_command.add_argument("--pace", type=float, default=0.3)
-    fetch_command.add_argument("output", type=Path)
+    pool_command = commands.add_parser("pool")
+    pool_command.add_argument("--tip", type=int, required=True)
+    pool_command.add_argument("--blocks", type=int, default=200)
+    pool_command.add_argument("name", help="as the API's addresses name the pool, such as ocean")
+    for command in (fetch_command, pool_command):
+        command.add_argument("--pace", type=float, default=0.3)
+        command.add_argument("output", type=Path)
     summary_command = commands.add_parser("summary")
     summary_command.add_argument("sample", type=Path)
     args = parser.parse_args()
-    if args.command == "fetch":
-        data = sample(args.tip, args.blocks, args.stride, args.pace)
+    if args.command != "summary":
+        data = (sample(args.tip, args.blocks, args.stride, args.pace) if args.command == "fetch"
+                else pool_sample(args.name, args.tip, args.blocks, args.pace))
         args.output.write_text(json.dumps(data, separators=(",", ":")) + "\n")
-    print(json.dumps(summarize(json.loads((args.output if args.command == "fetch" else args.sample).read_text())),
+    print(json.dumps(summarize(json.loads((args.sample if args.command == "summary" else args.output).read_text())),
                      indent=1))
 
 

@@ -803,26 +803,37 @@ fn large_refund(fixture: &Fixture) {
     report(&name, &domain.refund(owner, &evidence));
 }
 
-/// A deposit whose funding lies in a block with a coinbase of 2,560 bytes, the
-/// longest for which `vault_evidence.light_owner` registers one.
+/// A deposit whose funding lies in a block with 14 levels and a coinbase of
+/// 3,072 bytes, the longest for which `vault_evidence.light_owner` registers one.
 fn longest_funding(fixture: &Fixture) {
-    let length = 2_560;
+    let length = 3_072;
     let mut domain = Domain::new("btc_vault_light");
     let owner = domain.owner;
     let proof = &fixture.funding[4 + 2 + 80..];
     let whole = TxProof::decode(proof).expect("a proof");
     let coinbase = lengthened(whole.coinbase, length);
-    let root = over(&coinbase, whole.coinbase_branch);
-    let block = mined_with(&fixture.first[3], root);
+    // The fixture's tree is the left part of a higher one.
+    let above = [[0x5a; 32]; 2].concat();
+    let siblings = [whole.coinbase_branch, &above].concat();
+    let block = mined_with(&fixture.first[3], over(&coinbase, &siblings));
     // The funding's branch has the coinbase below the node where both meet.
     let level = 32 * whole.index.ilog2() as usize;
-    let mut branch = whole.branch.to_vec();
-    branch[level..level + 32].copy_from_slice(&over(&coinbase, &whole.coinbase_branch[..level]));
-    let start = 9 + 2 * branch.len();
+    let mut branch = [whole.branch, &above].concat();
+    branch[level..level + 32].copy_from_slice(&over(&coinbase, &siblings[..level]));
+    let depth = [(branch.len() / 32) as u8];
+    assert_eq!(depth, [14]);
     let size = (length as u16).to_be_bytes();
-    let rest = &proof[start + 2 + whole.coinbase.len()..];
-    let start = &proof[..start - branch.len()];
-    let proof = [start, &branch, &size, &coinbase, rest].concat();
+    let rest = &proof[9 + 2 * whole.branch.len() + 2 + whole.coinbase.len()..];
+    let proof = [
+        &proof[..8],
+        &depth,
+        &siblings,
+        &branch,
+        &size,
+        &coinbase,
+        rest,
+    ]
+    .concat();
     let mut headers = fixture.first[..3].to_vec();
     headers.push(block);
     headers.extend(chain_on(&block, 4, 2));
@@ -830,7 +841,7 @@ fn longest_funding(fixture: &Fixture) {
     domain.wait(30);
     let evidence = evidence(&headers, 4, 4, &proof);
     let receipt = domain.register(owner, (ZNN, fixture.payout_sats), &evidence);
-    report("register beside a coinbase of 2,560 bytes", &receipt);
+    report("register beside a coinbase of 3,072 bytes", &receipt);
 }
 
 #[test]

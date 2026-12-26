@@ -5,7 +5,9 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
+from vault_evidence.light_owner import LONGEST_FUNDING
 from vault_evidence.spv_evidence import Block
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,3 +48,30 @@ class CoinbaseSampleTests(unittest.TestCase):
         # At 14 levels a 48-header link leaves room for 3,128 bytes of coinbase.
         largest = max(size for size in range(4000) if sample.header_room(8193, size, True) >= sample.FINAL_LINK)
         self.assertEqual(largest, 3128)
+
+    def test_the_pool_with_the_longest_coinbases_gives_the_documented_figures(self):
+        data = json.loads((SPV / "coinbase-sample" / "ocean-sample.json").read_text(encoding="ascii"))
+        found = sample.summarize(data)
+        self.assertEqual((data["pool"], data["tip"], found["blocks"]), ("ocean", 981463, 200))
+        self.assertEqual(found["heights"], [975230, 981463])
+        self.assertEqual([found[f"coinbase_{each}"] for each in ("median", "p99", "max")], [750, 2223, 2379])
+        self.assertEqual((found["below_final_link"], found["large_coinbase_pools"]), (0, ["OCEAN"]))
+        self.assertLess(found["coinbase_max"], LONGEST_FUNDING)
+        self.assertEqual(sorted(record[0] for record in data["records"]), [record[0] for record in data["records"]])
+
+    def test_a_pools_blocks_come_from_the_newest_down(self):
+        blocks = {height: {"height": height, "extras": {"pool": {"name": "A pool"}}} for height in (3, 5, 8, 9, 12)}
+
+        def fetch(path):
+            below = int(path.removeprefix("/v1/mining/pool/a/blocks/"))
+            return [blocks[height] for height in sorted(blocks, reverse=True) if height < below][:2]
+
+        def measured(block, pace):
+            return [block["height"], "", 1, 1001 if block["height"] == 8 else 1000, 1]
+
+        with mock.patch.multiple(sample, fetch=fetch, measured=measured):
+            found = sample.pool_sample("a", 9, 3, 0)
+            self.assertEqual([record[0] for record in found["records"]], [5, 8, 9])
+            self.assertEqual(found["large_coinbase_pools"], {"8": "A pool"})
+            with self.assertRaisesRegex(ValueError, "Expected 5 blocks, found 4"):
+                sample.pool_sample("a", 9, 5, 0)

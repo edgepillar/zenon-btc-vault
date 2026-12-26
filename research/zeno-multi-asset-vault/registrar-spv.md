@@ -50,7 +50,7 @@ public chain outgrew them within a day's pause.
 | The owner's deposit and refund | [`spv-deposit.ts`](spv-deposit.ts), [`spv-refund.ts`](spv-refund.ts) |
 | Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
 | Every devnet run | [`spv-devnet-runs.md`](spv-devnet-runs.md) |
-| Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json) |
+| Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json), [`ocean-sample.json`](coinbase-sample/ocean-sample.json) |
 
 ## What the registrar checks today
 
@@ -888,9 +888,9 @@ take the place of sixteen:
 time it takes the pinned executor. The second time it takes a copy with the
 [starting values](contract-light-client/harness/next_gas_table.py) of the new
 table, and gives no call more than 2 million gas. The refund and the funding lie
-in blocks of 4,001 transactions, but for the last line. A
+in blocks of 4,001 transactions, unless the table says otherwise. A
 [sample](coinbase-sample/sample.json) of mainnet's blocks has no longer proof
-than that one.
+than the refund in a block with 14 levels.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
@@ -898,7 +898,7 @@ than that one.
 | `relay` with four blocks, and four steps of the root | 1,045,189 | 1,506,794 |
 | `tick` | 445,043 | 784,509 |
 | `register` | 1,148,176 | 1,533,930 |
-| `register` beside a coinbase of 2,560 bytes | 1,395,200 | 1,783,634 |
+| `register` in a block with 14 levels and a coinbase of 3,072 bytes | 1,520,156 | 1,910,870 |
 | `authorize` | 439,712 | 775,650 |
 | `refund` | 1,140,550 | 1,524,502 |
 | `refund` from a block that the root has passed, with seven headers | 1,204,619 | 1,568,165 |
@@ -981,9 +981,10 @@ What speaks for the runtime all the same:
   A coinbase as long as a block allows takes 125 calls of 1.64 million gas each,
   so a miner can no longer lock a deposit in custody. A deposit has no such way,
   since it comes with the proof of its funding. Beside a coinbase of more than
-  2,560 bytes the owner's program registers none, and the depositor takes the
-  bitcoin back with the CSV refund. The largest coinbase of the sample has 1.9
-  KB. `contract-spv` takes up to 65,535 bytes in a call in chunks.
+  3,072 bytes the owner's program registers none, and the depositor takes the
+  bitcoin back with the CSV refund. The largest
+  [coinbase measured](#open-items) has 2,379 bytes. `contract-spv` takes up to
+  65,535 bytes in a call in chunks.
 
 [`light_relayer.py`](../../vault_evidence/light_relayer.py) decides what a
 relayer sends. It hands the node's chain over, answers a branch that the node
@@ -2510,6 +2511,13 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   coinbase. Every one of them leaves a final proof with a 48-header link within
   one send. Eleven blocks had 14 levels, where a 64-header link would leave room
   for only 1,848 bytes.
+
+  On 26 December 2026 the same script read OCEAN's last 200 blocks up to height
+  981,463, some three percent of all blocks in that time
+  ([`ocean-sample.json`](coinbase-sample/ocean-sample.json)). Their median
+  stripped coinbase was 750 bytes, the 99th percentile 2,223 bytes and the
+  largest 2,379 bytes. These too leave a final proof with a 48-header link
+  within one send.
 - A private branch at the edge of a call. A finalization need not pass fork
   choice, so a tie at the edge, `MAX_HEADERS` above the checkpoint, holds the
   checkpoint back only while the public chain's waiting proposal waits out its
