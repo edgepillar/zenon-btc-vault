@@ -379,7 +379,7 @@ wallet() {
 
    ```sh
    wallet sign payout.json --blocks 144
-   wallet sign payout.json --blocks 144 "$psbt"
+   wallet sign payout.json --blocks 144 --psbt "$psbt"
    ```
 
    `sign` takes no other transaction than that payout, and none that comes too

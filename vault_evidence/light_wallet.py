@@ -217,7 +217,7 @@ def main():
     each["join"].add_argument("--refund", required=True, help="the depositor's `refund` key")
     for name in ("sign", "send"):
         each[name].add_argument("payout", type=Path, help="a file with what light-release.ts has printed as the payout")
-    each["sign"].add_argument("psbt", nargs="?", help="what the others have signed so far")
+    each["sign"].add_argument("--psbt", help="what the others have signed so far")
     each["sign"].add_argument("--blocks", type=int, required=True,
                               help="how many of the next blocks the payout has to have for itself")
     each["send"].add_argument("psbt", help="the payout with all signatures")

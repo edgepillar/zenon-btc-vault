@@ -78,8 +78,9 @@ class Deposit:
             self.file.write_text(json.dumps({**answer["payout"], "before": answer["before"]}))
         return answer["step"]
 
-    def sign(self, signer, *psbt, **options):
-        return signer.call("sign", self.file, "--blocks", BLOCKS, *psbt, **options)
+    def sign(self, signer, psbt=None, **options):
+        given = () if psbt is None else ("--psbt", psbt)
+        return signer.call("sign", self.file, "--blocks", BLOCKS, *given, **options)
 
 
 def first(rpc, miner, deposit, restart):
@@ -135,7 +136,7 @@ def second(rpc, miner, deposit):
     require(deposit.decision() == "release", "Expected the decision to release the payout")
     psbt = None
     for signer in deposit.signers[:2] * 2:
-        signed = deposit.sign(signer, *([] if psbt is None else [psbt]))
+        signed = deposit.sign(signer, psbt)
         psbt = signed["psbt"]
     require((signed["signers"], signed["nonces"], signed["signatures"]) == (3, 2, 0) and not signed["complete"],
             "Expected no signature without the third nonce")
