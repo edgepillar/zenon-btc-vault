@@ -140,3 +140,14 @@ pub fn all(directory: &Path) -> Vec<Recorded> {
     let calls = files.filter(|file| file.extension().is_some_and(|kind| kind == "call"));
     calls.map(|file| Recorded::read(&file)).collect()
 }
+
+/// The gas of the call that the contract's test gives this name.
+pub fn named(log: &str, name: &str) -> u64 {
+    let mut lines = log
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("GAS ")?.rsplit_once(": "));
+    let found = lines
+        .find(|line| line.0 == name)
+        .unwrap_or_else(|| panic!("no call is named {name}"));
+    found.1.parse().expect("the call's gas")
+}

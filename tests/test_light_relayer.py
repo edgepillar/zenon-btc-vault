@@ -342,6 +342,16 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((client.deep_for(24, 1), client.deep_for(24, 2), client.deep_for(25, 1)),
                          (400 - 240, 400 - 330, 400 - 330))
 
+    def test_a_block_that_is_missing_makes_nothing_deep(self):
+        values = learned(grow(GENESIS, 30), GENESIS, 0, 400)
+        self.assertIsNotNone(Client(values).deep_for(5, 4))
+        # The search from the eighth block to the tip looks at the 19th first and ends at the eighth. The root has passed
+        # one of them since the head was read, which left a hash or nothing there.
+        for height in (8, 19):
+            for left in (None, bytes(32)):
+                moved = Client({**values, level_key(height): left})
+                self.assertIsNone(moved.deep_for(5, 4))
+
     def test_it_follows_the_heaviest_node_that_holds_the_root(self):
         def rpc(node, height=None):
             """A node that has a chain up to a height, or none that answers."""

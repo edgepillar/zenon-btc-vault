@@ -52,7 +52,11 @@ finish() {
   exit "$result"
 }
 trap finish EXIT
-timeout 45m scripts/devnet.sh up
+# Its images come from several servers, and each can fail for a moment.
+timeout 45m scripts/devnet.sh up || {
+  timeout 5m scripts/devnet.sh wipe
+  timeout 45m scripts/devnet.sh up
+}
 # Each call waits for its batch, the delivery for the vault's delay and then
 # for finalization. In the longer flow a pause outlasts a proposal's life, and
 # an outage a second executor's way through every batch.

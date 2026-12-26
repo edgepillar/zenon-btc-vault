@@ -376,7 +376,7 @@ jobs:
           if [[ "$PART" == light ]]; then
             timeout 30m bash "$spv/contract-light-client/check.sh" "$work" "$headers" "${other[@]}" 2>&1 |
               tee "$work/light.log"
-            test "$(grep -c 'test result: ok. 18 passed' "$work/light.log")" = 2
+            test "$(grep -c 'test result: ok. 19 passed' "$work/light.log")" = 2
             grep '^GAS ' "$work/light.log"
             # A relayer's decisions against the same contract, with a miner who forges a refund. Always the same worlds.
             seq 1 8 32 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.light_vault_world \
@@ -384,8 +384,9 @@ jobs:
             # In world 751 a call fails while the next one, which rests on it, is on its way out. In 2911 and 3464 the
             # client's root follows the miner's branch, before and after the miner gives up. In 7157 and 8518 blocks
             # come in a pause while the client is behind or the miner has a branch, and in 7086 the pauses last longer
-            # than all that the owner's program does.
-            printf '%s\n' 751 2911 3464 7086 7157 8518 | xargs -P 4 -I FIRST timeout --kill-after=10s 5m \
+            # than all that the owner's program does. In 13956 the client's root passes a block while the owner's
+            # program reads the vault.
+            printf '%s\n' 751 2911 3464 7086 7157 8518 13956 | xargs -P 4 -I FIRST timeout --kill-after=10s 5m \
               python3 -B -m tests.light_vault_world \
               "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first FIRST
             # Three weeks of mainnet's blocks with the relayer's configuration as the vault's page gives it.

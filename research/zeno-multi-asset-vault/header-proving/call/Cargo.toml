@@ -11,12 +11,18 @@ description = "Runs a recorded call of a Zeno contract again, from proofs of the
 [features]
 # Reads the calls that the executor has written down.
 recorded = []
+# Counts the interpreter's steps, which takes the copy of it that `count_steps.py` has changed.
+steps = ["recorded"]
 
 [dependencies]
 sha3 = { version = "=0.10.8", default-features = false }
 state-tree = { path = "../../state-tree" }
 # The interpreter that Zeno has chosen for its proven domains, with the features that its record R14 names.
 wasmi = { version = "=2.0.6", default-features = false, features = ["validate", "portable-dispatch", "indirect-dispatch", "prefer-btree-collections"] }
+
+[[bin]]
+name = "steps"
+required-features = ["steps"]
 
 [[test]]
 name = "replay"

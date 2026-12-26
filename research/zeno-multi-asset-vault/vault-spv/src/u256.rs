@@ -68,6 +68,7 @@ impl U256 {
         self.0 == [0; 4]
     }
 
+    #[cfg(not(feature = "lean"))]
     pub fn checked_add(self, other: Self) -> Option<Self> {
         let mut limbs = [0; 4];
         let mut carry = false;
@@ -78,6 +79,21 @@ impl U256 {
             carry = first || second;
         }
         (!carry).then_some(Self(limbs))
+    }
+
+    /// The same without a loop.
+    #[cfg(feature = "lean")]
+    pub fn checked_add(self, other: Self) -> Option<Self> {
+        let add = |index: usize, carry: bool| {
+            let (sum, first) = self.0[index].overflowing_add(other.0[index]);
+            let (sum, second) = sum.overflowing_add(u64::from(carry));
+            (sum, first | second)
+        };
+        let (first, carry) = add(0, false);
+        let (second, carry) = add(1, carry);
+        let (third, carry) = add(2, carry);
+        let (fourth, carry) = add(3, carry);
+        (!carry).then_some(Self([first, second, third, fourth]))
     }
 
     fn wrapping_sub(self, other: Self) -> Self {
@@ -303,6 +319,26 @@ impl U256 {
 #[cfg(test)]
 mod tests {
     use super::U256;
+
+    /// Limbs at the edges, where each place carries into the next one or does not,
+    /// against the sum of the digits with a carry in 128 bits.
+    #[test]
+    fn adds_with_every_carry() {
+        let edges = [0, 1, u64::MAX - 1, u64::MAX];
+        let number = |choice: usize| core::array::from_fn(|at| edges[choice >> (2 * at) & 3]);
+        for one in 0..256 {
+            for other in 0..256 {
+                let (left, right): ([u64; 4], [u64; 4]) = (number(one), number(other));
+                let (mut expected, mut carry) = ([0; 4], 0);
+                for at in 0..4 {
+                    let sum = u128::from(left[at]) + u128::from(right[at]) + carry;
+                    (expected[at], carry) = (sum as u64, sum >> 64);
+                }
+                let expected = (carry == 0).then_some(U256(expected));
+                assert_eq!(U256(left).checked_add(U256(right)), expected);
+            }
+        }
+    }
 
     #[test]
     fn compact_round_trips_the_genesis_targets() {

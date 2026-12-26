@@ -222,7 +222,7 @@ before a single block that did not fit, since the root's steps come first in an
 input, and more ticks if that is not enough. The budget bounds what a day may
 cost, but never holds back an answer to a branch that the node does not follow.
 A usual day takes some 60 million gas, and the day after a week's pause of
-Settlement up to 440 million. Once a budget is spent, the client's clock stands
+Settlement up to 430 million. Once a budget is spent, the client's clock stands
 for the rest of the day, so it should have room for that. Below `storageAlert`
 bytes of storage quota left it raises the `storage` alert. The client needs
 about 1.7 KB more a day, and 210 KB at once after a week's pause. They come out
@@ -526,7 +526,7 @@ also says what the vault holds for it.
   relayer needs less than three.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
-  long as a block allows takes 125 calls of 1.66 million gas each.
+  long as a block allows takes 125 calls of 1.59 million gas each.
 - A deposit comes with the proof of its funding, so the coinbase of the
   funding's block has to fit the call. Beyond 2,816 bytes the owner's program
   registers none, and the depositor takes the bitcoin back with the CSV refund.
@@ -543,7 +543,7 @@ also says what the vault holds for it.
   which stores values of up to 32 bytes. The runtime takes 16 KiB.
 - The gas table that it is measured with is not final, and no release has it.
   [Proving a call](../light-vault-design.md#what-proving-a-call-costs) takes
-  some three times the work that the table assumes for its gas. If the final one
+  more than twice the work that the table assumes for its gas. If the final one
   makes up for that, `register` and `refund` no longer fit an input as they are.
 
 ## Running the tests

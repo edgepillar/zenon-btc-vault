@@ -145,7 +145,7 @@ class Client:
         part = next((part for part in reversed(self.parts) if part[0] <= height), None)
         if part is None:
             return None
-        level = self.value(level_key(height)) or b""
+        level = self.level(height)
         for at in range(0, len(level), BLOCK_SIZE):
             if unpack_from(">II", level, at + PLACE_SIZE) == part[1]:
                 place = Place.read(level, at)
@@ -166,7 +166,8 @@ class Client:
     def deep_for(self, height, depth):
         """For how many Momentums of the clock the best chain has held the block at `height` with as many blocks on it
         as make it `depth` deep, and the work of as many at the root's difficulty. FINAL up to the root, and None if it
-        is not so deep. The contract's `deep_for` answers the same."""
+        is not so deep, or if a block is missing among values that were read at different times. The contract's
+        `deep_for` answers the same."""
         root, tip = self.root, self.tip
         if height <= root.height:
             return FINAL
@@ -185,20 +186,30 @@ class Client:
         low, high = top, tip.height
         while low < high:
             middle = (low + high) // 2
-            if self.best(middle)[0].work < goal:
+            found = self.best(middle)
+            if found is None:
+                return None
+            if found[0].work < goal:
                 low = middle + 1
             else:
                 high = middle
-        return self.clock - self.best(low)[2]
+        found = self.best(low)
+        return None if found is None else self.clock - found[2]
 
     def value(self, key):
         if key not in self.values:
             raise Missing(key)
         return self.values[key]
 
+    def level(self, height):
+        """The records of the blocks at a height above the root. If the root has passed it since the head was read, the
+        hash of one block is there or nothing."""
+        value = self.value(level_key(height))
+        return b"" if value is None or len(value) < BLOCK_SIZE else value
+
     def find(self, height, block_hash):
         """A block above the root, on whichever branch."""
-        level = self.value(level_key(height)) or b""
+        level = self.level(height)
         places = (Place.read(level, at) for at in range(0, len(level), BLOCK_SIZE))
         return next((place for place in places if place.hash == block_hash), None)
 

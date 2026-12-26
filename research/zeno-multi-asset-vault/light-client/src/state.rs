@@ -96,6 +96,16 @@ fn level_key(height: u32) -> [u8; 10] {
     key
 }
 
+/// Numbers of four bytes at fixed places, which take no checks of the length.
+struct Shorts<'a, const N: usize>(&'a [u8; N]);
+
+impl<const N: usize> Shorts<'_, N> {
+    #[inline(always)]
+    fn at(&self, index: usize) -> u32 {
+        u32::from_be_bytes(self.0.as_chunks::<4>().0[index])
+    }
+}
+
 /// Takes the values of a record one after another.
 struct Reader<'a>(&'a [u8]);
 
@@ -115,16 +125,33 @@ impl Reader<'_> {
     }
 
     fn place(&mut self) -> Place {
+        let (hash, numbers, chain_work, times) = (
+            self.take(),
+            Shorts(&self.take::<16>()),
+            U256::from_be_bytes(self.take()),
+            Shorts(&self.take::<{ 4 * ANCESTOR_TIMES }>()),
+        );
         Place {
             point: ChainPoint {
-                hash: self.take(),
-                height: self.short(),
-                bits: self.short(),
-                time: self.short(),
-                period_start_time: self.short(),
-                chain_work: U256::from_be_bytes(self.take()),
+                hash,
+                height: numbers.at(0),
+                bits: numbers.at(1),
+                time: numbers.at(2),
+                period_start_time: numbers.at(3),
+                chain_work,
             },
-            times: core::array::from_fn(|_| self.short()),
+            times: [
+                times.at(0),
+                times.at(1),
+                times.at(2),
+                times.at(3),
+                times.at(4),
+                times.at(5),
+                times.at(6),
+                times.at(7),
+                times.at(8),
+                times.at(9),
+            ],
         }
     }
 
@@ -166,14 +193,21 @@ impl Writer<'_> {
             chain_work,
         } = place.point;
         self.put(hash);
-        self.short(height);
-        self.short(bits);
-        self.short(time);
-        self.short(period_start_time);
+        let numbers = [height, bits, time, period_start_time];
+        self.shorts(&numbers);
         self.put(chain_work.to_be_bytes());
-        for time in &place.times {
-            self.short(*time);
+        self.shorts(&place.times);
+    }
+
+    /// Numbers of four bytes, each at a place that takes no check of the length.
+    #[inline(always)]
+    fn shorts<const N: usize>(&mut self, values: &[u32; N]) {
+        let rest = core::mem::take(&mut self.0);
+        let (places, rest) = rest.split_at_mut(4 * N);
+        for (place, value) in places.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+            *place = value.to_be_bytes();
         }
+        self.0 = rest;
     }
 
     fn line(&mut self, line: &Line) {

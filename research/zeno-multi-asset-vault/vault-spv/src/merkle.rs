@@ -1,3 +1,6 @@
+#[cfg(feature = "lean")]
+use crate::hash::fold;
+#[cfg(not(feature = "lean"))]
 use crate::hash::sha256d_parts;
 use crate::Error;
 
@@ -16,7 +19,12 @@ pub(crate) fn branch_root(leaf: [u8; 32], index: u32, branch: &[u8]) -> Result<[
     {
         return Err(Error::Malformed);
     }
+    #[cfg(feature = "lean")]
+    let node = fold(&leaf, index, branch.as_chunks::<32>().0);
+    // The frozen vault's module has to stay as it is.
+    #[cfg(not(feature = "lean"))]
     let mut node = leaf;
+    #[cfg(not(feature = "lean"))]
     for (level, sibling) in branch.as_chunks::<32>().0.iter().enumerate() {
         node = if index >> level & 1 == 1 {
             sha256d_parts(&[sibling, &node])

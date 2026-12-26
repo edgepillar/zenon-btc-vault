@@ -6,23 +6,12 @@
 //! gas. The values that a call needs lie in a state tree among 100,000 others. With PROVE=<name> the program then proves
 //! that call, checks the proof and prints how long that took.
 
-use contract_call::recorded::{all, others, Recorded};
+use contract_call::recorded::{all, named, others, Recorded};
 use contract_call::{Prepared, Prices};
 use sha3::{Digest, Sha3_256};
 use sp1_sdk::{Elf, ProveRequest, Prover, ProverClient, ProvingKey, SP1Stdin};
 use state_tree::Hash;
 use std::time::Instant;
-
-/// The names that the contract's test gives calls with so much gas.
-fn named(log: &str, name: &str) -> u64 {
-    let mut lines = log
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("GAS ")?.rsplit_once(": "));
-    let found = lines
-        .find(|line| line.0 == name)
-        .unwrap_or_else(|| panic!("no call is named {name}"));
-    found.1.parse().expect("the call's gas")
-}
 
 fn input(call: &Recorded, root: &Hash, proofs: &[u8], lazy: bool, times: u32) -> SP1Stdin {
     let mut input = SP1Stdin::new();
