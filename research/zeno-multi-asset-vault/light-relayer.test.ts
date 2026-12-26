@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { HEAD, relayLight, type LightDecision, type LightIO, type LightView, type Sent } from "./light-relayer.js"
+import { CAP_EXCEEDED, HEAD, relayLight, type LightDecision, type LightIO, type LightMemory, type LightView } from "./light-relayer.js"
 import { parseLightConfig, python, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
@@ -33,7 +33,7 @@ async function rounds(
   } = {},
 ) {
   const events: string[] = []
-  const known: { last: bigint; sent: Sent | undefined; cap: number | undefined }[] = []
+  const known: LightMemory[] = []
   const budget: GasBudget = { limit: options.limit ?? 1_000, windowMs: 1_000_000, spent: [] }
   let momentum = 100n
   let calls = 0
@@ -46,8 +46,8 @@ async function rounds(
         momentum, read: async () => "", ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
       }
     },
-    decide: async (_values, _momentum, last, sent, cap) => {
-      known.push({ last, sent, cap })
+    decide: async (_values, _momentum, memory) => {
+      known.push(memory)
       options.during?.(known.length)
       const next = decisions.shift()
       assert.ok(next !== undefined)
@@ -55,7 +55,7 @@ async function rounds(
       return next
     },
     submit: async (sending) => {
-      events.push(sending.method === "tick" ? "tick" : `${sending.kind} from ${sending.height}`)
+      events.push(sending.method === "relay" ? `${sending.kind} from ${sending.height}` : String(sending.method))
       const outcome = options.outcomes?.shift() ?? 100
       calls += 1
       await options.submitting?.(calls)
@@ -157,6 +157,39 @@ test("what went out before it heard of a failure goes again without an alert", a
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [9, 5, 7])
 })
 
+test("a piece that writes too much makes the next ones smaller as well", async () => {
+  const { events, known } = await rounds(
+    [piece("follow", 20, 28), decision("wait"), piece("follow", 20, 24), decision("wait")],
+    { outcomes: [new RevertedCall("relay", "REVERT", CAP_EXCEEDED, 9)] },
+  )
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, 4, 4, 4])
+  assert.ok(!events.includes("raised refused"))
+})
+
+test("the decision hears of the storage quota and of the calls for more room", async () => {
+  const fill = decision("fill", { method: "fill" })
+  const settle: ((gas: number) => void)[] = []
+  const later = () => new Promise<number>((resolve) => settle.push(resolve))
+  const { events, known } = await rounds([fill, fill, decision("wait"), decision("wait")], {
+    storage: [9_000, 9_000, 9_000], outcomes: [later(), later()],
+    during: (round) => { if (round === 3) for (const each of settle.splice(0)) each(7) },
+  })
+  assert.deepEqual(known.map(({ filling, spare }) => [filling, spare]), [[0, 9_000], [1, 9_000], [2, 9_000], [0, undefined]])
+  // Such a call does not keep the client's clock running.
+  assert.deepEqual(known.map(({ last }) => last), [0n, 0n, 0n, 0n])
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["fill", "fill"])
+})
+
+test("a call for more room that finds no quota left alerts nobody", async () => {
+  const fill = decision("fill", { method: "fill" })
+  for (const [status, expected] of [["STORAGE_QUOTA_EXCEEDED", false], ["REVERT", true]] as const) {
+    const { events, known } = await rounds([piece("follow", 20, 24), fill, decision("wait"), decision("wait")],
+      { outcomes: [7, new RevertedCall("fill", status, 0, 9)] })
+    assert.equal(events.includes("raised refused"), expected)
+    assert.deepEqual(known.map(({ sent }) => sent?.height).at(-1), expected ? undefined : 24)
+  }
+})
+
 test("a failure that it hears of on the way to the next call is no second one", async () => {
   // The first call fails while the second one, which rests on it, is decided or goes out.
   for (const when of ["during", "submitting"] as const) {
@@ -252,13 +285,14 @@ test("the service takes the configuration that its page shows, and refuses a wro
   const [, shown] = /```json\n(.*?)```/s.exec(page) ?? []
   assert.ok(shown !== undefined)
   const config = parseLightConfig(shown)
-  assert.deepEqual([config.vault.rules?.steps, config.margin], [4, 30])
+  assert.deepEqual([config.vault.rules?.steps, config.vault.rules?.room, config.margin], [4, 1_500, 30])
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
     { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
     { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
-    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9 } } },
+    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9, room: 1_500 } } },
+    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4 } } },
   ]
   for (const change of wrong) {
     assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))

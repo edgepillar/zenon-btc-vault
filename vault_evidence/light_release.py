@@ -66,8 +66,8 @@ def decide(record, node, terms, txid, depth, blocks):
             raise Wait(f"The payment is {deep} of {depth} blocks deep")
         if record is None:
             raise Wait("The vault does not hold the deposit")
-        if (record.depositor, record.payout, record.recipient, record.refund_key) != (
-                terms.owner, terms.amount, terms.recipient, terms.refund_key):
+        if (record.depositor, record.asset, record.amount, record.sats, record.recipient, record.refund_key) != (
+                terms.owner, terms.asset[-10:], terms.amount, terms.sats, terms.recipient, terms.refund_key):
             return Step("refused", "The vault's record differs from what the parties have agreed on")
         if record.state == REGISTERED:
             raise Wait("The depositor has not authorized the payout")
@@ -79,7 +79,7 @@ def decide(record, node, terms, txid, depth, blocks):
 def payout(rpc, terms, txid, height):
     """The output that the payout spends, with the height of its block, and the recipient's script and address."""
     script = "5120" + terms.recipient.hex()
-    return {"txid": txid[::-1].hex(), "vout": 0, "height": height, "sats": terms.amount, "script": script,
+    return {"txid": txid[::-1].hex(), "vout": 0, "height": height, "sats": terms.sats, "script": script,
             "address": rpc.call("decodescript", script)["address"]}
 
 

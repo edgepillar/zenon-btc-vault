@@ -1,5 +1,5 @@
-//! Generates the call arguments of the gas probe and requires the committed
-//! copy to match. Run with `UPDATE_PROBE_FIXTURE=1` after a change.
+//! Generates the call arguments of the gas probe and those of the vault on a light
+//! client, and requires the committed copies to match. Run with `UPDATE_PROBE_FIXTURE=1` after a change.
 
 mod common;
 
@@ -12,9 +12,9 @@ use vault_spv::{ChainPoint, Network};
 /// About as many transactions as a mainnet block, for a 12-level tree.
 const FILLERS: u32 = 4_000;
 
-fn generate() -> String {
+fn generate(commitment: fn([u8; 32]) -> [u8; 32], more: &[(&str, String)]) -> String {
     let vault = Vault::new();
-    let funding = vault.funding(admission_commitment(vault.refund_key()));
+    let funding = vault.funding(commitment(vault.refund_key()));
     let refund = vault.refund(&funding);
     let mut chain = Chain::new();
     chain.mine_empty(3, 0);
@@ -156,23 +156,34 @@ fn generate() -> String {
     ];
     lines
         .iter()
+        .chain(more)
         .map(|(name, value)| format!("{name} {value}\n"))
         .collect()
 }
 
-#[test]
-fn probe_fixture_is_current() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../vault-spv-probe/fixture.txt"
-    );
-    let generated = generate();
+fn is_current(path: &str, generated: String) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     if std::env::var_os("UPDATE_PROBE_FIXTURE").is_some() {
-        std::fs::write(path, &generated).unwrap();
+        std::fs::write(&path, &generated).unwrap();
     }
-    let committed = std::fs::read_to_string(path).unwrap_or_default();
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         committed == generated,
         "regenerate with UPDATE_PROBE_FIXTURE=1"
     );
+}
+
+#[test]
+fn probe_fixture_is_current() {
+    let generated = generate(admission_commitment, &[]);
+    is_current("../vault-spv-probe/fixture.txt", generated);
+}
+
+/// The same chains with a funding that commits to the terms of the vault on a
+/// light client.
+#[test]
+fn the_light_vaults_fixture_is_current() {
+    let deposit = [("deposit", LIGHT_DEPOSIT.to_string())];
+    let generated = generate(light_commitment, &deposit);
+    is_current("../contract-light-client/fixture.txt", generated);
 }

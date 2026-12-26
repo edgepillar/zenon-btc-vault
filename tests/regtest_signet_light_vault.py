@@ -11,7 +11,8 @@ from pathlib import Path
 
 from regtest import require, start_regtest, synthetic_wif
 from tests.signet_light_vault import CSV_DELAY, Depositor
-from vault_evidence.spv_deposit import Terms, payment
+from vault_evidence.light_owner import LightTerms
+from vault_evidence.spv_deposit import payment
 
 COINS = 446
 
@@ -35,14 +36,15 @@ def run(rpc):
 
     def paid(depositor, contract):
         terms = depositor.terms()
-        asked = payment(rpc, Terms(
-            bytes(32), bytes.fromhex(contract * 32), bytes(20), bytes(32), terms["amount"],
-            *(bytes.fromhex(terms[name]) for name in ("recipient", "refundKey", "cooperativeKey")), CSV_DELAY))
+        asked = payment(rpc, LightTerms(
+            bytes(32), bytes.fromhex(contract * 32), bytes(20), bytes(32), 700_000_000,
+            *(bytes.fromhex(terms[name]) for name in ("recipient", "refundKey", "cooperativeKey")), CSV_DELAY,
+            terms["sats"]))
         txid = depositor.pay(asked["outputs"])["txid"]
         fee = rpc.call("getmempoolentry", txid)
         require(fee["vsize"] == 154, f"Expected 154 vbytes, not {fee['vsize']}")
         mine(1)
-        return txid, terms["amount"]
+        return txid, terms["sats"]
 
     txid, amount = paid(first, "ab")
     mine(CSV_DELAY - 2)
@@ -54,7 +56,7 @@ def run(rpc):
     require(rpc.call("getmempoolentry", refund["txid"])["vsize"] <= 130, "Expected a refund of up to 130 vbytes")
     mine(1)
     left = held(first)
-    require(left == refund["amount"] < amount, "Expected the refund in the purse")
+    require(left == refund["sats"] < amount, "Expected the refund in the purse")
     print(f"PASS: a deposit of {amount} sats came back as {left} with the refund key after {CSV_DELAY} blocks",
           flush=True)
 

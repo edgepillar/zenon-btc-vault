@@ -11,18 +11,20 @@ import unittest
 from unittest import mock
 
 from regtest import RegtestError, RPCError
-from tests.test_light_relayer import GENESIS, RAW, grow, learned
+from tests.light_records import record as written
+from tests.test_light_relayer import GENESIS, RAW, grow, learned as stored
 from tests.test_spv_evidence import MAIN
 from vault_evidence import light_owner
-from vault_evidence.light_owner import AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, Vault, deposit, refund, vault_key
+from vault_evidence.light_owner import (
+    AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, LightTerms, Vault, deposit, refund, vault_key)
 from vault_evidence.light_relayer import PIECE, Client
-from vault_evidence.spv_deposit import Terms
 from vault_evidence.spv_evidence import hash256
 
 # The x coordinates of the generator and of twice it are keys on the curve.
 KEYS = (bytes.fromhex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
         bytes.fromhex("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"))
-TERMS = Terms(bytes(range(32)), bytes(32), b"\x11" * 20, b"\x22" * 32, 50_000, b"\x33" * 32, *KEYS)
+TERMS = LightTerms(bytes(range(32)), bytes(32), b"\x11" * 20, b"\x22" * 32, 700, b"\x33" * 32, *KEYS, sats=50_000)
+ROOM = 208 * 96
 FUNDING_TX, REFUND_TX = b"\xf1" * 32, b"\xf2" * 32
 PAID = SimpleNamespace(outputs=list(TERMS.outputs))
 
@@ -55,7 +57,13 @@ class Node:
 
 
 def record(state=1, coinbase=b"", depositor=TERMS.owner):
-    return Vault(depositor, b"\x00" * 10, TERMS.amount, TERMS.recipient, TERMS.refund_key, state, coinbase)
+    return Vault(depositor, TERMS.asset[-10:], TERMS.amount, TERMS.sats, TERMS.recipient, TERMS.refund_key, state,
+                 coinbase)
+
+
+def learned(*chains, room=ROOM):
+    """What a client stores in a vault that takes deposits."""
+    return stored(*chains, room=room)
 
 
 class DepositTests(unittest.TestCase):
@@ -78,6 +86,14 @@ class DepositTests(unittest.TestCase):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300))
         self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 20).step, "pay")
+        # The vault has too little room for the blocks to come.
+        full = Client(learned(chain, GENESIS, 0, 300, room=ROOM - 1))
+        paid = Node(chain, {FUNDING_TX: (10, PAID)})
+        for node, txid in ((Node(chain, {}), None), (paid, FUNDING_TX)):
+            step = deposit(full, None, node, TERMS, txid, 20, 20)
+            self.assertEqual(step.step, "wait")
+            self.assertIn("room for 95 blocks to come and takes no deposit below 96", step.reason)
+            self.assertNotEqual(deposit(full, None, node, TERMS, txid, 20, 20, room=95).step, "wait")
         # A payment that waits, one that the wallet has replaced, and one whose outputs it has moved meanwhile.
         moved = SimpleNamespace(outputs=PAID.outputs[::-1])
         for mempool, expected, reason in (({FUNDING_TX: PAID}, "wait", "waits in the node's mempool"),
@@ -129,7 +145,8 @@ class DepositTests(unittest.TestCase):
             "values": {key.hex(): value.hex() for key, value in learned(chain, GENESIS, 0, 300).items()},
             "terms": {
                 "chain": TERMS.chain.hex(), "contract": TERMS.contract.hex(), "owner": TERMS.owner.hex(),
-                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "recipient": TERMS.recipient.hex(),
+                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "sats": TERMS.sats,
+                "recipient": TERMS.recipient.hex(),
                 "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
         mainnet = {"kept": 8, "settled": {"depth": 144, "delay": 2_160}, "csvDelay": 1_008}
         for more, terms in (({}, TERMS), ({"rules": mainnet}, replace(TERMS, csv_delay=1_008))):
@@ -239,11 +256,15 @@ class NodeTests(unittest.TestCase):
 
 class RecordTests(unittest.TestCase):
     def test_a_record_reads_as_the_contract_writes_it(self):
-        kept = TERMS.owner + b"\x01" * 10 + (50_000).to_bytes(8, "big") + TERMS.recipient + TERMS.refund_key + b"\x02"
-        vault = Vault.read(kept + (9).to_bytes(8, "big") + b"\x07" * 64)
-        self.assertEqual((vault.payout, vault.state, vault.coinbase), (50_000, 2, b"\x07" * 64))
-        with self.assertRaises(Exception):
-            Vault.read(kept)
+        for read in (b"", b"\x07" * 64, b"\x08" * READING):
+            vault = Vault.read(written(TERMS, AUTHORIZED, read))
+            self.assertEqual(vault, record(AUTHORIZED, read))
+        self.assertEqual(Vault.read(written(TERMS, REFUNDED)), record(REFUNDED))
+        self.assertEqual([len(written(TERMS, state)) for state in (AUTHORIZED, REFUNDED)], [196, 119])
+        for wrong in (written(TERMS, AUTHORIZED)[:-1], written(TERMS, REFUNDED) + bytes(77),
+                      written(TERMS, AUTHORIZED, b"\x07" * 63)):
+            with self.assertRaises(RegtestError):
+                Vault.read(wrong)
         self.assertEqual(vault_key(FUNDING_TX, 0).hex()[:8], light_owner.sha3_256(b"vault" + FUNDING_TX + bytes(4))
                          .hexdigest()[:8])
         self.assertEqual((FUNDING.depth, REFUND.delay), (2, 60))

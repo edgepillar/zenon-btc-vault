@@ -8,7 +8,8 @@ import unittest
 from unittest import mock
 
 from regtest import RegtestError
-from tests.test_light_owner import FUNDING_TX, record
+from tests.light_records import record as written
+from tests.test_light_owner import FUNDING_TX, TERMS
 from tests.test_light_relayer import GENESIS, grow, learned, place
 from vault_evidence import light_status
 from vault_evidence.light_owner import AUTHORIZED, vault_key
@@ -38,7 +39,7 @@ class StatusTests(unittest.TestCase):
         for more in range(4):
             seen, findings = look(held_by(chain), grow(chain, more))
             self.assertEqual((seen, findings), (
-                {"root": 0, "tip": 30, "node": 30 + more, "lacks": more, "lastInput": 0}, {}))
+                {"root": 0, "tip": 30, "node": 30 + more, "lacks": more, "lastInput": 0, "room": 0}, {}))
         # A node that is not up to date yet says nothing against the client.
         self.assertEqual(look(held_by(chain), grow(GENESIS, 28))[1], {})
 
@@ -66,11 +67,16 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(list(look(values, grow(GENESIS, 40, salt=3))[1]), ["disconnected"])
         self.assertEqual(list(look(values, grow(GENESIS, 9), momentum=61)[1]), ["node", "silent"])
 
+    def test_a_vault_without_room_takes_no_deposit(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 300, room=208 * 96 - 1))
+        for room, expected in ((0, []), (95, []), (96, ["room"])):
+            seen, findings = survey(client, chain, 50, 3, 60, room)
+            self.assertEqual((seen["room"], list(findings)), (95, expected))
+
     def test_reads_what_it_is_asked_from_json(self):
         chain = grow(GENESIS, 30)
-        held = record(AUTHORIZED)
-        kept = (held.depositor + held.asset + held.payout.to_bytes(8, "big") + held.recipient + held.refund_key
-                + bytes([held.state]) + bytes(8))
+        kept = written(TERMS, AUTHORIZED)
         key = vault_key(FUNDING_TX, 0)
 
         def answer(values, **more):

@@ -21,10 +21,11 @@ const COMMON = {
 }
 const DEPOSIT: LightDepositConfig = {
   ...COMMON,
-  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008 } },
+  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008, room: 1_500, fee: 100_000_000 } },
   network: "example",
   deposit: {
-    asset: "ZNN", amount: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32), cooperativeKey: "22".repeat(32),
+    asset: "ZNN", amount: 700_000_000, sats: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32),
+    cooperativeKey: "22".repeat(32),
   },
 }
 const REFUND: LightRefundConfig = { ...COMMON, deposit: { txid: "aa".repeat(32), refunds: ["bb".repeat(32)] } }
@@ -57,7 +58,8 @@ test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const [, deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
-  assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.csvDelay, 1_008)
+  const { csvDelay, room, fee } = parseDepositConfig(deposit ?? "").vault.rules ?? {}
+  assert.deepEqual([csvDelay, room, fee], [1_008, 1_500, 100_000_000])
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
   assert.equal(parseReleaseConfig(release ?? "").vault.rules?.csvDelay, 1_008)
   assert.equal(parseStatusConfig(status ?? "").limits.silent, 360)
@@ -71,8 +73,10 @@ test("a deposit names its module, network and terms", () => {
     { vault: { ...vault, codeHash: "01" } }, { network: "" },
     // Without the module's CSV delay the bitcoin would go into an output that the vault does not take.
     ...[undefined, 0, 65_536].map((csvDelay) => ({ vault: { ...vault, rules: { ...vault.rules, csvDelay } } })),
+    ...[{ room: undefined }, { fee: -1 }].map((part) => ({ vault: { ...vault, rules: { ...vault.rules, ...part } } })),
     ...[
-      { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { refundKey: deposit.cooperativeKey }, { txid: "cc" }, { authorize: "yes" },
+      { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { sats: undefined }, { recipient: "42" }, { refundKey: deposit.cooperativeKey },
+      { txid: "cc" }, { authorize: "yes" },
     ].map((part) => ({ deposit: { ...deposit, ...part } })),
   ]) {
     assert.throws(() => parseDepositConfig(JSON.stringify({ ...DEPOSIT, ...change })), ConfigError, JSON.stringify(change))
@@ -92,14 +96,14 @@ test("a release names what the parties have agreed on, and needs no key", () => 
     { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { from: -1 }, { intervalMs: 0 },
     ...[{ codeHash: "01" }, { rules: { depth: 0, csvDelay: 1_008 } }, { rules: { depth: 144, csvDelay: 65_536 } }]
       .map((part) => ({ vault: { ...config.vault, ...part } })),
-    ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { txid: undefined }]
+    ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { recipient: "42" }, { txid: undefined }]
       .map((part) => ({ deposit: { ...config.deposit, ...part } })),
   ]) {
     assert.throws(() => parseReleaseConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }
 })
 
-const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144 }
+const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 1_500 }
 
 test("a status needs limits, and no key", () => {
   const { contract, codeHash } = DEPOSIT.vault
@@ -110,7 +114,8 @@ test("a status needs limits, and no key", () => {
   assert.deepEqual(parseStatusConfig(JSON.stringify(config)), config)
   for (const change of [
     { zenon: undefined }, { bitcoin: undefined }, { repository: "" }, { limits: undefined }, { limits: { ...LIMITS, behind: -1 } },
-    { limits: { ...LIMITS, storage: undefined } }, { txid: "cc" }, { vault: { ...config.vault, codeHash: "01" } },
+    { limits: { ...LIMITS, storage: undefined } }, { limits: { ...LIMITS, room: -1 } }, { txid: "cc" },
+    { vault: { ...config.vault, codeHash: "01" } },
   ]) {
     assert.throws(() => parseStatusConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }

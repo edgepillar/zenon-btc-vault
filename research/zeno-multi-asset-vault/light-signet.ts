@@ -30,8 +30,8 @@ delete process.env.LANE_A_SIGNET_FUNDING
 const pays = process.env.LIGHT_SIGNET_WAY === "payout"
 
 const RULES = {
-  relayer: { depth: 9, patience: 120, steps: 4 },
-  deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 12 },
+  relayer: { depth: 9, patience: 120, steps: 4, room: 200 },
+  deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 12, room: 200, fee: 100_000_000 },
   refund: { kept: KEPT, settled: { depth: 4, delay: 60 } },
   release: { depth: 2, csvDelay: 12 },
 }
@@ -40,9 +40,11 @@ const PAYOUT_BLOCKS = 3
 // Sats for a virtual byte, more than for the payment, since the payout has to confirm before a refund could.
 const PAYOUT_FEERATE = "0.4"
 const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, lost: 180, storageAlert: 16_384, gasPerDay: 500_000_000 }
-const STORAGE = 131_072n
+const STORAGE = 196_608n
+// Seven ZNN for whatever bitcoin the pilot's coins can spare.
+const DEPOSIT = 700_000_000
 
-interface Terms { amount: number; recipient: string; refundKey: string; cooperativeKey: string }
+interface Terms { sats: number; recipient: string; refundKey: string; cooperativeKey: string }
 
 async function lightSignet(ctx: Ctx) {
   const [node] = nodes
@@ -52,7 +54,7 @@ async function lightSignet(ctx: Ctx) {
     artifact, work, repo, storage: STORAGE, rules: RULES, relayer: { ...RELAYER, bitcoin: nodes },
     owner: { intervalMs: 30_000, from, bitcoin: node },
   })
-  const { contract, peek, startRelayer, runDeposit, runRelease, paidBack } = vault
+  const { contract, peek, roomFor, startRelayer, runDeposit, runRelease, paidBack } = vault
   const bitcoin = async <T>(command: string, ...args: string[]) => await python<T>(repo, [
     "tests.signet_light_vault", command, "--rpc-port", String(node.rpcPort), "--cookie", node.cookie, "--contract", contract, ...args,
   ], { ...environment, LANE_A_SIGNET_FUNDING: funding })
@@ -74,30 +76,31 @@ async function lightSignet(ctx: Ctx) {
     await waitFor("the client to be level with the node", 60 * 60_000, async () =>
       (await peek())?.tip === await bitcoinRpc<number>(node, "getblockcount") ? true : undefined)
 
+    await roomFor(RULES.deposit.room)
+
     const terms = await bitcoin<Terms>("terms")
-    const deposit = { asset: "ZNN", ...terms } as const
+    const deposit = { asset: "ZNN", amount: DEPOSIT, ...terms } as const
     const asked = await runDeposit("payment.json", deposit)
     assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
     const { txid } = await bitcoin<{ txid: string }>("pay", JSON.stringify(asked.payment?.outputs))
     // Whoever finds this file and has the key can bring the bitcoin back.
     await writeFile(join(work, "light-signet-paid.json"), JSON.stringify({ contract, txid }))
-    console.log("LIGHT_SIGNET_PAID", JSON.stringify({ contract, txid, amount: terms.amount }))
+    console.log("LIGHT_SIGNET_PAID", JSON.stringify({ contract, txid, sats: terms.sats }))
     const handedOver = await runDeposit("deposit.json", { ...deposit, txid, authorize: true })
     assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "authorize", "authorized"]])
-    const amount = BigInt(terms.amount)
     const funded = await heightOf(txid)
 
     // The refund key takes the bitcoin back as soon as it can.
     const refunded = async () => {
-      let refund: { txid: string; sent: boolean; amount: number }
+      let refund: { txid: string; sent: boolean; sats: number }
       for (;;) {
-        refund = await bitcoin("refund", txid, String(terms.amount))
+        refund = await bitcoin("refund", txid, String(terms.sats))
         if (refund.sent) break
         await sleep(60_000)
       }
       console.log("LIGHT_SIGNET_REFUND", JSON.stringify(refund))
-      const back = await paidBack({ txid, refunds: [refund.txid] }, amount)
-      return { refund: { txid: refund.txid, sats: refund.amount, height: await heightOf(refund.txid), ...back } }
+      const back = await paidBack({ txid, refunds: [refund.txid] }, BigInt(DEPOSIT))
+      return { refund: { txid: refund.txid, sats: refund.sats, height: await heightOf(refund.txid), ...back } }
     }
     // The recipient is the pilot's own address, to which the cooperative key can pay at any time.
     const paidOut = async () => {
@@ -117,8 +120,8 @@ async function lightSignet(ctx: Ctx) {
     const alerts = (await vault.alerts()).map(({ state, key }) => `${state} ${key}`)
     const receipt = await vault.receipt()
     await saveReceipt(join(work, "light-vault-signet.json"), "LIGHT_VAULT_SIGNET", {
-      schema: "zenon-btc-vault/light-vault-signet/v1", bitcoinCore: await bitcoinVersion(node), firstRoot: began.root,
-      funding: { txid, sats: terms.amount, height: funded },
+      schema: "zenon-btc-vault/light-vault-signet/v2", bitcoinCore: await bitcoinVersion(node), firstRoot: began.root,
+      funding: { txid, sats: terms.sats, height: funded },
       ...end,
       blocks,
       alerts, ...receipt,

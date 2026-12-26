@@ -9,6 +9,9 @@ when it last ran its clock. `decide` compares that with the relayer's Bitcoin no
 - `follow`: the node's chain goes on from the client's tip. `relay` hands over as many blocks as the root passes in one
   input, once there are so many. Fewer go once the client's clock would otherwise stand;
 - `tick`: no block came for so long that the client's clock would stand;
+- `fill`: the contract has less room for blocks to come than it keeps. `fill` gives it more, out of the storage quota
+  that is left. Without that room the vault takes no deposit, and once it is used up, a quota that somebody has used up
+  could keep the public chain out;
 - `wait`: nothing needs a call before the Momentum `wake_at`, unless a block comes;
 - `behind`: the client's best chain is not the node's, and the node's has no more work. A tick keeps the clock running
   meanwhile;
@@ -51,6 +54,9 @@ from vault_evidence.spv_relayer import block_work
 
 HEAD = b"head"
 PLACE_SIZE, BLOCK_SIZE, PART_SIZE = 120, 144, 20
+# What a block alone at its height takes of the storage quota, how much one `fill` adds to the room for more of them,
+# and what it may need besides.
+LEVEL, FILL, BESIDE = 64 + BLOCK_SIZE, 4_096, 512
 # What `deep_for` answers for a block up to the root.
 FINAL = "final"
 
@@ -88,10 +94,18 @@ class Rules:
     # How many blocks have to wait before an input goes out for them alone. By default as many as the root passes in
     # one, which costs the least gas for a block. Where another account keeps the clock running, fewer would never go.
     least: int | None = None
+    # For how many blocks to come the contract has to have room before it takes a deposit. It keeps a quarter more.
+    room: int = 0
 
     def __post_init__(self):
         require(0 < self.steps <= self.most and 0 <= self.margin < self.patience, "Expected rules that fit each other")
         require(self.least is None or 0 < self.least <= self.most, "Expected a number of blocks that one input takes")
+        require(self.room >= 0, "Expected a number of blocks that the contract has room for")
+
+    @property
+    def most_room(self):
+        """The most bytes of room that the contract keeps."""
+        return LEVEL * self.room + LEVEL * self.room // 4
 
 
 @dataclass(frozen=True)
@@ -114,12 +128,14 @@ class Client:
     def __init__(self, values):
         self.values = values
         head = self.value(HEAD)
-        require(head is not None and len(head) >= 2 * PLACE_SIZE + 16, "The vault holds no light client yet")
+        require(head is not None and len(head) >= 2 * PLACE_SIZE + 20, "The vault holds no light client yet")
         self.root, self.tip = Place.read(head), Place.read(head, PLACE_SIZE)
         self.root_bits = unpack_from(">I", head, 36)[0]
         self.clock, self.last = unpack_from(">QQ", head, 2 * PLACE_SIZE)
+        # The bytes that the contract keeps free for blocks to come.
+        self.room = unpack_from(">I", head, len(head) - 4)[0]
         # The best chain from the root up, in parts that each lie in one line: (from, line, since).
-        rest = head[2 * PLACE_SIZE + 16:]
+        rest = head[2 * PLACE_SIZE + 16:-4]
         self.parts = [(unpack_from(">I", rest, at)[0], unpack_from(">II", rest, at + 4),
                        unpack_from(">Q", rest, at + 12)[0]) for at in range(0, len(rest), PART_SIZE)]
 
@@ -202,6 +218,8 @@ class Action:
 
     @property
     def method(self):
+        if self.kind == "fill":
+            return "fill"
         if self.ticks or self.kind == "tick":
             return "tick"
         return "relay" if self.kind in ("answer", "follow") else None
@@ -242,12 +260,13 @@ def shared(client, node):
     return place
 
 
-def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
+def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=None, filling=0):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
     `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
-    Momentum of the last call. `cap` bounds the blocks of a piece after one has needed more gas than an input has. At 0
+    Momentum of the last call that kept its clock running. `cap` bounds the blocks of a piece after one has needed more gas than an input has. At 0
     a tick goes first, since the root's steps in an input come before its blocks. With a cap no block waits for others,
-    so that the root has few steps to make in its input."""
+    so that the root has few steps to make in its input. `spare` is the vault's storage quota left, where its domain
+    keeps one, and `filling` counts the calls of `fill` that the client does not show yet."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -281,7 +300,12 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
     if momentum >= due:
         if waiting:
             return piece("follow", most, "The client's clock would stand")
+    if momentum >= due:
         return Action("tick", "The client's clock would stand")
+    # The room takes nothing that the blocks may need.
+    if (client.room + (filling + 1) * FILL <= rules.most_room and
+            (spare is None or spare >= (filling + 1) * FILL + BESIDE)):
+        return Action("fill", f"The vault has room for {client.room // LEVEL} blocks to come")
     return Action("wait", f"{waiting} blocks wait", wake_at=due)
 
 
@@ -406,6 +430,11 @@ def main():
     deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
     deciding.add_argument("--cap", type=int,
                           help="the most blocks of a piece after one needed too much gas, 0 for a tick first")
+    deciding.add_argument("--room", type=int, default=0,
+                          help="for how many blocks to come the contract has to have room")
+    deciding.add_argument("--spare", type=int, help="the vault's storage quota left, in bytes")
+    deciding.add_argument("--filling", type=int, default=0,
+                          help="how many calls of `fill` the client does not show yet")
     deciding.add_argument("--lag-alert", type=int, default=3, help="how many blocks behind the followed node are worth "
                           "an alert")
     proving = commands.add_parser("prove", help="the evidence for a transaction, from the first node")
@@ -427,7 +456,7 @@ def main():
     asked = json.load(sys.stdin)
     values = {bytes.fromhex(key): None if value is None else bytes.fromhex(value)
               for key, value in asked["values"].items()}
-    rules = Rules(args.depth, args.patience, args.steps, args.most, args.margin, args.least)
+    rules = Rules(args.depth, args.patience, args.steps, args.most, args.margin, args.least, args.room)
     sent = None if args.sent is None else (int(args.sent[0]), bytes.fromhex(args.sent[1]))
     # Which node the decision follows, and what is wrong with the others.
     chosen = {"node": None, "alerts": []}
@@ -439,7 +468,8 @@ def main():
             views = look_all(rpcs, client.root)
             number, alerts = choose(views, args.lag_alert)
             chosen = {"node": number, "alerts": [{"key": key, "message": text} for key, text in alerts.items()]}
-            action = decide(client, views[number - 1].node, rules, asked["momentum"], sent, args.last, args.cap)
+            action = decide(client, views[number - 1].node, rules, asked["momentum"], sent, args.last, args.cap,
+                            args.spare, args.filling)
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex(), **chosen}))
         return

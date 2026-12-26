@@ -25,6 +25,17 @@ pub const REFUND: Settled = FUNDING;
 /// The depositor can take the bitcoin back a week after its funding. The deposit
 /// takes about 180 of these blocks, and the payout has to confirm in the others.
 pub const CSV_DELAY: u16 = 1_008;
+/// For how many blocks the contract keeps room besides those that it has. All
+/// miners together find some 1,008 in a week in which Settlement may be closed, and
+/// one with 45 percent of the hashrate can have kept back some 470 that leave the
+/// chain above the root.
+pub const ROOM: u32 = 1_500;
+/// What a deposit in each asset pays for the storage of its record, 260 bytes, in
+/// the asset's smallest unit. Without it anyone could use up the storage quota with
+/// small deposits that come back. A deployment sets it at least at its
+/// domain's price for as many bytes.
+pub const FEE_ZNN: u64 = 100_000_000;
+pub const FEE_QSR: u64 = 1_000_000_000;
 /// Block 689,300, 172 blocks before the difficulty fell by 27.9 percent. The
 /// headers prove no work below them, so it counts from one.
 pub const ROOT: [u8; 80] = [

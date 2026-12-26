@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from regtest import RegtestError
+from tests.light_records import record as written
 from tests.test_light_owner import FUNDING_TX, KEYS, PAID, TERMS, record
 from vault_evidence import light_release
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED
@@ -68,7 +69,8 @@ class ReleaseTests(unittest.TestCase):
         wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])
         self.assertEqual(step(Node(101, wrong)).step, "refused")
         held = record(AUTHORIZED)
-        for change in ({"depositor": b"\x99" * 20}, {"payout": 49_999}, {"recipient": b"\x34" * 32},
+        for change in ({"depositor": b"\x99" * 20}, {"sats": 49_999}, {"amount": 701}, {"asset": b"\x23" * 10},
+                       {"recipient": b"\x34" * 32},
                        {"refund_key": KEYS[1]}):
             self.assertEqual(step(Node(101), replace(held, **change)).step, "refused", change)
 
@@ -77,14 +79,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(step(Node(101), record(REFUNDED)).step, "over")
 
     def test_reads_what_it_is_asked_from_json(self):
-        held = record(AUTHORIZED)
-        kept = (held.depositor + held.asset + held.payout.to_bytes(8, "big") + held.recipient + held.refund_key
-                + bytes([held.state]) + (9).to_bytes(8, "big"))
+        kept = written(TERMS, AUTHORIZED)
         asked = {
             "record": kept.hex(), "txid": FUNDING_TX[::-1].hex(), "from": 90, "blocks": 2,
             "terms": {
                 "chain": TERMS.chain.hex(), "contract": TERMS.contract.hex(), "owner": TERMS.owner.hex(),
-                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "recipient": TERMS.recipient.hex(),
+                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "sats": TERMS.sats,
+                "recipient": TERMS.recipient.hex(),
                 "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
 
         def answer(node, **more):
@@ -99,7 +100,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((found["step"], found["method"], found["before"]), ("release", None, 106))
         script = f"5120{TERMS.recipient.hex()}"
         self.assertEqual(found["payout"], {
-            "txid": FUNDING_TX[::-1].hex(), "vout": 0, "height": 100, "sats": TERMS.amount, "script": script,
+            "txid": FUNDING_TX[::-1].hex(), "vout": 0, "height": 100, "sats": TERMS.sats, "script": script,
             "address": f"address of {script}"})
         self.assertEqual((answer(Node(101), record=None)["step"], answer(Node(104))["payout"]), ("wait", None))
         # With mainnet's rules the refund's output is another one, and so are the terms that the payment commits to.

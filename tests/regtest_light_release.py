@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 from regtest import require, start_regtest
 from tests import light_wallets, regtest_vault_spv_core as core
+from tests.light_records import record
 from vault_evidence.light_owner import AUTHORIZED, REGISTERED, agreed
 from vault_evidence.spv_deposit import payment
 
@@ -29,17 +30,15 @@ class Signer:
         self.rpc = rpc
         self.terms = {
             "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
-            "asset": core.ZNN.hex(), "amount": core.VAULT_SATS, "recipient": core.RECIPIENT.hex(),
-            "refundKey": refund_key, "cooperativeKey": cooperative_key}
+            "asset": core.ZNN.hex(), "amount": 700_000_000, "sats": core.VAULT_SATS,
+            "recipient": core.RECIPIENT.hex(), "refundKey": refund_key, "cooperativeKey": cooperative_key}
 
     def decides(self, expected, txid, state, blocks=2):
-        record = None if state is None else (
-            core.DEPOSITOR + core.ZNN[-10:] + core.VAULT_SATS.to_bytes(8, "big") + core.RECIPIENT
-            + bytes.fromhex(self.terms["refundKey"]) + bytes([state]) + (9).to_bytes(8, "big")).hex()
+        kept = None if state is None else record(agreed(self.terms, core.CSV_DELAY), state).hex()
         answer = json.loads(subprocess.run(
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
-            input=json.dumps({"record": record, "terms": self.terms, "txid": txid, "blocks": blocks})).stdout)
+            input=json.dumps({"record": kept, "terms": self.terms, "txid": txid, "blocks": blocks})).stdout)
         require(answer["step"] == expected, f"Expected {expected}, not {answer['step']}: {answer['reason']}")
         return answer
 
@@ -81,6 +80,9 @@ def run(rpc, files):
     # Core refuses a refund until the decision's last block has passed.
     vault = core.Vault()
     signer = Signer(rpc, vault.refund_key.hex(), core.xonly(vault.internal).hex())
+    # The fixture's own commitment is that of the other vault.
+    commitment = agreed(signer.terms, core.CSV_DELAY).commitment
+    vault.commitment = lambda: commitment
     address = rpc.call("decodescript", core.MINER_SCRIPT.hex())["address"]
     funding = vault.funding(core.coinbase_txid(rpc, rpc.call("getblockhash", 4)))
     refund = vault.refund(funding).serialize().hex()

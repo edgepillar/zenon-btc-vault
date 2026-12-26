@@ -26,8 +26,10 @@ export interface LightDepositConfig extends LightOwnerConfig {
   network: string
   deposit: {
     asset: "ZNN" | "QSR"
-    // In the asset's smallest unit, and in satoshis: the vault takes one unit for each satoshi.
+    // The deposit, which comes back with the bitcoin's refund, in the asset's smallest unit. The vault's fee goes along.
     amount: number
+    // The bitcoin in the output, in satoshis. Owner and recipient agree on how much deposit stands for it.
+    sats: number
     // The payout's Taproot program, the key that takes the bitcoin back, and the key of its cooperative release, all
     // x-only and in hex.
     recipient: string
@@ -47,6 +49,8 @@ interface Step extends LightStep {
 }
 
 const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
+// The regtest fixture's fees, in contract-light-client/src/regtest.rs.
+export const FEES = { ZNN: 100_000_000, QSR: 1_000_000_000 }
 
 function fail(message: string): never {
   throw new ConfigError(`The deposit's configuration ${message}`)
@@ -59,12 +63,14 @@ export function parseDepositConfig(text: string): LightDepositConfig {
   checkLightOwner(config, fail)
   const { vault: { codeHash, rules }, deposit } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
-  if (rules !== undefined && !(isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff)) {
-    fail("needs the module's CSV delay beside its other rules, from 1 to 65,535 blocks")
+  if (rules !== undefined && !(isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff && isInteger(rules.room, 0) &&
+    isInteger(rules.fee, 0))) {
+    fail("needs the module's CSV delay, from 1 to 65,535 blocks, its room and its fee beside its other rules")
   }
   if (!isText(config.network)) fail("needs the name of the domain's network")
-  if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 330)) {
-    fail("needs the deposit's asset, ZNN or QSR, and its amount, at least 330 satoshis")
+  if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 1) ||
+    !isInteger(deposit.sats, 330)) {
+    fail("needs the deposit's asset, ZNN or QSR, its amount, and the bitcoin in at least 330 satoshis")
   }
   if (![deposit.recipient, deposit.refundKey, deposit.cooperativeKey].every(isHash) || deposit.refundKey === deposit.cooperativeKey) {
     fail("needs the payout's recipient, the refund key and another cooperative key")
@@ -78,13 +84,14 @@ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 async function main(configPath: string): Promise<void> {
   const { config, key, client } = await open(configPath, parseDepositConfig)
-  const { vault: { contract, codeHash }, deposit } = config
+  const { vault: { contract, codeHash, rules }, deposit } = config
   const chain = await checkModule(client, config.network, contract, codeHash)
   const token = TOKENS[deposit.asset]
   const asset = settlement.assetIdFromZts(token)
   const terms = {
     chain, contract, owner: hex(key.address.getBytes()), asset: asset.toString(),
-    amount: deposit.amount, recipient: deposit.recipient, refundKey: deposit.refundKey, cooperativeKey: deposit.cooperativeKey,
+    amount: deposit.amount, sats: deposit.sats, recipient: deposit.recipient, refundKey: deposit.refundKey,
+    cooperativeKey: deposit.cooperativeKey,
   }
   const txid = deposit.txid ?? null
   console.log("LIGHT_DEPOSIT_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid }))
@@ -97,14 +104,15 @@ async function main(configPath: string): Promise<void> {
     submit: async (step) => {
       const told = (record: object) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
       const evidence = Buffer.from(step.evidence ?? "", "hex")
-      const amount = BigInt(deposit.amount)
+      const sats = BigInt(deposit.sats)
       const [recipient, outputKey, refundKey] = [deposit.recipient, step.outputKey, deposit.refundKey]
         .map((value) => Buffer.from(value, "hex"))
       if (step.method === "authorize") {
-        await client.call("authorize", [reversed(txid ?? ""), 0n, asset.getBytes(), amount, recipient], 0, told)
+        await client.call("authorize", [reversed(txid ?? ""), 0n, asset.getBytes(), sats, recipient], 0, told)
         return
       }
-      const args = [0n, key.address.toString(), recipient, outputKey, refundKey, evidence]
+      const amount = BigInt(deposit.amount) + BigInt(rules?.fee ?? FEES[deposit.asset])
+      const args = [0n, sats, key.address.toString(), recipient, outputKey, refundKey, evidence]
       await client.call(step.method ?? "", args, evidence.length, told, { token, amount })
     },
     log: ({ step, reason }) => console.log("LIGHT_DEPOSIT_STEP", JSON.stringify({ step, reason })),

@@ -29,10 +29,12 @@ export interface ClientRules {
   depth: number
   patience: number
   steps: number
+  // For how many blocks to come the contract has to have room before it takes a deposit.
+  room: number
 }
 
 // Regtest's, in contract-light-client/src/regtest.rs.
-export const REGTEST_CLIENT: Readonly<ClientRules> = { depth: 20, patience: 10, steps: 4 }
+export const REGTEST_CLIENT: Readonly<ClientRules> = { depth: 20, patience: 10, steps: 4, room: 96 }
 
 export interface LightServiceConfig {
   zenon: ZenonConfig
@@ -71,8 +73,8 @@ export function parseLightConfig(text: string): LightServiceConfig {
   checkCommon(config, fail)
   const { rules = REGTEST_CLIENT } = config.vault
   if (typeof rules !== "object" || rules === null || !isInteger(rules.depth, 1) || !isInteger(rules.patience, 2) ||
-    !isInteger(rules.steps, 1) || rules.steps > 8) {
-    fail("needs the client's depth, its patience of at least 2 Momentums and its steps, at most 8")
+    !isInteger(rules.steps, 1) || rules.steps > 8 || !isInteger(rules.room, 0)) {
+    fail("needs the client's depth, its patience of at least 2 Momentums, its steps, at most 8, and its room in blocks")
   }
   if (!Array.isArray(config.bitcoin) || config.bitcoin.length === 0) fail("needs one or more Bitcoin nodes")
   for (const node of config.bitcoin) checkNode(node, fail)
@@ -200,7 +202,7 @@ async function service(configPath: string): Promise<void> {
         ...(closed === undefined || closed.short ? {} : { closed }),
       }
     },
-    decide: async (values, momentum, last, sent, cap) => {
+    decide: async (values, momentum, { last, sent, cap, filling, spare }) => {
       const nodes = chosen === undefined ? config.bitcoin : [chosen.node]
       const answer = await python<(LightDecision | { missing: string }) & { node: number | null; alerts: NodeAlert[] }>(
         config.repository, [
@@ -208,7 +210,8 @@ async function service(configPath: string): Promise<void> {
           "decide", "--depth", String(rules.depth), "--patience", String(rules.patience), "--steps", String(rules.steps),
           "--margin", String(config.margin), "--last", String(last), "--lag-alert", String(config.lagAlert),
           ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
-          ...(cap === undefined ? [] : ["--cap", String(cap)]),
+          "--room", String(rules.room), "--filling", String(filling),
+          ...(cap === undefined ? [] : ["--cap", String(cap)]), ...(spare === undefined ? [] : ["--spare", String(spare)]),
         ], JSON.stringify({ momentum: Number(momentum), values }))
       if (chosen === undefined && answer.node !== null) chosen = { node: nodes[answer.node - 1], alerts: answer.alerts }
       return "missing" in answer ? { missing: answer.missing } : { ...answer, alerts: chosen?.alerts ?? [] }
@@ -216,7 +219,7 @@ async function service(configPath: string): Promise<void> {
     submit: async ({ method, height, parent, records }) => {
       if (method === null) throw new Error("No call to send")
       const headers = Buffer.from(records, "hex")
-      const args = method === "tick" ? [] : [BigInt(height ?? 0), Buffer.from(parent ?? "", "hex"), headers]
+      const args = method !== "relay" ? [] : [BigInt(height ?? 0), Buffer.from(parent ?? "", "hex"), headers]
       const { record } = await client.send(method, args, headers.length, (made) =>
         console.log("LIGHT_RELAYER_CALL", JSON.stringify(made)))
       return { gas: record.then(({ gasUsed }) => gasUsed) }

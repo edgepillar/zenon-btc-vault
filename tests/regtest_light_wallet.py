@@ -22,11 +22,12 @@ import time
 
 from regtest import RegtestError, require, start_regtest
 from tests import regtest_vault_spv_core as core
+from tests.light_records import record
 from tests.light_wallets import Party
 from vault_evidence.light_owner import AUTHORIZED, Node, agreed
 from vault_evidence.spv_deposit import payment
 
-SATS, BLOCKS = 1_250_000, 2
+DEPOSIT, SATS, BLOCKS = 700_000_000, 1_250_000, 2
 
 
 class Deposit:
@@ -45,8 +46,8 @@ class Deposit:
         require(all(each == found[0] for each in found), "The wallets found different outputs")
         self.terms = {
             "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
-            "asset": core.ZNN.hex(), "amount": SATS, "recipient": recipient, "refundKey": found[0]["refundKey"],
-            "cooperativeKey": found[0]["cooperativeKey"]}
+            "asset": core.ZNN.hex(), "amount": DEPOSIT, "sats": SATS, "recipient": recipient,
+            "refundKey": found[0]["refundKey"], "cooperativeKey": found[0]["cooperativeKey"]}
         asked = payment(rpc, agreed(self.terms, core.CSV_DELAY))
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
         if payer is not None:
@@ -67,12 +68,11 @@ class Deposit:
 
     def decision(self):
         """What the signer's decision says once the vault holds the authorized deposit."""
-        record = (core.DEPOSITOR + core.ZNN[-10:] + SATS.to_bytes(8, "big") + bytes.fromhex(
-            self.terms["recipient"] + self.terms["refundKey"]) + bytes([AUTHORIZED]) + (9).to_bytes(8, "big")).hex()
+        kept = record(agreed(self.terms, core.CSV_DELAY), AUTHORIZED).hex()
         answer = json.loads(subprocess.run(
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
-            input=json.dumps({"record": record, "terms": self.terms, "txid": self.txid, "blocks": BLOCKS})).stdout)
+            input=json.dumps({"record": kept, "terms": self.terms, "txid": self.txid, "blocks": BLOCKS})).stdout)
         if answer["payout"] is not None:
             # As the program prints it.
             self.file.write_text(json.dumps({**answer["payout"], "before": answer["before"]}))

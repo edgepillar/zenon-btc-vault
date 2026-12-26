@@ -51,8 +51,8 @@ WITNESS_STEPS = ("record", "replace")
 class Fixture(dict):
     """The probe's fixture: its values, the first blocks, and two refunds of the same deposit."""
 
-    def __init__(self):
-        super().__init__(line.split(" ", 1) for line in FIXTURE.read_text(encoding="utf-8").splitlines() if " " in line)
+    def __init__(self, path=FIXTURE):
+        super().__init__(line.split(" ", 1) for line in path.read_text(encoding="utf-8").splitlines() if " " in line)
         records, _ = self.parts("record")
         self.blocks = [GENESIS]
         for record in records[:8]:
@@ -145,6 +145,8 @@ class Vault:
     `start` is the time of Momentum zero."""
 
     module = "multi_asset_vault_spv"
+    # The storage quota that it starts with, in bytes.
+    storage = 16_384
 
     def __init__(self, program, directory, first=0, start=CLOCK, reach=REGTEST.most):
         self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -158,7 +160,7 @@ class Vault:
         for _ in range(DEPLOY_INPUT - 1):
             self.send("call", OWNER, payload="", momentum=self.clock())
         self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
-        self.send("buyStorage", OWNER, bytes=16_384)
+        self.send("buyStorage", OWNER, bytes=self.storage)
 
     def expect(self, fixture):
         """The deposit's output."""

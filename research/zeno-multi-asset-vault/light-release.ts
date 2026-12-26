@@ -39,6 +39,7 @@ export interface LightReleaseConfig extends PlaceConfig {
     owner: string
     asset: "ZNN" | "QSR"
     amount: number
+    sats: number
     recipient: string
     refundKey: string
     cooperativeKey: string
@@ -82,8 +83,9 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
     fail("needs the depth of a payment and the CSV delay as the module has them")
   }
   if (!isText(config.network)) fail("needs the name of the domain's network")
-  if (!deposit || !/^z1[0-9a-z]{38}$/.test(deposit.owner) || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 330)) {
-    fail("needs the depositor's address, the deposit's asset, ZNN or QSR, and its amount, at least 330 satoshis")
+  if (!deposit || !/^z1[0-9a-z]{38}$/.test(deposit.owner) || !Object.hasOwn(TOKENS, deposit.asset) ||
+    !isInteger(deposit.amount, 1) || !isInteger(deposit.sats, 330)) {
+    fail("needs the depositor's address, the deposit's asset, ZNN or QSR, its amount, and the bitcoin in at least 330 satoshis")
   }
   if (![deposit.recipient, deposit.refundKey, deposit.cooperativeKey, deposit.txid].every(isHash)) {
     fail("needs the payout's recipient, both keys and the payment's txid")
@@ -99,10 +101,11 @@ async function main(configPath: string): Promise<void> {
   const { zenon, vault: { contract, codeHash, rules }, deposit, bitcoin: { rpcPort, cookie } } = config
   const client = await VaultClient.connect({ zenon, contract, iface })
   const chain = await checkModule(client, config.network, contract, codeHash)
-  const { txid, asset, amount, recipient, refundKey, cooperativeKey } = deposit
+  const { txid, asset, amount, sats, recipient, refundKey, cooperativeKey } = deposit
   const owner = Buffer.from(Address.parse(deposit.owner).getBytes()).toString("hex")
   const terms = {
-    chain, contract, owner, asset: settlement.assetIdFromZts(TOKENS[asset]).toString(), amount, recipient, refundKey, cooperativeKey,
+    chain, contract, owner, asset: settlement.assetIdFromZts(TOKENS[asset]).toString(), amount, sats, recipient, refundKey,
+    cooperativeKey,
   }
   const key = `0x${recordKey(txid)}`
   console.log("LIGHT_RELEASE_STARTED", JSON.stringify({ contract, txid }))

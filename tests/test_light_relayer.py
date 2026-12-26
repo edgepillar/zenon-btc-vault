@@ -13,7 +13,7 @@ from unittest.mock import patch
 from regtest import RegtestError
 from tests.test_spv_evidence import CORE_CHAIN, MAIN
 from vault_evidence import light_relayer
-from vault_evidence.light_relayer import FINAL, Client, Missing, Rules, decide, level_key, shared
+from vault_evidence.light_relayer import FILL, FINAL, Client, Missing, Rules, decide, level_key, shared
 from vault_evidence.spv_evidence import Chain, Header, compact, tx_proof, witness_proof
 
 RAW = [bytes.fromhex(line.split(" ", 1)[1]) for line in CORE_CHAIN.read_text(encoding="ascii").splitlines()
@@ -61,9 +61,9 @@ def place(node, height):
     return node.hash(height) + pack(">I", height) + bits + bytes(8) + work(node, height).to_bytes(32, "big") + bytes(40)
 
 
-def storage(best, *others, root=0, last=0):
+def storage(best, *others, root=0, last=0, room=0):
     """What a client with these chains stores."""
-    values = {b"head": place(best, root) + place(best, best.height) + pack(">QQ", 0, last)}
+    values = {b"head": place(best, root) + place(best, best.height) + pack(">QQI", 0, last, room)}
     for chain in (best, *others):
         for height in range(root + 1, chain.height + 1):
             level, record = values.get(level_key(height), b""), place(chain, height) + bytes(24)
@@ -72,13 +72,14 @@ def storage(best, *others, root=0, last=0):
     return values
 
 
-def learned(best, other, fork, clock):
+def learned(best, other, fork, clock, room=0):
     """What a client stores that learned of block `h` of `best` at the clock's time 10·h, and then of `other`, which
     leaves it after block `fork`, at 10·h + 5. The best chain is the one with more work."""
     if work(other, other.height) > work(best, best.height):
         best, other = other, best
     line, side = pack(">II", 0, 0), pack(">II", fork + 1, 0 if fork + 1 > best.height else 1)
     head = place(best, 0) + place(best, best.height) + pack(">QQ", clock, 0) + pack(">I", 0) + line + pack(">Q", 0)
+    head += pack(">I", room)
     values = {}
     for chain, own, at in ((best, line, 0), (other, side, 5)):
         for height in range(1, chain.height + 1):
@@ -99,6 +100,28 @@ def asked(values, node, rules=RULES, momentum=0, sent=None):
         except Missing as missing:
             assert missing.key not in given
             given[missing.key] = values.get(missing.key)
+
+
+class RoomTests(unittest.TestCase):
+    def test_it_makes_room_for_blocks_to_come_while_none_waits(self):
+        rules, chain = Rules(depth=20, patience=10, steps=4, room=96), grow(GENESIS, 30)
+        most = 208 * 96 * 5 // 4
+
+        def kind(room, node=chain, momentum=5, **more):
+            return decide(Client(storage(chain, room=room)), node, rules, momentum, **more).kind
+
+        self.assertEqual((kind(0), kind(most - FILL), kind(most - FILL + 1)), ("fill", "fill", "wait"))
+        # Blocks and the client's clock go first.
+        self.assertEqual((kind(0, momentum=50), kind(most, momentum=50)), ("tick", "tick"))
+        self.assertEqual(kind(0, node=grow(chain, 4)), "follow")
+        # The calls on their way count, and it leaves the storage quota that others need.
+        self.assertEqual((kind(most - 2 * FILL, filling=1), kind(most - 2 * FILL, filling=2)), ("fill", "wait"))
+        self.assertEqual([kind(0, spare=spare) for spare in (FILL + 512, FILL + 511)], ["fill", "wait"])
+        self.assertEqual([kind(0, spare=2 * FILL + 512, filling=calls) for calls in (1, 2)], ["fill", "wait"])
+        action = decide(Client(storage(chain)), chain, rules, 5)
+        self.assertEqual((action.method, action.arguments), ("fill", b""))
+        # A vault without such a rule asks for none.
+        self.assertEqual(decide(Client(storage(chain)), chain, RULES, 5).kind, "wait")
 
 
 class DecisionTests(unittest.TestCase):
@@ -314,7 +337,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((client.deep_for(25, 2), client.deep_for(20, 4)), (400 - 260, 400 - 230))
         # Blocks that the client had before their chain took the lead count from then on: here from 25 on at 330.
         values = learned(chain, GENESIS, 0, 400)
-        values[b"head"] += pack(">I", 25) + pack(">II", 0, 0) + pack(">Q", 330)
+        values[b"head"] = values[b"head"][:-4] + pack(">IIIQI", 25, 0, 0, 330, 0)
         client = Client(values)
         self.assertEqual((client.deep_for(24, 1), client.deep_for(24, 2), client.deep_for(25, 1)),
                          (400 - 240, 400 - 330, 400 - 330))

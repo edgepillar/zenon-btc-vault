@@ -19,13 +19,15 @@ the programs below, and its client has followed the
 | --- | --- | --- |
 | `relay` | Anyone | Hands over a few headers on top of any block that the client knows |
 | `tick` | Anyone | Keeps the client's clock running while no block comes |
-| `register` | Depositor | Takes the attached deposit, with the proof of the Bitcoin output |
+| `fill` | Anyone | Makes [room for blocks to come](#room-for-the-blocks-to-come), out of the storage quota that is left |
+| `register` | Depositor | Takes the attached deposit, less a fee, with the proof of the Bitcoin output |
 | `authorize` | Depositor | Issues the vault's one authorization, for a [payout](#a-payout) of the bitcoin |
 | `coinbase` | Depositor | Takes the coinbase of the refund's block in pieces, before a `refund` whose proof leaves it out |
 | `refund` | Depositor | Pays the deposit back, with the proof of the output's refund and its witness |
 
-The Bitcoin output commits to the contract, the depositor, the deposit and its
-recipient, as in `contract-spv`. A proof starts with the whole headers from the
+The Bitcoin output commits to the contract, the depositor, the deposit, the
+bitcoin and its recipient. The deposit and the bitcoin are two amounts, so the
+parties agree on how much of one stands for the other. A proof starts with the whole headers from the
 transaction's block up to one whose hash the client has. From the client's root
 on that is the block itself. The proof carries the block's coinbase without its
 witness. A coinbase too long for that comes with `coinbase` first, in pieces of
@@ -37,6 +39,31 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
 [mainnet's](src/mainnet.rs), with a real block as the client's root. The feature
 `signet` has [short ones](src/signet.rs) for a test on the public Signet, where
 anybody can forge blocks.
+
+## Room for the blocks to come
+
+A contract holds no more bytes than somebody has bought for it as storage quota,
+and a call that needs more fails. Anyone can use the quota up, for one with
+small deposits that come back. Without a remedy a miner could then show a
+private branch, buying just the bytes that its own calls need, while every call
+with the public chain fails.
+
+So the contract keeps room. What a block takes comes out of the room, and what
+the client drops once its root has passed goes back into it. The runtime counts
+the difference that a call makes, which is then none. The room lies in leaves of
+zeros, and the head says how much there is. `fill` adds 4,096 bytes to it, and
+the relayer calls that while no block waits.
+
+The module's `ROOM` says for how many blocks. With mainnet's rules that is
+1,500. All miners together find some 1,008 blocks in a week in which Settlement
+may be closed, and one with 45 percent of the hashrate can have kept back some
+470 that leave the chain above the client's root. The vault keeps up to a
+quarter more, and takes no deposit while it has less.
+
+A deposit pays a fee for the storage that it takes, and takes all of it at once,
+260 bytes. So using up the quota costs at least what buying it back does, if a
+deployment sets the fee at its domain's price. And no later call of the
+depositor needs more quota: the deposit comes back even when none is left.
 
 ## What has to hold
 
@@ -82,11 +109,20 @@ anybody can forge blocks.
    - Tests: `pieces_go_on_where_the_last_one_ended`,
      `every_cut_reads_the_same_coinbase`, `only_a_whole_coinbase_counts`,
      `a_witness_is_proven_under_the_coinbase_of_its_block`.
+8. **A used-up storage quota keeps neither the public chain out nor a deposit
+   in.** While there is room, no `relay`, `tick`, `authorize`, `coinbase` or
+   `refund` takes more quota than it gives back. The vault takes no deposit
+   without that room, and none without its fee.
+   - Code: `Written::save`, `resize`, `fill`, `register`, `Vault::save`.
+   - Tests: `a_used_up_quota_still_takes_the_public_chain_and_pays_back`,
+     `a_deposit_needs_room_for_the_blocks_to_come`,
+     `the_contract_runs_the_client_in_random_worlds`.
 
 In [random worlds](../../../tests/light_vault_world.py) the loops and the
 decisions of a relayer and of an owner run against the contract, with a miner
 who forges a refund, pauses, a node that lags, a proven state that lies minutes
-behind, and now and then a second relayer. The forger is paid only where, during
+behind, and now and then a second relayer. In a third of them somebody has used
+up the storage quota, but for the room. The forger is paid only where, during
 the contract's whole delay, the public chain never led for longer than the
 relayer needs to answer. That time counts from the end of the last pause, since
 nobody can hand over the blocks that come in one. The owner's calls go out when
@@ -112,7 +148,10 @@ held for the blocks from height 959,144 on
    depositor can take the bitcoin back alone. The deposit takes about 180 of
    them with these rules, and the payout has to confirm in the rest. So it is
    1,008 there, a week. The module does not build with rules that contradict each
-   other, such as a root that settles sooner than a refund.
+   other, such as a root that settles sooner than a refund. `ROOM` says for how
+   many blocks to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a
+   deposit pays for its storage. Set them at least at what 260 bytes of quota
+   cost.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
    [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches
@@ -132,13 +171,16 @@ held for the blocks from height 959,144 on
    million gas on 26 December 2026.
 5. Deploy it with the immutable policy. Its contract ID is part of every
    funding, so nothing moves to another deployment later.
-6. Buy storage quota for it: up to 180 KB for the blocks above the root, some
-   630 KB for each year of kept hashes, and about 200 bytes for each deposit.
-   Keep 210 KB more in reserve. So much do the blocks take that come at once
-   after a week in which Settlement took no calls, and the root needs months to
-   work them off.
+6. Buy storage quota for it: 390 KB for the room, up to 180 KB for the blocks
+   above the root, some 630 KB for each year of kept hashes, and 260 bytes for
+   each deposit. Keep 210 KB more in reserve. So much room do the blocks take
+   that come at once after a week in which Settlement took no calls. The root
+   needs months to work them off, and until the room is filled again the vault
+   takes no deposit.
 7. Start [a relayer](#running-a-relayer) before the first deposit, and better
    two by different people. The first call puts the client into the contract.
+   Once the client is level with the network, the relayer makes the room, in
+   some hundred calls.
 
 ## Running a relayer
 
@@ -155,7 +197,7 @@ mainnet's rules a configuration looks like this:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "depth": 576, "patience": 360, "steps": 4 }
+    "rules": { "depth": 576, "patience": 360, "steps": 4, "room": 1500 }
   },
   "key": {
     "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,
@@ -183,8 +225,11 @@ A usual day takes some 60 million gas, and the day after a week's pause of
 Settlement up to 390 million. Once a budget is spent, the client's clock stands
 for the rest of the day, so it should have room for that. Below `storageAlert`
 bytes of storage quota left it raises the `storage` alert. The client needs
-about 1.7 KB more a day, and 210 KB at once after a week's pause. A call that
-finds none fails, an answer to a branch too. Anyone can buy the vault more.
+about 1.7 KB more a day, and 210 KB at once after a week's pause. They come out
+of the [room](#room-for-the-blocks-to-come), which the relayer fills again from
+the quota that is left. With none left the client still follows the network, but
+the room gets smaller, and below `room` blocks the vault takes no deposit.
+Anyone can buy the vault more.
 
 Each of its calls fits one send, so it costs no ZNN. The longest has about 400
 bytes, for which the account needs some 30 fused QSR at the lowest price of
@@ -205,10 +250,10 @@ An alert is posted once when it begins and once when it ends.
 | `disconnected` | No node's chain holds the client's root | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
 | `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
-| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can |
+| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer sends the blocks again after `lost` Momentums |
-| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has no storage quota left |
+| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has neither room nor storage quota left |
 | `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
@@ -233,9 +278,12 @@ block. A pause of Settlement adds its own length to each wait of the vault.
 wallet has to pay, once the client follows the node's chain and somebody keeps
 it running. With the payment's `txid` in the configuration it waits until the
 client has settled the payment's block, and then registers the deposit.
-`rules.settled` is the module's `FUNDING`, and `csvDelay` its `CSV_DELAY`. With
-another delay the vault does not take the deposit, and the bitcoin comes back
-only after the delay that the owner has named:
+`rules.settled` is the module's `FUNDING`, `csvDelay` its `CSV_DELAY`, `room`
+its `ROOM`, and `fee` what it takes for a deposit in this asset. With another
+delay the vault does not take the deposit, and the bitcoin comes back only after
+the delay that the owner has named. `amount` is the deposit in the asset's
+smallest unit, which comes back in full, and `sats` the bitcoin. The program
+attaches the fee to the deposit:
 
 ```json
 {
@@ -244,7 +292,7 @@ only after the delay that the owner has named:
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 }, "csvDelay": 1008 }
+    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 }, "csvDelay": 1008, "room": 1500, "fee": 100000000 }
   },
   "network": "example",
   "key": {
@@ -254,7 +302,7 @@ only after the delay that the owner has named:
   "repository": "/opt/zenon-btc-vault",
   "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
   "deposit": {
-    "asset": "ZNN", "amount": 1250000,
+    "asset": "ZNN", "amount": 700000000, "sats": 1250000,
     "recipient": "4242424242424242424242424242424242424242424242424242424242424242",
     "refundKey": "1111111111111111111111111111111111111111111111111111111111111111",
     "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222"
@@ -335,7 +383,8 @@ and needs none:
   "repository": "/opt/zenon-btc-vault",
   "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
   "deposit": {
-    "owner": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "asset": "ZNN", "amount": 1250000,
+    "owner": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "asset": "ZNN", "amount": 700000000,
+    "sats": 1250000,
     "recipient": "4242424242424242424242424242424242424242424242424242424242424242",
     "refundKey": "1111111111111111111111111111111111111111111111111111111111111111",
     "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222",
@@ -441,7 +490,7 @@ for anybody with a Bitcoin node of their own:
   },
   "repository": "/opt/zenon-btc-vault",
   "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
-  "limits": { "behind": 8, "silent": 360, "waiting": 180, "storage": 262144 }
+  "limits": { "behind": 8, "silent": 360, "waiting": 180, "storage": 262144, "room": 1500 }
 }
 ```
 
@@ -459,6 +508,7 @@ also says what the vault holds for it.
 | `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
 | `closed` | Settlement takes no calls |
 | `storage` | The vault has less storage quota left than `limits.storage` |
+| `room` | The vault has room for fewer than `limits.room` blocks to come, so it takes no deposit |
 | `module` | The contract does not hold the module of `codeHash`, or its owner can change it |
 
 ## Known limits
@@ -478,13 +528,17 @@ also says what the vault holds for it.
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.64 million gas each.
 - A deposit comes with the proof of its funding, so the coinbase of the
-  funding's block has to fit the call. Beyond 3,072 bytes the owner's program
+  funding's block has to fit the call. Beyond 2,816 bytes the owner's program
   registers none, and the depositor takes the bitcoin back with the CSV refund.
   The pool OCEAN pays its miners from the coinbase and has the longest. The
   largest in its [last 200 blocks](../coinbase-sample/ocean-sample.json) up to
   26 December 2026 has 2,379 bytes.
 - Its storage grows by one hash for every eight blocks, some 630 KB of quota a
-  year, and somebody has to buy it.
+  year, and somebody has to buy it. If nobody does, the vault takes no more
+  deposits after some days. The client goes on for about half a year, until the
+  room is used up.
+- The fee is a part of the module, so it cannot follow the price of quota. The
+  contract keeps the fees, since no call pays them out.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
   which stores values of up to 32 bytes. The runtime takes 16 KiB.
 - The gas table that it is measured with is not final, and no release has it.

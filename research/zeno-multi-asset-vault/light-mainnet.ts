@@ -25,8 +25,8 @@ const [artifact, work, repo, ...places] = process.argv.slice(2)
 const nodes: NodeConfig[] = []
 for (let at = 0; at < places.length; at += 2) nodes.push({ rpcPort: Number(places[at]), cookie: places[at + 1] })
 
-// The blocks above the root, with the reserve that the page asks for.
-const STORAGE = 524_288n
+// The blocks above the root, the room for more, and what the page asks to keep in reserve.
+const STORAGE = 1_048_576n
 // The devnet settles about a batch a minute, and the way from four days behind takes some eighty inputs.
 const CATCH_UP_MS = 200 * 60_000
 // Then somebody outside looks at the vault every quarter of an hour, for an hour.
@@ -47,7 +47,7 @@ async function lightMainnet(ctx: Ctx) {
     relayer: { intervalMs, lagAlert, margin, lost, storageAlert, gasPerDay, bitcoin: nodes },
     owner: { intervalMs, bitcoin: node },
   })
-  const { peek, startRelayer, status } = vault
+  const { peek, roomFor, startRelayer, status } = vault
 
   let running: RunningRelayer | undefined
   let watch: ReturnType<typeof watchBlocks> | undefined
@@ -62,6 +62,8 @@ async function lightMainnet(ctx: Ctx) {
       const missing = await bitcoinRpc<number>(node, "getblockcount") - ((await peek())?.tip ?? 0)
       return missing <= rules.steps ? true : undefined
     })
+    // A deposit would be taken from here on.
+    await roomFor(rules.room)
     const caughtUp = { blocks: behind, minutes: Math.round((Date.now() - start) / 60_000), calls: vault.relayed.length }
     console.log("LIGHT_MAINNET_LEVEL", JSON.stringify(caughtUp))
     watch = watchBlocks("LIGHT_MAINNET_CLIENT", node, peek)
@@ -74,7 +76,7 @@ async function lightMainnet(ctx: Ctx) {
     running = undefined
     const alerts = (await vault.alerts()).map(({ state, key }) => `${state} ${key}`)
     await saveReceipt(join(work, "light-vault-mainnet.json"), "LIGHT_VAULT_MAINNET", {
-      schema: "zenon-btc-vault/light-vault-mainnet/v1", firstRoot: began.root, caughtUp, blocks, looks: LOOKS, alerts,
+      schema: "zenon-btc-vault/light-vault-mainnet/v2", firstRoot: began.root, caughtUp, blocks, looks: LOOKS, alerts,
       ...await vault.receipt(),
     })
     assert.ok(blocks.count > 0, "No block came")
