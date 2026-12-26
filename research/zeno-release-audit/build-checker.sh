@@ -8,8 +8,9 @@ umask 077
 
 fetch() {
   local resource="$1" name="$2" bytes="$3" digest="$4"
+  # The waits double from one second on, two minutes in all. The page of an error can be larger than the file.
   curl --disable --fail --silent --show-error --proto '=https' \
-    --retry 5 --retry-all-errors --retry-delay 5 \
+    --retry 7 --retry-all-errors \
     --connect-timeout 10 --max-time 25 --max-filesize "$bytes" --output "$name" "$ziren/$resource"
   test "$(wc -c < "$name" | tr -d '[:space:]')" = "$bytes"
   printf '%s  %s\n' "$digest" "$name" | shasum -a 256 --check
