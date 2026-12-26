@@ -5,6 +5,12 @@
 //! SHA-256 written out over words: sixteen rounds in a row, four times, with the
 //! message schedule in between. The second hash starts from the first one's
 //! words.
+//!
+//! A proof of a call costs what the interpreter does, and that is not what the gas
+//! counts. The interpreter keeps the last result at hand, and one that has to wait
+//! for another costs a step more. So a round begins with the constant and adds to
+//! it, and each sum of rotations is one chain: `x` turned by 6, 11 and 25 bits is
+//! `x` turned by 14, with `x`, turned by 5, with `x`, and turned by 6.
 
 pub(crate) const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -32,21 +38,44 @@ const K: [[u32; 16]; 4] = [
     ],
 ];
 
+/// The constants with the schedule of the block that ends a message of 64 bytes,
+/// which is always the same: a one, zeros and the length in bits.
+const AFTER_64: [[u32; 16]; 4] = {
+    let mut words = [0u32; 16];
+    words[0] = 1 << 31;
+    words[15] = 512;
+    let mut sums = K;
+    let mut at = 0;
+    while at < 64 {
+        let word = at % 16;
+        if at >= 16 {
+            let (w15, w2) = (words[(at + 1) % 16], words[(at + 14) % 16]);
+            words[word] = words[word]
+                .wrapping_add(w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3))
+                .wrapping_add(words[(at + 9) % 16])
+                .wrapping_add(w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10));
+        }
+        sums[at / 16][word] = sums[at / 16][word].wrapping_add(words[word]);
+        at += 1;
+    }
+    sums
+};
+
 /// One round. The caller turns the working variables instead of moving them.
 /// `$x` holds the difference of the two that the majority shares with the round
 /// before, and takes this round's.
 macro_rules! round {
     ($k:expr, $w:ident, $x:ident $a:ident $b:ident $c:ident $d:ident $e:ident $f:ident $g:ident $h:ident) => {
-        $h = $h
-            .wrapping_add($e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25))
+        $h = $k
+            .wrapping_add($w)
+            .wrapping_add($h)
             .wrapping_add($g ^ ($e & ($f ^ $g)))
-            .wrapping_add($k)
-            .wrapping_add($w);
+            .wrapping_add((($e.rotate_right(14) ^ $e).rotate_right(5) ^ $e).rotate_right(6));
         $d = $d.wrapping_add($h);
         let both = $a ^ $b;
         $h = $h
-            .wrapping_add($a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22))
-            .wrapping_add($b ^ (both & $x));
+            .wrapping_add($b ^ (both & $x))
+            .wrapping_add((($a.rotate_right(9) ^ $a).rotate_right(11) ^ $a).rotate_right(2));
         $x = both;
     };
 }
@@ -55,20 +84,34 @@ macro_rules! round {
 macro_rules! extend {
     ($word:ident, $w15:ident, $w7:ident, $w2:ident) => {
         $word = $word
-            .wrapping_add($w15.rotate_right(7) ^ $w15.rotate_right(18) ^ ($w15 >> 3))
+            .wrapping_add(($w15.rotate_right(11) ^ $w15).rotate_right(7) ^ ($w15 >> 3))
             .wrapping_add($w7)
-            .wrapping_add($w2.rotate_right(17) ^ $w2.rotate_right(19) ^ ($w2 >> 10));
+            .wrapping_add(($w2.rotate_right(2) ^ $w2).rotate_right(17) ^ ($w2 >> 10));
     };
 }
 
-#[inline(never)]
+#[inline(always)]
 fn compress(state: &mut [u32; 8], block: &[u32; 16]) {
+    rounds(state, block, &K, true);
+}
+
+/// Takes the block that ends a message of 64 bytes.
+fn end_64(state: &mut [u32; 8]) {
+    rounds(state, &[0; 16], &AFTER_64, false);
+}
+
+/// The 64 rounds. Without `extends` the block's schedule is in `sums` already.
+#[inline(never)]
+fn rounds(state: &mut [u32; 8], block: &[u32; 16], sums: &[[u32; 16]; 4], extends: bool) {
     let [mut w0, mut w1, mut w2, mut w3, mut w4, mut w5, mut w6, mut w7, mut w8, mut w9, mut w10, mut w11, mut w12, mut w13, mut w14, mut w15] =
         *block;
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
     let mut x = b ^ c;
-    let mut sixteens = K.iter();
+    let mut sixteens = sums.iter();
     while let Some(k) = sixteens.next() {
+        // The compiler would work out each constant's address anew. It does not
+        // see through this, so a load takes its place from one address.
+        let k = core::hint::black_box(k);
         round!(k[0], w0, x a b c d e f g h);
         round!(k[1], w1, x h a b c d e f g);
         round!(k[2], w2, x g h a b c d e f);
@@ -88,6 +131,9 @@ fn compress(state: &mut [u32; 8], block: &[u32; 16]) {
         if sixteens.len() == 0 {
             break;
         }
+        if !extends {
+            continue;
+        }
         extend!(w0, w1, w9, w14);
         extend!(w1, w2, w10, w15);
         extend!(w2, w3, w11, w0);
@@ -105,9 +151,85 @@ fn compress(state: &mut [u32; 8], block: &[u32; 16]) {
         extend!(w14, w15, w7, w12);
         extend!(w15, w0, w8, w13);
     }
-    for (word, add) in state.iter_mut().zip(&[a, b, c, d, e, f, g, h]) {
-        *word = word.wrapping_add(*add);
+    let [s0, s1, s2, s3, s4, s5, s6, s7] = state;
+    *s0 = s0.wrapping_add(a);
+    *s1 = s1.wrapping_add(b);
+    *s2 = s2.wrapping_add(c);
+    *s3 = s3.wrapping_add(d);
+    *s4 = s4.wrapping_add(e);
+    *s5 = s5.wrapping_add(f);
+    *s6 = s6.wrapping_add(g);
+    *s7 = s7.wrapping_add(h);
+}
+
+/// Hashes the hash that these words are.
+fn again(state: &mut [u32; 8]) {
+    let [w0, w1, w2, w3, w4, w5, w6, w7] = *state;
+    let block = [
+        w0,
+        w1,
+        w2,
+        w3,
+        w4,
+        w5,
+        w6,
+        w7,
+        1 << 31,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        256,
+    ];
+    *state = START;
+    compress(state, &block);
+}
+
+/// Reads eight words, written out since a loop costs more than its turns do.
+#[inline(never)]
+fn read(words: &mut [u32; 8], bytes: &[u8; 32]) {
+    let bytes = bytes.as_chunks::<4>().0;
+    words[0] = u32::from_be_bytes(bytes[0]);
+    words[1] = u32::from_be_bytes(bytes[1]);
+    words[2] = u32::from_be_bytes(bytes[2]);
+    words[3] = u32::from_be_bytes(bytes[3]);
+    words[4] = u32::from_be_bytes(bytes[4]);
+    words[5] = u32::from_be_bytes(bytes[5]);
+    words[6] = u32::from_be_bytes(bytes[6]);
+    words[7] = u32::from_be_bytes(bytes[7]);
+}
+
+fn bytes(state: &[u32; 8]) -> [u8; 32] {
+    let mut hash = [0; 32];
+    for (part, word) in hash.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *part = word.to_be_bytes();
     }
+    hash
+}
+
+/// Folds a Merkle branch from a leaf at `index` up to the root.
+pub(crate) fn fold(leaf: &[u8; 32], index: u32, branch: &[[u8; 32]]) -> [u8; 32] {
+    let (mut node, mut block) = ([0; 8], [0; 16]);
+    read(&mut node, leaf);
+    for (level, sibling) in branch.iter().enumerate() {
+        let [left, right] = block.as_chunks_mut::<8>().0 else {
+            unreachable!("two hashes");
+        };
+        let (own, other) = if index >> level & 1 == 1 {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        *own = node;
+        read(other, sibling);
+        node = START;
+        compress(&mut node, &block);
+        end_64(&mut node);
+        again(&mut node);
+    }
+    bytes(&node)
 }
 
 /// Bitcoin's double SHA-256 of one buffer.
@@ -122,13 +244,14 @@ pub(crate) fn sha256d_parts(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 /// Takes whole 64-byte blocks into the words of a hash.
-#[cfg(feature = "pieces")]
 pub(crate) fn absorb(state: &mut [u32; 8], blocks: &[u8]) {
-    for block in blocks.as_chunks::<64>().0 {
-        let mut words = [0; 16];
-        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
-            *word = u32::from_be_bytes(*bytes);
-        }
+    let mut words = [0; 16];
+    for halves in blocks.as_chunks::<32>().0.as_chunks::<2>().0 {
+        let [first, second] = words.as_chunks_mut::<8>().0 else {
+            unreachable!("two halves");
+        };
+        read(first, &halves[0]);
+        read(second, &halves[1]);
         compress(state, &words);
     }
 }
@@ -138,6 +261,13 @@ pub(crate) fn absorb(state: &mut [u32; 8], blocks: &[u8]) {
 pub(crate) fn sha256d_after(mut state: [u32; 8], mut length: usize, parts: &[&[u8]]) -> [u8; 32] {
     let mut words = [0; 16];
     for part in parts {
+        let mut part = *part;
+        if length % 64 == 0 {
+            let blocks;
+            (blocks, part) = part.split_at(part.len() - part.len() % 64);
+            absorb(&mut state, blocks);
+            length += blocks.len();
+        }
         // Whole words as long as the message has come to the end of one.
         let (whole, mut rest) = part.as_chunks::<4>();
         if length % 4 == 0 {
@@ -174,24 +304,34 @@ pub(crate) fn sha256d_after(mut state: [u32; 8], mut length: usize, parts: &[&[u
     }
     words[15] = 8 * length as u32;
     compress(&mut state, &words);
-    // The hash of that hash, which fills one block.
-    words = [0; 16];
-    words[..8].copy_from_slice(&state);
-    words[8] = 1 << 31;
-    words[15] = 256;
-    state = START;
-    compress(&mut state, &words);
-    let mut hash = [0; 32];
-    for (part, word) in hash.as_chunks_mut::<4>().0.iter_mut().zip(&state) {
-        *part = word.to_be_bytes();
-    }
-    hash
+    again(&mut state);
+    bytes(&state)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{sha256d, sha256d_parts};
+    use super::{fold, sha256d, sha256d_parts};
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn folds_as_the_crate_does() {
+        let hash = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(Sha256::digest(bytes)).into() };
+        let branch: [[u8; 32]; 5] = core::array::from_fn(|at| hash(&[at as u8]));
+        let leaf = hash(b"leaf");
+        for depth in 0..=branch.len() {
+            for index in 0..1u32 << depth {
+                let mut node = leaf;
+                for (level, sibling) in branch[..depth].iter().enumerate() {
+                    let mut both = [0; 64];
+                    let own = (index >> level & 1) as usize;
+                    both[32 * own..][..32].copy_from_slice(&node);
+                    both[32 * (1 - own)..][..32].copy_from_slice(sibling);
+                    node = hash(&both);
+                }
+                assert_eq!(fold(&leaf, index, &branch[..depth]), node);
+            }
+        }
+    }
 
     #[test]
     fn hashes_as_the_crate_does() {
