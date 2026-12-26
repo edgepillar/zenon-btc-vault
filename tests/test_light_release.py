@@ -30,6 +30,9 @@ class Node:
         assert txids == [FUNDING_TX]
         return (FUNDING_TX, HEIGHT, self.transaction, b"") if self.there else None
 
+    def waits(self, txid):
+        return False
+
     def unspent(self, txid, vout):
         assert (txid, vout) == (FUNDING_TX, 0)
         return self.left
@@ -52,7 +55,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(f"so {left} blocks are left", late.reason)
 
     def test_waits_for_the_payment_the_deposit_and_its_authorization(self):
-        for found, reason in ((step(Node(101, there=False)), "does not hold the payment"),
+        for found, reason in ((step(Node(101, there=False)), "chain nor its mempool holds the payment"),
                               (step(Node(100)), "1 of 2 blocks deep"),
                               (step(Node(101), None), "does not hold the deposit"),
                               (step(Node(101), record(REGISTERED)), "has not authorized")):
