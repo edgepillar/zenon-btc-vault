@@ -13,8 +13,10 @@ import sys
 ASSETS = "research/zeno-multi-asset-vault"
 # The programs run with the configurations on these two pages.
 PAGES = {f"{ASSETS}/spv-operating.md", f"{ASSETS}/contract-light-client/README.md"}
-# No part reads the other pages, the receipts of runs, or the files of Lane A.
-NONE = re.compile(rf".*\.md|{ASSETS}/[\w-]*receipt\.json|lane_a/.*|tests/(test_|regtest_)?lane_a\w*\.py")
+# No part reads the other pages, the receipts of runs, the files of Lane A, the measurements or the other workflows.
+NONE = re.compile(rf".*\.md|{ASSETS}/[\w-]*receipt\.json|lane_a/.*|tests/(test_|regtest_)?lane_a\w*\.py|"
+                  rf"{ASSETS}/(coinbase-sample|delay-race|header-proving|state-tree)/.*|"
+                  r"\.github/workflows/(?!zeno-checks\.yml)[\w-]+\.yml")
 LIGHT = re.compile(rf"{ASSETS}/(contract-light-client|light-client)/.*|{ASSETS}/light-[\w.-]+\.ts|"
                    r"tests/(test_|regtest_)?light_\w+\.(py|mjs)|vault_evidence/light_\w+\.py")
 

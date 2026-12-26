@@ -19,6 +19,7 @@ class PartsTests(unittest.TestCase):
                 ([], []),
                 (["README.md", "docs/evidence-history.md", "lane_a/swap.py", "tests/test_lane_a_world.py"], []),
                 ([f"{ASSETS}/registrar-spv.md", f"{ASSETS}/light-devnet-receipt.json"], []),
+                ([f"{ASSETS}/header-proving/measure.sh", ".github/workflows/spv-header-proving.yml"], []),
                 ([f"{ASSETS}/contract-light-client/README.md"], ["light"]),
                 ([f"{ASSETS}/light-relayer.ts", "vault_evidence/light_relayer.py", "README.md"], ["light"]),
                 (["tests/light_vault_world.py", "tests/regtest_light_wallet.py", "tests/test_light_owner.py"], ["light"]),
@@ -28,6 +29,7 @@ class PartsTests(unittest.TestCase):
                 ([f"{ASSETS}/spv-relayer.ts"], ALL),
                 (["tests/spv_vault_world.py"], ALL),
                 ([".github/workflows/zeno-checks.yml"], ALL),
+                ([f"{ASSETS}/hash-probe/src/lib.rs"], ALL),
                 (["a new file"], ALL)):
             with self.subTest(names=names):
                 self.assertEqual(parts(names), expected)

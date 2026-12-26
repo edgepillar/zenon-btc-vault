@@ -542,6 +542,9 @@ also says what the vault holds for it.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
   which stores values of up to 32 bytes. The runtime takes 16 KiB.
 - The gas table that it is measured with is not final, and no release has it.
+  [Proving a call](../light-vault-design.md#what-proving-a-call-costs) takes
+  some three times the work that the table assumes for its gas. If the final one
+  makes up for that, `register` and `refund` no longer fit an input as they are.
 
 ## Running the tests
 

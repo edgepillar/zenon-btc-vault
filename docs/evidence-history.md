@@ -822,6 +822,10 @@ new command of its wallet program, and one of the contract that keeps room for
 the blocks to come.
 [2026-12-26 light vault room manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-room.json) ·
 [2026-12-26 light vault room checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-room)
+A seventy-fourth added the logs of two runs that measure what proving that
+vault's calls costs, one of them with a proof.
+[2026-12-26 light vault proof manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-proof.json) ·
+[2026-12-26 light vault proof checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-proof)
 
 ## Multi-asset and payable evidence
 

@@ -10,6 +10,7 @@ description = "Checks mainnet headers with the vault's verifier inside SP1"
 
 [dependencies]
 btc-light-client = { path = "../../light-client" }
+contract-call = { path = "../call" }
 sha3 = { version = "=0.10.8", default-features = false }
 sp1-zkvm = "=6.10.0"
 state-tree = { path = "../../state-tree" }

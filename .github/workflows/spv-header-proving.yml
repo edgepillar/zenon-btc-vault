@@ -7,12 +7,30 @@ on:
         description: How many headers to prove as well, such as 624, or none
         type: string
         default: ''
+      call:
+        description: Measure calls of the vault on a light client instead, and prove this one, such as tick, or none
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
+# What lets a proof fit into the machine's 16 GB, by Zeno's measurements: small shards, one at a time.
+env:
+  ELEMENT_THRESHOLD: 33554432
+  SP1_WORKER_NUM_SPLICING_WORKERS: 1
+  SP1_WORKER_SPLICING_BUFFER_SIZE: 1
+  SP1_WORKER_NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE: 1
+  SP1_WORKER_SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE: 1
+  SP1_WORKER_GLOBAL_MEMORY_BUFFER_SIZE: 1
+  SP1_WORKER_NUM_CORE_WORKERS: 1
+  SP1_WORKER_CORE_BUFFER_SIZE: 1
+  SP1_WORKER_NUM_SETUP_WORKERS: 1
+  SP1_WORKER_SETUP_BUFFER_SIZE: 1
+
 jobs:
   headers:
+    if: "!inputs.call"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -23,17 +41,6 @@ jobs:
         shell: bash
         env:
           HEADERS_TO_PROVE: ${{ inputs.prove }}
-          # What lets a proof fit into the machine's 16 GB, by Zeno's measurements: small shards, one at a time.
-          ELEMENT_THRESHOLD: 33554432
-          SP1_WORKER_NUM_SPLICING_WORKERS: 1
-          SP1_WORKER_SPLICING_BUFFER_SIZE: 1
-          SP1_WORKER_NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE: 1
-          SP1_WORKER_SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE: 1
-          SP1_WORKER_GLOBAL_MEMORY_BUFFER_SIZE: 1
-          SP1_WORKER_NUM_CORE_WORKERS: 1
-          SP1_WORKER_CORE_BUFFER_SIZE: 1
-          SP1_WORKER_NUM_SETUP_WORKERS: 1
-          SP1_WORKER_SETUP_BUFFER_SIZE: 1
         run: |
           # The SDK's build needs protoc and its standard definitions.
           sudo apt-get update --quiet
@@ -53,3 +60,34 @@ jobs:
             1 48 370 624 1700 2>&1 | tee "$work/measure.log"
           test "$(grep -c '^PROVING ' "$work/measure.log")" = 12
           [[ -z "$HEADERS_TO_PROVE" ]] || grep '^PROVED ' "$work/measure.log"
+
+  call:
+    if: inputs.call
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Run the vault's calls again in SP1
+        shell: bash
+        env:
+          CALL_TO_PROVE: ${{ inputs.call }}
+        run: |
+          # The SDK's build needs protoc and its standard definitions.
+          sudo apt-get update --quiet
+          sudo apt-get install --quiet --yes --no-install-recommends protobuf-compiler libprotobuf-dev
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          work="$(mktemp -d "$RUNNER_TEMP/call-proving.XXXXXX")"
+          [[ "$CALL_TO_PROVE" == none ]] || export PROVE="$CALL_TO_PROVE"
+          bash research/zeno-multi-asset-vault/header-proving/measure-call.sh "$work" tick fill authorize refund \
+            register "blocks and steps of the root, 1 each" "blocks and steps of the root, 4 each" \
+            "refund with 3142 bytes of evidence" "register beside a coinbase of 2,816 bytes" 2>&1 |
+            tee "$work/measure.log"
+          test "$(grep -c '^PROVING ' "$work/measure.log")" = 18
+          [[ "$CALL_TO_PROVE" == none ]] || grep '^PROVED ' "$work/measure.log"
