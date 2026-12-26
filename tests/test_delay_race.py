@@ -3,6 +3,7 @@ committed report is what the script prints."""
 
 import importlib.util
 import math
+import os
 from pathlib import Path
 import random
 import unittest
@@ -12,8 +13,9 @@ RACE = ROOT / "research" / "zeno-multi-asset-vault" / "delay-race"
 SPEC = importlib.util.spec_from_file_location("delay_race", RACE / "race.py")
 race = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(race)
-# The deep checkpoints take several seconds, so the tests share one report.
-REPORT = race.report()
+REPORT = (RACE / "report.txt").read_text(encoding="utf-8")
+# The deep checkpoints take longer than all of the other tests here.
+in_ci = unittest.skipUnless(os.environ.get("CI"), "Takes most of a minute, so only CI runs it")
 # The refund block and its six descendants, in the fixture.
 REFUND_BLOCKS = 7
 
@@ -79,8 +81,9 @@ def cost_by_trial(q, needed, blocks, soonest, deficit=60):
 
 
 class DelayRaceTests(unittest.TestCase):
+    @in_ci
     def test_the_committed_report_is_current(self):
-        self.assertEqual((RACE / "report.txt").read_text(encoding="utf-8"), REPORT)
+        self.assertEqual(race.report(), REPORT)
 
     def test_a_window_is_either_held_or_lost(self):
         for q, lead, blocks in ((0.1, 0, 0.5), (0.3, 3, 24), (0.45, 8, 144), (0.4, 0, 6)):
@@ -154,6 +157,7 @@ class DelayRaceTests(unittest.TestCase):
         for row in rows:
             self.assertIn(row + "\n", design)
 
+    @in_ci
     def test_the_design_quotes_the_reaction_figures(self):
         # A relayer's reaction shortens a delay: three minutes off an hour's
         # checkpoint delay, or a delay of none at all.
