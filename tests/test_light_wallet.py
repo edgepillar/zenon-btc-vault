@@ -1,0 +1,108 @@
+"""Checks which keys a wallet takes for a deposit's output, and which payouts it signs."""
+
+from decimal import Decimal
+from types import SimpleNamespace
+import unittest
+
+from regtest import RegtestError
+from vault_evidence import light_wallet
+from vault_evidence.light_wallet import ACCOUNT, Wallet, check, join, same
+
+PLACES = {"own": "[0a1b2c3d/86h/1h/0h]", "other": "[4e5f6071/86h/1h/0h]"}
+PAYOUT = {"txid": "aa" * 32, "vout": 0, "height": 100, "sats": 1_000, "script": "5120" + "42" * 32, "before": 106}
+
+
+def key(who, branch, index=0):
+    return f"{PLACES[who]}tpub{who}/{branch}/{index}"
+
+
+def node(**answers):
+    """A node that answers each method with a value or a function."""
+    def call(method, *params, wallet=None, timeout=None):
+        answer = answers[method]
+        return answer(*params) if callable(answer) else answer
+    return SimpleNamespace(call=call)
+
+
+def wallet(**answers):
+    shown = [{"desc": f"{kind}({PLACES['own']}tpubown/{branch}/*)#abcdefgh"}
+             for kind in ("wpkh", "tr") for branch in (0, 1)]
+    return Wallet(node(gethdkeys=[{"descriptors": shown, "xprv": "tprvown"}], **answers), "vault")
+
+
+class KeyTests(unittest.TestCase):
+    def test_shares_keys_that_no_address_of_the_wallet_has(self):
+        self.assertEqual(wallet().share(7), {"release": key("own", 2, 7), "refund": key("own", 3, 7)})
+
+    def test_needs_a_taproot_account(self):
+        self.assertIsNone(ACCOUNT.fullmatch("tr([0a1b2c3d/86h/1h/0h]tpub/1/*)#abcdefgh"))
+        with self.assertRaisesRegex(RegtestError, "no Taproot account"):
+            Wallet(node(gethdkeys=[{"descriptors": [{"desc": "wpkh([0a1b2c3d/84h/1h/0h]tpub/0/*)#abcdefgh"}]}]),
+                   "vault").share(0)
+
+    def test_joins_only_with_the_keys_of_one_deposit_and_with_its_own(self):
+        own, other, refund = key("own", 2), key("other", 2), key("other", 3)
+        for keys, back, delay, reason in (
+                ([own], refund, 6, "at least two signers"),
+                ([own, other, own], refund, 6, "each only once"),
+                ([own, key("other", 2, 1)], refund, 6, "as `share 0` shows them"),
+                ([own, key("other", 3)], refund, 6, "as `share 0` shows them"),
+                ([own, other], key("other", 2), 6, "as `share 0` shows them"),
+                ([own, "tpubother"], refund, 6, "as `share 0` shows them"),
+                ([own, f"{other}),pk({refund}"], refund, 6, "as `share 0` shows them"),
+                ([own, other], refund, 0, "CSV delay"),
+                ([own, other], refund, 65_536, "CSV delay"),
+                ([other, key("other", 2).replace("4e", "5e")], refund, 6, "None of the keys")):
+            with self.subTest(keys=keys, back=back, delay=delay), self.assertRaisesRegex(RegtestError, reason):
+                join(wallet(), 0, keys, back, delay)
+
+
+class PayoutTests(unittest.TestCase):
+    def test_looks_again_whether_the_payout_has_the_next_blocks(self):
+        def at(tip, height=100):
+            return node(gettxout={"bestblock": "bb", "confirmations": tip - height + 1}, getblockheader={"height": tip})
+
+        # The next block is 104, and 104 and 105 are left.
+        check(at(103), PAYOUT, 2)
+        for tip, left in ((104, 1), (105, 0), (300, 0)):
+            with self.assertRaisesRegex(RegtestError, f"has {left} blocks for itself, and it needs 2"):
+                check(at(tip), PAYOUT, 2)
+        for height in (99, 101):
+            with self.assertRaisesRegex(RegtestError, "another block"):
+                check(at(103, height), PAYOUT, 2)
+        with self.assertRaisesRegex(RegtestError, "has spent the output"):
+            check(node(gettxout=None), PAYOUT, 2)
+
+    def test_tells_the_payout_from_any_other_transaction(self):
+        made = {}
+
+        def create(inputs, outputs, locktime, replaceable, version, psbt_version):
+            made.update(inputs=inputs, outputs=outputs, version=version)
+            return "payout"
+
+        decoded = {"payout": {"tx": {"txid": "01"}}, "signed": {"tx": {"txid": "01"}}, "other": {"tx": {"txid": "02"}},
+                   "version 2": {"psbt_version": 2}}
+        rpc = node(createpsbt=create, decodepsbt=decoded.get, decodescript=lambda script: {"address": script})
+        self.assertEqual([same(rpc, psbt, PAYOUT) for psbt in ("signed", "other", "version 2")], [True, False, False])
+        self.assertEqual(made, {
+            "inputs": [{"txid": "aa" * 32, "vout": 0, "sequence": 0xFFFFFFFD}], "version": 3,
+            "outputs": [{PAYOUT["script"]: "0.00001000"}, {light_wallet.ANCHOR: "0"}]})
+
+    def test_pays_the_fee_from_the_coin_that_pays_it_already(self):
+        coins = [{"txid": "c1", "vout": 0, "amount": Decimal("0.1"), "spendable": False},
+                 {"txid": "c2", "vout": 1, "amount": Decimal("0.02"), "spendable": True},
+                 {"txid": "c3", "vout": 2, "amount": Decimal("0.03"), "spendable": True}]
+        self.assertEqual(light_wallet._coin(wallet(gettxspendingprevout=[{}], listunspent=coins), "01"),
+                         ({"txid": "c3", "vout": 2}, Decimal("0.03")))
+        paying = {"gettxspendingprevout": [{"spendingtxid": "02"}], "listunspent": coins,
+                  "getrawtransaction": {"vin": [{"txid": "01", "vout": 1}, {"txid": "c4", "vout": 0}]},
+                  "gettxout": {"value": Decimal("0.01"), "scriptPubKey": {"address": "own"}}}
+        for ismine, coin in ((True, "c4"), (False, "c3")):
+            found, _ = light_wallet._coin(wallet(**paying, getaddressinfo={"ismine": ismine}), "01")
+            self.assertEqual(found["txid"], coin)
+        with self.assertRaisesRegex(RegtestError, "no confirmed coin"):
+            light_wallet._coin(wallet(gettxspendingprevout=[{}], listunspent=coins[:1]), "01")
+
+
+if __name__ == "__main__":
+    unittest.main()

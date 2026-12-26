@@ -1,0 +1,223 @@
+"""A deposit of the vault on a light client whose release key lies in several wallets of Bitcoin Core.
+
+The depositor and an operator each have a wallet. They exchange public keys, find the same output, and the depositor
+pays into it as the owner's program says. Once the signer's decision releases the payout, both sign it, in two rounds
+that survive a restart of the node. It pays the recipient the whole deposit, and a second transaction pays the fee,
+first too little and then more. For another deposit three wallets share the key and one of them never signs. The
+depositor's wallet alone takes the bitcoin back once the CSV delay has passed. The vault's record is written here by
+hand.
+
+    python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind>
+"""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from regtest import require, start_regtest
+from tests import regtest_vault_spv_core as core
+from vault_evidence.light_owner import AUTHORIZED, agreed
+from vault_evidence.spv_deposit import payment
+
+SATS, BLOCKS = 1_250_000, 2
+
+
+class Party:
+    """Somebody with a wallet, who calls the program as its page says."""
+
+    def __init__(self, name):
+        self.name, self.rpc = name, None
+
+    def call(self, *arguments, fails=None):
+        done = subprocess.run(
+            [sys.executable, "-B", "-m", "vault_evidence.light_wallet", "--rpc-port", str(self.rpc.port), "--cookie",
+             str(self.rpc.cookie), "--wallet", self.name, *map(str, arguments)], capture_output=True, text=True)
+        if fails is not None:
+            require(done.returncode == 1 and fails in done.stderr, f"Expected '{fails}', not '{done.stderr}'")
+            return None
+        require(done.returncode == 0, f"{self.name} could not {arguments[0]}: {done.stderr}")
+        return json.loads(done.stdout)
+
+
+class Deposit:
+    """One deposit, with the same number in every wallet."""
+
+    def __init__(self, rpc, index, depositor, others, recipient, files):
+        self.rpc, self.index, self.depositor, self.signers = rpc, index, depositor, [depositor, *others]
+        self.file = files / f"payout-{index}.json"
+        shares = [signer.call("share", index) for signer in self.signers]
+        self.keys, self.refund = [share["release"] for share in shares], shares[0]["refund"]
+        # The order in which somebody names the keys changes nothing.
+        found = [self.join(signer, self.keys if at else self.keys[::-1]) for at, signer in enumerate(self.signers)]
+        require(all(each == found[0] for each in found), "The wallets found different outputs")
+        self.terms = {
+            "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
+            "asset": core.ZNN.hex(), "amount": SATS, "recipient": recipient, "refundKey": found[0]["refundKey"],
+            "cooperativeKey": found[0]["cooperativeKey"]}
+        asked = payment(rpc, agreed(self.terms, core.CSV_DELAY))
+        require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
+        sent = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=depositor.name)
+        self.txid = sent["txid"]
+
+    def join(self, signer, keys, **options):
+        return signer.call("join", self.index, "--csv-delay", core.CSV_DELAY, "--refund", self.refund, *keys, **options)
+
+    def decision(self):
+        """What the signer's decision says once the vault holds the authorized deposit."""
+        record = (core.DEPOSITOR + core.ZNN[-10:] + SATS.to_bytes(8, "big") + bytes.fromhex(
+            self.terms["recipient"] + self.terms["refundKey"]) + bytes([AUTHORIZED]) + (9).to_bytes(8, "big")).hex()
+        answer = json.loads(subprocess.run(
+            [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
+             str(self.rpc.cookie)], check=True, capture_output=True, text=True,
+            input=json.dumps({"record": record, "terms": self.terms, "txid": self.txid, "blocks": BLOCKS})).stdout)
+        if answer["payout"] is not None:
+            # As the program prints it.
+            self.file.write_text(json.dumps({**answer["payout"], "before": answer["before"]}))
+        return answer["step"]
+
+    def sign(self, signer, *psbt, **options):
+        return signer.call("sign", self.file, "--blocks", BLOCKS, *psbt, **options)
+
+
+def first(rpc, miner, deposit, restart):
+    """Both sign, and the payout goes out."""
+    depositor, operator = deposit.signers
+    require(deposit.decision() == "wait", "Expected the decision to wait for the payment's second block")
+    miner(1)
+    require(deposit.decision() == "release", "Expected the decision to release the payout")
+
+    # Whoever starts again gets another nonce, and either of the two leads on.
+    require(deposit.sign(depositor)["psbt"] != (begun := deposit.sign(depositor))["psbt"], "Expected a new nonce")
+    require((begun["signers"], begun["nonces"], begun["signatures"]) == (2, 1, 0), "Expected one nonce")
+    both = deposit.sign(operator, begun["psbt"])
+    require((both["nonces"], both["signatures"]) == (2, 0), "Expected both nonces before any signature")
+    # Another node of the same wallets has no nonces, so they start again.
+    rpc = restart()
+    lost = deposit.sign(depositor, both["psbt"])
+    require(lost["signatures"] == 0 and not lost["complete"], "Expected no signature after the restart")
+
+    psbt = deposit.sign(operator, deposit.sign(depositor)["psbt"])["psbt"]
+    half = deposit.sign(depositor, psbt)
+    require((half["signatures"], half["complete"]) == (1, False), "Expected one signature, which is not enough")
+    depositor.call("send", deposit.file, half["psbt"], "--feerate", 2, fails="Not everybody has signed")
+    whole = deposit.sign(operator, half["psbt"])
+    require(whole["complete"], "Expected the whole signature")
+
+    # Nobody signs or sends anything else.
+    recipient = f"5120{deposit.terms['recipient']}"
+    for version in (0, 2):
+        other = rpc.call("createpsbt", [{"txid": deposit.txid, "vout": 0}], [
+            {rpc.call("decodescript", recipient)["address"]: "0.01"}], 0, True, 3, version)
+        deposit.sign(operator, other, fails="another transaction than the payout")
+        operator.call("send", deposit.file, other, "--feerate", 2, fails="another transaction than the payout")
+
+    slow = operator.call("send", deposit.file, whole["psbt"], "--feerate", 2)
+    fast = operator.call("send", deposit.file, whole["psbt"], "--feerate", 20)
+    require(slow["txid"] == fast["txid"] and slow["feeTxid"] != fast["feeTxid"] and fast["fee"] == 10 * slow["fee"],
+            "Expected the same payout with a higher fee")
+    require(set(rpc.call("getrawmempool")) == {fast["txid"], fast["feeTxid"]}, "Expected the first fee to be replaced")
+    deposit.sign(operator, fails="spent the output")
+    miner(1)
+    paid = rpc.call("getrawtransaction", fast["txid"], 1, rpc.call("getbestblockhash"))["vout"][0]
+    require(paid["value"] * 10**8 == SATS and paid["scriptPubKey"]["hex"] == recipient,
+            "Expected the whole deposit at the recipient")
+    print(f"PASS: two wallets signed the payout of {SATS} sats, and a fee of {fast['fee']} replaced {slow['fee']}",
+          flush=True)
+    return rpc
+
+
+def second(rpc, miner, deposit):
+    """One of three never signs, and the depositor takes the bitcoin back."""
+    miner(1)
+    require(deposit.decision() == "release", "Expected the decision to release the payout")
+    psbt = None
+    for signer in deposit.signers[:2] * 2:
+        signed = deposit.sign(signer, *([] if psbt is None else [psbt]))
+        psbt = signed["psbt"]
+    require((signed["signers"], signed["nonces"], signed["signatures"]) == (3, 2, 0) and not signed["complete"],
+            "Expected no signature without the third nonce")
+    depositor, operator, _ = deposit.signers
+    options = ("back", deposit.txid, "--csv-delay", core.CSV_DELAY, "--feerate", 3)
+    operator.call(*options, fails="does not hold the output's refund key")
+    require(not depositor.call(*options)["sent"], "The refund went out before the CSV delay")
+    # The payment has two confirmations.
+    miner(core.CSV_DELAY - 2 - BLOCKS)
+    require(deposit.decision() == "release", "Expected enough blocks for the payout")
+    miner(1)
+    require(deposit.decision() == "late", "Expected the payout to be late")
+    deposit.sign(depositor, fails="and it needs 2")
+    require(not depositor.call(*options)["sent"], "The refund went out before the CSV delay")
+    miner(1)
+    refund = depositor.call(*options)
+    require(refund["sent"], "Expected the refund to go out")
+    miner(1)
+    shown = rpc.call("getrawtransaction", refund["txid"], 1, rpc.call("getbestblockhash"))
+    require((len(shown["vin"]), len(shown["vout"]), len(shown["vin"][0]["txinwitness"])) == (1, 1, 3),
+            "Expected a refund with one input and one output through the leaf")
+    print(f"PASS: without the third signer the depositor's wallet took {refund['sats']} sats back after "
+          f"{core.CSV_DELAY} blocks", flush=True)
+
+
+def run(bitcoind, datadir, files):
+    parties = depositor, operator, auditor = [Party(name) for name in ("depositor", "operator", "auditor")]
+    node = start_regtest(bitcoind, datadir)
+    rpc = node.__enter__()
+
+    def attach(new):
+        for party in parties:
+            party.rpc = new
+        return new
+
+    def mine(blocks):
+        parties[0].rpc.call("generatetoaddress", blocks, address, timeout=90)
+
+    def restart():
+        nonlocal node, rpc
+        node.__exit__(None, None, None)
+        node = start_regtest(bitcoind, datadir, resume=True)
+        rpc = node.__enter__()
+        for name in ("miner", *(party.name for party in parties)):
+            rpc.call("loadwallet", name, timeout=60)
+        return attach(rpc)
+
+    try:
+        attach(rpc)
+        for name in ("miner", *(party.name for party in parties)):
+            rpc.call("createwallet", name, timeout=60)
+        address = rpc.call("getnewaddress", "", "bech32m", wallet="miner")
+        mine(104)
+        for party in (depositor, operator):
+            for _ in range(2):
+                rpc.call("sendtoaddress", rpc.call("getnewaddress", "", "bech32m", wallet=party.name), "0.02",
+                         wallet="miner")
+        mine(1)
+        recipient = rpc.call("validateaddress", address)["witness_program"]
+
+        deposit = Deposit(rpc, 0, depositor, [operator], recipient, files)
+        deposit.join(auditor, deposit.keys, fails="None of the keys is the wallet's")
+        deposit.join(operator, [*deposit.keys, deposit.keys[0]], fails="each only once")
+        deposit.join(operator, [operator.call("share", 1)["release"], deposit.keys[0]], fails="as `share 0` shows them")
+        mine(1)
+        rpc = first(rpc, mine, deposit, restart)
+
+        deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files)
+        mine(1)
+        second(rpc, mine, deposit)
+    finally:
+        node.__exit__(None, None, None)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("datadir", type=Path)
+    parser.add_argument("bitcoind", type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory() as files:
+        run(args.bitcoind, args.datadir, Path(files))
+
+
+if __name__ == "__main__":
+    main()

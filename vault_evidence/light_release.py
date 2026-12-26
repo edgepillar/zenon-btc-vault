@@ -76,10 +76,10 @@ def decide(record, node, terms, txid, depth, blocks):
         return Step("wait", str(wait))
 
 
-def payout(rpc, terms, txid):
-    """The output that the payout spends, and the recipient's script and address."""
+def payout(rpc, terms, txid, height):
+    """The output that the payout spends, with the height of its block, and the recipient's script and address."""
     script = "5120" + terms.recipient.hex()
-    return {"txid": txid[::-1].hex(), "vout": 0, "sats": terms.amount, "script": script,
+    return {"txid": txid[::-1].hex(), "vout": 0, "height": height, "sats": terms.amount, "script": script,
             "address": rpc.call("decodescript", script)["address"]}
 
 
@@ -98,8 +98,9 @@ def main():
         node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0))
         record = known(asked["record"], lambda value: Vault.read(bytes.fromhex(value)))
         step = decide(record, node, terms, txid, depth, blocks)
+        found = None if step.step != "release" else payout(node.rpc, terms, txid, step.before - terms.csv_delay)
         answer = {"step": step.step, "reason": step.reason, "method": None, "evidence": None, "wakeAt": None,
-                  "before": step.before, "payout": payout(node.rpc, terms, txid) if step.step == "release" else None}
+                  "before": step.before, "payout": found}
     except OSError as error:
         raise RegtestError(f"The Bitcoin node did not answer: {error}") from error
     print(json.dumps(answer))
