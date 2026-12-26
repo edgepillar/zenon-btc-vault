@@ -42,7 +42,8 @@ def fields(interface):
 
 def numbers(source, *names):
     """The module's constants of these names."""
-    return [int(re.search(rf"^pub const {name}: u\d+ = ([\d_]+);$", source, re.M)[1].replace("_", "")) for name in names]
+    found = (re.search(rf"^pub const {name}: u\d+ = ([\d_]+);$", source, re.M)[1] for name in names)
+    return [int(number.replace("_", "")) for number in found]
 
 
 class OperatingTests(unittest.TestCase):
@@ -143,8 +144,9 @@ class OperatingTests(unittest.TestCase):
         csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
         shown = lambda fields: ", ".join(f"{name}: {value}" for name, value in fields.items())  # noqa: E731
         run = (VAULT / "light-signet.ts").read_text(encoding="utf-8")
+        relayer = {**{name: rules[name] for name in ("depth", "patience", "steps")}, "room": room}
         for line in (
-                f"relayer: {{ {shown({name: rules[name] for name in ('depth', 'patience', 'steps')})}, room: {room} }},",
+                f"relayer: {{ {shown(relayer)} }},",
                 f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay}, room: {room}, "
                 f"fee: {fee:_} }},",
                 f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},",

@@ -212,8 +212,8 @@ class Action:
     parent: bytes | None = None
     headers: tuple[bytes, ...] = ()
     wake_at: int | None = None
-    # Whether a tick goes out although the kind says something else: before a block that did not fit, or while the client
-    # follows another chain.
+    # Whether a tick goes out although the kind says something else: before a block that did not fit, or while the
+    # client follows another chain.
     ticks: bool = False
 
     @property
@@ -391,7 +391,8 @@ def choose(views, lag_alert=3):
 def prove(rpc, txid, root, kept, witness, apart=False, height=None):
     """The height of the block that holds a transaction, which the caller may know, and the evidence for it that the
     contract takes while the client's root is at `root`: the block's header, or below the root the headers up to one
-    whose hash the client keeps. With `apart` a witness proof leaves out the block's coinbase, which `coinbase_of` gives."""
+    whose hash the client keeps. With `apart` a witness proof leaves out the block's coinbase, which `coinbase_of`
+    gives."""
     require(root >= 0 and kept > 0, "Expected the root's height and how many blocks share a kept hash")
     require(witness or not apart, "Only a witness proof leaves its coinbase out")
     if height is None:
