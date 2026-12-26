@@ -4,8 +4,8 @@ The depositor and an operator each have a wallet. They exchange public keys, fin
 pays into it as the owner's program says. Once the signer's decision releases the payout, both sign it, in two rounds
 that survive a restart of the node. It pays the recipient the whole deposit, and a second transaction pays the fee,
 first too little and then more. For another deposit three wallets share the key and one of them never signs. The
-depositor's wallet alone takes the bitcoin back once the CSV delay has passed. The vault's record is written here by
-hand.
+depositor's wallet alone takes the bitcoin back once the CSV delay has passed, first with too low a fee and then with a
+higher one. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind>
 """
@@ -136,8 +136,9 @@ def second(rpc, miner, deposit):
     deposit.sign(depositor, fails="and it needs 2")
     require(not depositor.call(*options)["sent"], "The refund went out before the CSV delay")
     miner(1)
-    refund = depositor.call(*options)
-    require(refund["sent"], "Expected the refund to go out")
+    slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
+    require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
+    require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
     miner(1)
     shown = rpc.call("getrawtransaction", refund["txid"], 1, rpc.call("getbestblockhash"))
     require((len(shown["vin"]), len(shown["vout"]), len(shown["vin"][0]["txinwitness"])) == (1, 1, 3),
