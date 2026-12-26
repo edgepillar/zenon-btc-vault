@@ -7,7 +7,7 @@ Every call fits the 2 million gas that Zeno's specification gives an input on
 mainnet, at the starting values of a gas table that is not final.
 
 It is a prototype that nobody has audited. The
-[design note](../registrar-spv.md#a-vault-that-holds-a-light-client) has the
+[design note](../light-vault-design.md) has the
 costs and compares it with the vault in [`contract-spv`](../contract-spv). It
 has [run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client) with
 the programs below, and its client has followed the
@@ -144,7 +144,7 @@ held for the blocks from height 959,144 on
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
    be, and for how long, before a deposit, before a refund, and before the
    client's root passes it. The [prices of a
-   forgery](../registrar-spv.md#a-vault-that-holds-a-light-client) follow from
+   forgery](../light-vault-design.md#what-a-forgery-costs) follow from
    them. `CSV_DELAY` says how many blocks after the funding its depositor can
    take the bitcoin back alone. The deposit takes about 180 of them with these
    rules, and the payout has to confirm in the rest. So it is 1,008 there, a
@@ -517,7 +517,7 @@ also says what the vault holds for it.
   branch. With mainnet's rules one such branch costs a pool with 45 percent
   about 1,500 BTC and 22 days, and one with 40 percent 210,000 BTC. It can carry
   the refunds of all deposits whose owners take part, so
-  [the price](../registrar-spv.md#a-vault-that-holds-a-light-client) bounds what
+  [the price](../light-vault-design.md#what-a-forgery-costs) bounds what
   they may hold together.
 - Those of the [light client](../light-client/README.md#known-limits). Above
   all, one honest relayer has to show the public chain within the delay. After a

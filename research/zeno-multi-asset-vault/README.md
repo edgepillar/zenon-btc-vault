@@ -187,7 +187,7 @@ they are.
 A [second version](contract-light-client/README.md) takes its place, and only
 that one still gets new features. It holds a Bitcoin light client in its own
 storage. Seven calls take the place of sixteen, and all of them
-[fit](registrar-spv.md#a-vault-that-holds-a-light-client) the smaller inputs
+[fit](light-vault-design.md#what-each-call-costs) the smaller inputs
 that Zeno plans for its mainnet. It is a prototype.
 
 ## Recorded handoff

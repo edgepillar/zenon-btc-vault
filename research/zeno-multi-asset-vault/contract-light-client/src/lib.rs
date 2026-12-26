@@ -21,7 +21,7 @@
 //! The fixture runs on regtest and starts at its genesis block. The feature
 //! `mainnet` has mainnet's rules, a real block as its root and the depths and
 //! delays of a deployment, and `signet` has short ones for the public Signet.
-//! `../registrar-spv.md` has the design and the costs. This is a prototype that
+//! `../light-vault-design.md` has the design and the costs. This is a prototype that
 //! nobody has audited.
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(target_arch = "wasm32", no_builtins)]
