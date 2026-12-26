@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `49fd4b2`, passed on 26 December 2026 in 84 minutes once the
+The latest run, at `0ef0a64`, passed on 26 December 2026 in 83 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -25,15 +25,16 @@ processes of their own.
 1. The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), put the
    client into the contract and brought it to block 102. The first of its two
    Bitcoin nodes did not answer, so it followed the second one and told its
-   operator. [`light-status.ts`](light-status.ts) looked from outside and found
-   nothing wrong.
-2. [`light-deposit.ts`](light-deposit.ts) said what to pay, and the depositor's
-   wallet paid it in block 103. Once the client had settled that block, the
-   program registered the deposit with 745,646 gas. Another account could not
-   use the payment (code 8), and the depositor could not use it twice (code 10).
-   Another account's `relay` of a block that the client had already counted as a
-   `tick`. The depositor took the one authorization, and a second one failed
-   (code 13).
+   operator. Then it made room for 116 blocks to come with six calls of `fill`.
+   [`light-status.ts`](light-status.ts) looked from outside and found nothing
+   wrong.
+2. [`light-deposit.ts`](light-deposit.ts) said what to pay for a deposit of 7
+   ZNN, and the depositor's wallet paid 0.0125 BTC in block 103. Once the client
+   had settled that block, the program registered the deposit with a fee of 1
+   ZNN and 763,272 gas. Another account could not use the payment (code 8), and
+   the depositor could not use it twice (code 10). Another account's `relay` of
+   a block that the client had already counted as a `tick`. The depositor took
+   the one authorization, and a second one failed (code 13).
 3. No payout came, so the depositor's wallet took the bitcoin back in block 109,
    the first that the CSV delay of six blocks allows.
 4. The flow killed the relayer. Core mined a heavier branch that confirmed the
@@ -44,9 +45,9 @@ processes of their own.
    Once the pause was over, the relayer sent the answer in two pieces.
 5. The refund's old proof failed (code 1), and the new one did too (code 7)
    until the branch had led for the contract's delay. Then
-   [`light-refund.ts`](light-refund.ts) got the deposit back with 749,131 gas.
-   The withdrawal was relayed, released and received on L1. A second refund
-   failed (code 13).
+   [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 780,028 gas. The
+   withdrawal was relayed, released and received on L1. A second refund failed
+   (code 13).
 6. The depositor paid for a second deposit in block 122.
    [`light-release.ts`](light-release.ts) watched without a key of its own. It
    waited until Settlement had finalized the deposit and the authorization, and
@@ -55,11 +56,11 @@ processes of their own.
    them in block 124, and a refund could not have come before block 128. A last
    look from outside found nothing wrong.
 
-The relayer made 58 calls, all of them successful, with 42,579,959 gas and
-1,179,580 for the dearest, of the 2 million that the flow gives each call. It
+The relayer made 64 calls, all of them successful, with 47,021,643 gas and
+1,182,486 for the dearest, of the 2 million that the flow gives each call. It
 raised no other alert than those two.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51892398331/job/160436639024)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51933076536/job/160566315807)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -68,17 +69,20 @@ the devnet is up:
 | --- | --- | ---: | --- |
 | [`8448471`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51673915257/job/159732744237) | 24 | 56 | The first one, which the tag `light-vault-devnet-2026-12-24` keeps. The relayer's service, a heavier branch and a refund that the flow proves itself. The module has 46,746 bytes and code hash `3d5ba672…` |
 | [`dc0c3dd`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51699930968/job/159818636319) | 25 | 55 | The depositor's own programs, and a module that takes a long coinbase in pieces, with 50,638 bytes and code hash `7b2bab8f…` |
-| [`4403570`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51718895659/job/159880517572) | 25 | 58 | Today's module of 50,646 bytes with code hash `089a53be…`, in which a `relay` of known blocks is a `tick` |
+| [`4403570`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51718895659/job/159880517572) | 25 | 58 | A module of 50,646 bytes with code hash `089a53be…`, in which a `relay` of known blocks is a `tick` |
 | [`ab7bcc4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51741091262/job/159951939382) | 25 | 58 | A second Bitcoin node for the relayer, and a first one that does not answer |
 | [`e13d931`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51756228323/job/160000528161) | 25 | 58 | The pause of Settlement and the alert `paused` |
 | [`b75dd24`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51820121090/job/160204883026) | 25 | 77 | A second deposit that is paid out, and `light-release.ts` |
 | [`784795a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51832919399/job/160245700053) | 25 | 77 | The depositor's program takes the authorization |
 | [`da4022b`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51850745222/job/160302784084) | 25 | 77 | `light-status.ts` |
 | [`dc1ea29`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51880554014/job/160398655413) | 26 | 77 | Two wallets of Bitcoin Core for the second deposit. Until then the flow signed the payout itself, and until `49fd4b2` the first deposit's refund |
+| [`49fd4b2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51892398331/job/160436639024) | 26 | 84 | The depositor's wallet pays for the first deposit and takes it back |
+| [`4a073f8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51923390888) | 26 | 82 | Both payments with `light_wallet.py pay`, which keeps their order when the fee is raised |
+| [`0ef0a64`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51933076536/job/160566315807) | 26 | 83 | Today's module of 53,599 bytes with code hash `371f5f89…`: room for the blocks to come, a fee, and the deposit and the bitcoin as two amounts |
 
-From `4403570` on the depositor's calls took the same gas in every run, but for
-three units in a registration. The authorization takes 439,715, exactly what the
-contract's tests measure for it.
+From `4403570` to `4a073f8` the depositor's calls took the same gas in every
+run, but for three units in a registration. In the latest run the authorization
+took 460,460, exactly what the contract's tests measure for it.
 
 Five attempts failed. The first stopped at the flow's type check. In the second
 the flow decided for the relayer itself and sent an input every few Momentums,

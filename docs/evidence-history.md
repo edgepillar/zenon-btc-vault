@@ -817,6 +817,11 @@ A seventy-second added the log of the run that takes that vault's first deposit
 back with the depositor's wallet.
 [2026-12-26 light vault wallet refund manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-wallet-refund.json) ·
 [2026-12-26 light vault wallet refund checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-wallet-refund)
+A seventy-third added the logs of two runs of that vault: one that pays with the
+new command of its wallet program, and one of the contract that keeps room for
+the blocks to come.
+[2026-12-26 light vault room manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-room.json) ·
+[2026-12-26 light vault room checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-room)
 
 ## Multi-asset and payable evidence
 
