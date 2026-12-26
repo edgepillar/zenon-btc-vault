@@ -187,6 +187,55 @@ as the root. The dearest input took 1,827,868 gas with the new table, and a day
 58 million.
 ([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51713924342/job/159864333092))
 
+## What proving a call costs
+
+On a domain with validity proofs somebody has to prove each call. Zeno has no
+program for that in a release yet.
+[`measure-call.sh`](header-proving/measure-call.sh) builds one that does the
+parts that cost the most. The pinned executor writes down what each call of the
+cost test reads, writes and returns. The
+[program](header-proving/call/src/lib.rs) then runs the call again in SP1, from
+the root of a state with 100,000 other values and a proof of each value that the
+call needs. It runs the contract in
+[wasmi](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R14-wasmi-runtime-configuration.md),
+the interpreter that Zeno has chosen. All 150 recorded calls end there with the
+same gas, the same result and the same new root as in the executor, which uses
+another interpreter.
+
+| Call | Gas | Units | Units for a further one | Units for each gas of it |
+| --- | ---: | ---: | ---: | ---: |
+| `tick` | 821,161 | 15.9 million | 2.0 million | 15 |
+| `fill` | 989,169 | 17.3 million | 3.4 million | 18 |
+| `authorize` | 814,756 | 16.3 million | 2.4 million | 19 |
+| `relay` with a block, and a step of the root | 1,039,048 | 18.9 million | 4.8 million | 15 |
+| `relay` with four blocks, and four steps of the root | 1,533,845 | 25.7 million | 11.6 million | 15 |
+| `register` | 1,570,703 | 28.7 million | 14.7 million | 17 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,922,035 | 35.0 million | 20.9 million | 17 |
+| `refund` | 1,577,076 | 28.6 million | 14.6 million | 17 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,850,924 | 33.4 million | 19.4 million | 17 |
+
+A unit is SP1's own measure of the work. The third column has the whole proof of
+one call. Of that, some 14 million go into the module: the interpreter checks
+and translates its 68 KB, counters of gas included. A batch does that once for
+all of its calls, so the fourth column has what one more call in the same proof
+takes, and the last one divides that by the gas that is not for loading the
+module.
+[Run at `99df71d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51944443370/job/160602155574)
+
+The table is a warning. Zeno wants a unit of gas to stand for [at most six
+units](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
+of work, and the starting values of its table come from a measurement of other
+code, where the typical one took about five. This contract takes 15 to 19. Its
+code has the interpreter make about one step for each gas, and a step takes
+about as many units. If the final table makes up for that, its calls cost some
+three times the gas. A `relay` of a block would still fit an input then, but no
+`register` and no `refund` would. They would have to come in pieces, as a long
+coinbase does, or the domain would have to offer a function for SHA-256.
+
+One call has really been proven, a `tick` of 16.6 million units. That took 2,250
+seconds on a machine with four CPUs and 16 GB, and the proof verified.
+[Run at `c09d535`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51938045242/job/160582056640)
+
 ## What a forgery costs
 
 With mainnet's rules a deposit and its refund wait for 144 blocks and six hours.
@@ -194,9 +243,9 @@ The depositor can take the bitcoin back alone 1,008 blocks after its funding, a
 week, of which the deposit takes about 180. Until 25 December 2026 these rules
 had the fixture's six blocks, so the bitcoin could go back before the vault even
 took the deposit. Now the module does not build unless the payout has at least
-as long as the deposit takes.
-The model of [Racing the delays](registrar-spv.md#racing-the-delays) prices what a miner
-captures with a private branch:
+as long as the deposit takes. The model of [Racing the
+delays](registrar-spv.md#racing-the-delays) prices what a miner captures with a
+private branch:
 
 | Capture | Blocks | Delay | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -250,11 +299,12 @@ Four things made it fit:
 
 What speaks for a client in the runtime all the same:
 
-- Proving costs more. By the rule of the new table a unit of gas stands for up
-  to six units of proving work, so a block takes up to 2.3 million units here,
-  where the runtime's client takes 466,000. On Zeno's
-  [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
-  the core proofs of a day would take over three hours instead of forty minutes.
+- Proving costs more. A block takes 4.8 million units here and four in one call
+  11.6 million, [besides the module](#what-proving-a-call-costs), where the
+  runtime's client takes 466,000 for each. On Zeno's [reference
+  machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
+  the core proofs of a day would take over four hours instead of forty minutes,
+  and over nine if each input has a batch of its own.
 - Three quarters of a `tick` go into loading the module, which has 54 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
@@ -310,7 +360,9 @@ first and then twice as many.
 ## What is not shown yet
 
 The gas is what the new table's starting values give. They are not final, no
-release has them, and nobody has proved such a call. The contract has
-[run on the devnet](spv-devnet-runs.md#the-vault-on-a-light-client) with its
-relayer and its depositor's programs, through a heavier branch that confirmed
-the refund again. It is a prototype that nobody has audited.
+release has them, and [what a proof takes](#what-proving-a-call-costs) says that
+some of them are too low for this contract. No proof covers what the runtime
+does besides the contract, such as paying the deposit out. The contract has [run
+on the devnet](spv-devnet-runs.md#the-vault-on-a-light-client) with its relayer
+and its depositor's programs, through a heavier branch that confirmed the refund
+again. It is a prototype that nobody has audited.

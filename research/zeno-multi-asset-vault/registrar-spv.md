@@ -2294,8 +2294,9 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
   headers would fit a call. A
   [vault that holds a light client](#a-vault-that-holds-a-light-client) fits
-  there, at the starting values of a gas table that is not final. It is a
-  prototype that has run on the devnet. The same client in the domain's
+  there, at the starting values of a gas table that is not final and that
+  [may be too low](light-vault-design.md#what-proving-a-call-costs) for it. It
+  is a prototype that has run on the devnet. The same client in the domain's
   [runtime](light-client/README.md) would cost less, but it is no part of Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
