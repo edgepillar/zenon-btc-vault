@@ -459,10 +459,9 @@ be locked between the two rounds of a signature.
 6. If no payout came, the depositor takes the bitcoin back with
    `wallet back "$txid" --csv-delay 1008 --feerate 5`. The txid that it prints
    goes into the `refunds` of `light-refund.ts`. To raise the fee before a block
-   has it, run it again with a higher rate. That makes another refund
-   with a txid of its own,
-   and `refunds` needs both. This also works if the vault has not taken the
-   deposit, wherever its output lies in the payment.
+   has it, run it again with a higher rate. That makes another refund with a
+   txid of its own, and `refunds` needs both. This also works if the vault has
+   not taken the deposit, wherever its output lies in the payment.
 
 `join` reads the wallet's private master key from the node and hands it back in
 the output's descriptor, since Core takes none without. No other step touches
