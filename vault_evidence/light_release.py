@@ -27,7 +27,7 @@ from pathlib import Path
 import sys
 
 from regtest import BitcoinRPC, RegtestError, require
-from vault_evidence.light_owner import CSV_DELAY, FUNDING, REFUNDED, REGISTERED, Node, Vault, agreed
+from vault_evidence.light_owner import CSV_DELAY, FUNDING, REFUNDED, REGISTERED, Node, Vault, agreed, missing_payment
 from vault_evidence.spv_owner import Wait, hash_of, known
 
 
@@ -48,7 +48,7 @@ def decide(record, node, terms, txid, depth, blocks):
     try:
         found = node.find([txid])
         if found is None:
-            raise Wait("The node's chain does not hold the payment")
+            raise Wait(missing_payment(node, txid))
         _, height, transaction, _ = found
         if not terms.paid_by(transaction):
             return Step("refused", "The payment does not pay the agreed output first and commit to the agreed terms")

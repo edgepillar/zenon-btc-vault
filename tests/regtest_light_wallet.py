@@ -22,7 +22,7 @@ import time
 from regtest import require, start_regtest
 from tests import regtest_vault_spv_core as core
 from tests.light_wallets import Party
-from vault_evidence.light_owner import AUTHORIZED, agreed
+from vault_evidence.light_owner import AUTHORIZED, Node, agreed
 from vault_evidence.spv_deposit import payment
 
 SATS, BLOCKS = 1_250_000, 2
@@ -165,6 +165,8 @@ def second(rpc, miner, deposit):
     slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
     require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
+    require([Node(rpc).waits(bytes.fromhex(each["txid"])[::-1]) for each in (slow, refund)] == [False, True],
+            "Expected the owner's node to know which refund waits")
     miner(1)
     shown = rpc.call("getrawtransaction", refund["txid"], 1, rpc.call("getbestblockhash"))
     require((len(shown["vin"]), len(shown["vout"]), len(shown["vin"][0]["txinwitness"])) == (1, 1, 3),

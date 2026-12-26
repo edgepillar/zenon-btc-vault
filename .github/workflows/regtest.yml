@@ -92,6 +92,8 @@ jobs:
           python3 -B -m tests.regtest_light_release "$release_datadir" "$work_dir/bitcoind"
           wallet_datadir="$(mktemp -d "${work_dir}/regtest-light-wallet.XXXXXX")"
           python3 -B -m tests.regtest_light_wallet "$wallet_datadir" "$work_dir/bitcoind"
+          pruned_datadir="$(mktemp -d "${work_dir}/regtest-pruned-node.XXXXXX")"
+          python3 -B -m tests.regtest_pruned_node "$pruned_datadir" "$work_dir/bitcoind"
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
           # Again with the hash and the division that take a contract less gas, and
           # the coinbase in pieces.

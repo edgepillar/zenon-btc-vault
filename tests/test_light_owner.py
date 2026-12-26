@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from regtest import RegtestError
+from regtest import RegtestError, RPCError
 from tests.test_light_relayer import GENESIS, RAW, grow, learned
 from tests.test_spv_evidence import MAIN
 from vault_evidence import light_owner
@@ -30,8 +30,8 @@ PAID = SimpleNamespace(outputs=list(TERMS.outputs))
 class Node:
     """A node with a chain and transactions in some of its blocks, whose coinbases have `coinbase` bytes."""
 
-    def __init__(self, chain, held, coinbase=200):
-        self.chain, self.held = chain, held
+    def __init__(self, chain, held, coinbase=200, mempool=(), unspent=True):
+        self.chain, self.held, self.mempool, self.left = chain, held, mempool, unspent
         self.coinbase = bytes(at % 251 for at in range(coinbase))
         self.height = chain.height
 
@@ -41,6 +41,13 @@ class Node:
     def find(self, txids, spends=None):
         assert spends in (None, (FUNDING_TX, 0))
         return next(((txid, *self.held[txid], self.coinbase) for txid in txids if txid in self.held), None)
+
+    def waits(self, txid):
+        return txid in self.mempool
+
+    def unspent(self, txid, vout):
+        assert (txid, vout) == (FUNDING_TX, 0)
+        return self.left
 
     def prove(self, txid, height, root, witness, apart=False):
         assert height == self.held[txid][0]
@@ -71,6 +78,11 @@ class DepositTests(unittest.TestCase):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300))
         self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 20).step, "pay")
+        # A payment that waits, and one that the wallet has replaced.
+        for mempool, reason in (([FUNDING_TX], "waits in the node's mempool"), ([], "If its fee was raised")):
+            step = deposit(client, None, Node(chain, {}, mempool=mempool), TERMS, FUNDING_TX, 20, 20)
+            self.assertEqual(step.step, "wait")
+            self.assertIn(reason, step.reason)
         # The client's tip is not on the node's chain, or nobody has called the vault for long.
         other = grow(GENESIS, 31, salt=1)
         for node, expected in ((Node(other, {}), "wait"), (Node(grow(chain, 1), {}), "pay")):
@@ -88,7 +100,7 @@ class DepositTests(unittest.TestCase):
         self.assertEqual(step.step, "refused")
         self.assertIn("too long", step.reason)
         # Not on the node's chain yet, or not in the client's best chain.
-        self.assertIn("does not hold the transaction", deposit(client, None, Node(chain, {}), TERMS, FUNDING_TX, 20,
+        self.assertIn("nor its mempool holds the payment", deposit(client, None, Node(chain, {}), TERMS, FUNDING_TX, 20,
                                                                20).reason)
         branch = grow(chain, 3, salt=2, at=8)
         forked = Node(branch, {FUNDING_TX: (10, PAID)})
@@ -147,7 +159,11 @@ class RefundTests(unittest.TestCase):
         for kept, expected in ((record(REFUNDED), "refunded"), (None, "unknown"),
                                (record(depositor=b"\x99" * 20), "unknown")):
             self.assertEqual(ask(320, kept, node, [REFUND_TX]).step, expected)
-        self.assertIn("None of the refunds", ask(320, record(), Node(chain, {}), [REFUND_TX]).reason)
+        for elsewhere, reason in (({"mempool": [REFUND_TX]}, "A refund waits"), ({}, "no refund has gone out yet"),
+                                  ({"unspent": False}, "Another transaction than the refunds")):
+            found = ask(320, record(), Node(chain, {}, **elsewhere), [b"\x00" * 32, REFUND_TX])
+            self.assertEqual(found.step, "wait")
+            self.assertIn(reason, found.reason)
 
     def test_a_long_coinbase_goes_first_in_pieces(self):
         chain = grow(GENESIS, 30)
@@ -190,6 +206,21 @@ class NodeTests(unittest.TestCase):
         self.assertEqual((found.txid, carried), (refunding.txid, coinbase))
         proofs = [node.prove(refunding.txid, 108, 100, *how) for how in ((False,), (True,), (True, True))]
         self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
+
+    def test_the_mempool_holds_a_transaction_or_not(self):
+        def call(method, txid):
+            self.assertEqual((method, txid), ("getmempoolentry", FUNDING_TX[::-1].hex()))
+            if answer is None or answer < 0:
+                raise RPCError(method, answer)
+            return {"vsize": answer}
+
+        node = light_owner.Node(SimpleNamespace(call=lambda *_: 100))
+        node.rpc = SimpleNamespace(call=call)
+        for answer, expected in ((150, True), (-5, False)):
+            self.assertIs(node.waits(FUNDING_TX), expected)
+        answer = -28
+        with self.assertRaises(RPCError):
+            node.waits(FUNDING_TX)
 
     def test_an_output_that_the_mempool_spends_is_spent(self):
         asked = []

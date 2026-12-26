@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import { HEAD, relayLight, type LightDecision, type LightIO, type LightView, type Sent } from "./light-relayer.js"
-import { parseLightConfig, type LightServiceConfig } from "./light-relayer-service.js"
+import { parseLightConfig, python, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
 
@@ -260,5 +262,22 @@ test("the service takes the configuration that its page shows, and refuses a wro
   ]
   for (const change of wrong) {
     assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
+  }
+})
+
+test("a decision that fails says why", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "light-decision-"))
+  try {
+    await writeFile(join(directory, "regtest.py"), "class RegtestError(RuntimeError): pass\n")
+    await writeFile(join(directory, "decision.py"), [
+      "import json, sys", "from regtest import RegtestError", "asked = json.load(sys.stdin)", "print('first')",
+      "if asked == 'node': raise RegtestError('The node is down')", "if asked == 'key': {}['tx']", "print(json.dumps([asked]))",
+    ].join("\n"))
+    const ask = async (input: string) => await python(directory, ["decision"], JSON.stringify(input))
+    assert.deepEqual(await ask("all"), ["all"])
+    await assert.rejects(ask("node"), { message: "The decision ended with 1: The node is down" })
+    await assert.rejects(ask("key"), { message: "The decision ended with 1: KeyError: 'tx'" })
+  } finally {
+    await rm(directory, { recursive: true })
   }
 })
