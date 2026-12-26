@@ -870,13 +870,15 @@ the root 1.5 million.
 [`contract-light-client`](contract-light-client/README.md) is a vault with that
 light client in its own storage. It needs no change of the runtime. A call
 carries a few headers and never the depth, so every call fits the 2 million gas
-of an input on mainnet, at the starting values of the new gas table. Six calls
+of an input on mainnet, at the starting values of the new gas table. Seven calls
 take the place of sixteen:
 
 - Anyone relays headers with `relay`, and keeps the client's clock running with
   `tick` while no block comes.
+- Anyone makes room for blocks to come with `fill`.
 - The owner hands the deposit over with `register`, which takes the proof of the
-  funding output with it. The funding commits to the same terms as before.
+  funding output with it. The funding commits to the same terms as before, but
+  the deposit and the bitcoin are two amounts.
 - `authorize` issues the one authorization.
 - `refund` takes the proof of the depositor's refund and pays the deposit back.
   A record, a claim, holds, anchors and a delivery are gone, since the client
@@ -898,7 +900,7 @@ than the refund in a block with 14 levels.
 | `relay` with four blocks, and four steps of the root | 1,045,257 | 1,506,924 |
 | `tick` | 445,046 | 784,512 |
 | `register` | 1,148,179 | 1,533,933 |
-| `register` in a block with 14 levels and a coinbase of 3,072 bytes | 1,520,159 | 1,910,873 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,520,159 | 1,910,873 |
 | `authorize` | 439,715 | 775,653 |
 | `refund` | 1,140,553 | 1,524,505 |
 | `refund` from a block that the root has passed, with seven headers | 1,204,622 | 1,568,168 |
@@ -942,6 +944,20 @@ longer delay or a deeper refund raises it, for the time that an honest owner
 then waits. The figures assume a relayer that shows the public chain at once.
 One that takes three minutes lowers them by a few percent at most.
 
+The storage quota needed a remedy of its own. A contract holds only as many bytes
+as somebody has bought for it, and a call that needs more fails as a whole. Until
+December 2026 anyone could use this vault's quota up with small deposits that
+come back. From then on every call with a public block failed, while a miner
+could buy just the bytes that the calls with a private branch needed. The prices
+below would have bought much less than they say. Now the contract keeps room in
+leaves of zeros, 208 bytes for each block to come. A block's leaves come out of
+that room and go back into it, so the call as a whole needs no quota. The vault
+takes a deposit only while it has room for 1,500 blocks, and takes a fee with it
+that has to pay for more storage than the deposit uses. A
+[test](contract-light-client/src/tests.rs) uses the quota up and then lets the
+public chain take the lead back from a private branch, and the deposit goes back
+to its owner. In a third of the random worlds below the quota is used up too.
+
 Four things made it fit:
 
 - The client's state. An ordinary block touches five values, and no input works
@@ -967,7 +983,7 @@ What speaks for the runtime all the same:
   where the runtime's client takes 466,000. On Zeno's
   [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
   the core proofs of a day would take over three hours instead of forty minutes.
-- Three quarters of a `tick` go into loading the module, which has 51 KB. Every
+- Three quarters of a `tick` go into loading the module, which has 54 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
   Bitcoin holds a client of its own and has to be relayed to.
@@ -981,7 +997,7 @@ What speaks for the runtime all the same:
   A coinbase as long as a block allows takes 125 calls of 1.64 million gas each,
   so a miner can no longer lock a deposit in custody. A deposit has no such way,
   since it comes with the proof of its funding. Beside a coinbase of more than
-  3,072 bytes the owner's program registers none, and the depositor takes the
+  2,816 bytes the owner's program registers none, and the depositor takes the
   bitcoin back with the CSV refund. The largest
   [coinbase measured](#open-items) has 2,379 bytes. `contract-spv` takes up to
   65,535 bytes in a call in chunks.
