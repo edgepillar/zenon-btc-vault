@@ -444,11 +444,13 @@ class World(Domain):
         self.off = {}
         # The client's clock whenever the relayer's node had a heavier chain than the miner, and when that lead began.
         self.ahead, self.led = [], None
-        self.longest, self.running, self.mining = 0, 0, True
+        self.longest, self.mining = 0, True
         # Whether the client held each refund's block, and whether deep enough for long enough.
         self.refunds = []
         # How many pieces of a long coinbase went before the owner's refund.
         self.pieces = 0
+        # For how many Momentums without a pause the owner has waited for the deposit.
+        self.waited = 0
         # How often somebody outside has seen each finding, or that all is well.
         self.watched = Counter()
 
@@ -593,7 +595,10 @@ class World(Domain):
             self.until = self.now + self.pause + random.choice([0, 0, 50])
             self.note(f"Settlement pauses for {self.pause}")
         client = self.vault.client()
-        if self.private is None or self.seen > self.private.tip:
+        if self.pause:
+            # Nobody can hand over the blocks that come now, so a lead counts from the end of the pause on.
+            self.led = None
+        elif self.private is None or self.seen > self.private.tip:
             # The clock moves by the client's patience at most until the next input.
             clock = client.clock + min(self.now - client.last, RULES.patience)
             self.led = clock if self.led is None else self.led
@@ -602,7 +607,7 @@ class World(Domain):
             self.led = None
         self.relay()
         if self.pause:
-            self.running = 0
+            self.off.clear()
             return
         if attack and not self.forged:
             if random.random() < 0.02:
@@ -624,7 +629,6 @@ class World(Domain):
         """While Settlement runs, the contract is on a lighter chain than the node's, or more than an input's blocks
         behind, for no longer than the relayer needs. Its clock never stands."""
         client = self.vault.client()
-        self.running += 1
         if self.now % 20 == 0:
             self.watch(client.tip)
         # Either way it takes the relayer one piece after another.
@@ -687,8 +691,10 @@ class World(Domain):
         self.owner = Owner(self, "refund", lambda: OwnerNode(self.public, height, proof, coinbase), {
             "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}})
         self.owner.start()
-        for _ in range(6_000):
+        # A long coinbase takes many calls, and none goes out in a pause.
+        while self.waited < 3_000:
             self.step(attack=False)
+            self.waited += not self.pause
             if self.lost():
                 # The pauses have left the branch so long that its refund lies below the client's root.
                 self.attack()
@@ -750,7 +756,8 @@ def main():
               f"{0 if helper is None else len(helper.gas)} calls of another, "
               f"off the node's chain for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
               f"{sum(held and not settled for held, settled in world.refunds)} too early, "
-              f"{world.pieces} pieces of a coinbase, {len(world.owner.calls)} calls of the owner's program", flush=True)
+              f"{world.pieces} pieces of a coinbase, {len(world.owner.calls)} calls of the owner's program in "
+              f"{world.waited} Momentums", flush=True)
 
 
 if __name__ == "__main__":

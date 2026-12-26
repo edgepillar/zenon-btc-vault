@@ -997,9 +997,10 @@ relayer is killed and started again now and then, and in some worlds a second
 one helps, which is down at times. The contract never followed a lighter chain
 than the node's for longer than the relayer needs. The forger was paid only
 where, during the contract's whole delay, the public chain never led for longer
-than the relayer needs to answer. It also reads from the vault's storage how
-deep a block lies, and for how long, as the contract does: in every refund that
-the worlds ask for, the contract pays exactly when that reading says so.
+than the relayer needs to answer, counted from the end of the last pause. It
+also reads from the vault's storage how deep a block lies, and for how long, as
+the contract does: in every refund that the worlds ask for, the contract pays
+exactly when that reading says so.
 [`light_owner.py`](../../vault_evidence/light_owner.py) decides with it when an
 owner's deposit and refund go out, and two
 [programs](contract-light-client/README.md#a-deposit-and-its-refund) send them.
