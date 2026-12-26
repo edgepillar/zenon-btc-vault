@@ -184,8 +184,9 @@ lifecycle on an isolated devnet, with evidence built from a live Core node,
 through to the refund received on L1. This contract and its evidence stay as
 they are.
 
-A [second version](contract-light-client/README.md) holds a Bitcoin light
-client in its own storage. Six calls take the place of sixteen, and all of them
+A [second version](contract-light-client/README.md) takes its place, and only
+that one still gets new features. It holds a Bitcoin light client in its own
+storage. Seven calls take the place of sixteen, and all of them
 [fit](light-vault-design.md#what-each-call-costs) the smaller inputs
 that Zeno plans for its mainnet. It is a prototype.
 

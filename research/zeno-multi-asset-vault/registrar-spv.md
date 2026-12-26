@@ -14,6 +14,13 @@ The deployed WASM is immutable and pinned by archived evidence, so the design
 targets a new contract version. Nothing here changes the existing contract,
 its module or its evidence.
 
+There are two such versions. The SPV-checked vault in
+[`contract-spv`](contract-spv/src/lib.rs) came first and is a legacy version
+now. The work goes on with the
+[vault on a light client](contract-light-client/README.md), which takes its
+place. The first one stays because the second one rests on its verifier and on
+what this note found out with it.
+
 From 2026-12-21 the SPV-checked vault takes no new features. A change to its
 contract fixes a finding of a review or of a run on a public network, so that
 the design can be reviewed as it stands and the work can move to such a run. Two

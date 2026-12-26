@@ -1,5 +1,9 @@
 # Running the SPV-checked vault
 
+**This is the older one of two vaults.** It takes no new features. For a new
+deployment take the [vault on a light client](contract-light-client/README.md),
+whose page says how to run it.
+
 This page is for someone who wants to run the
 [SPV-checked vault](contract-spv/src/lib.rs) on a network of their own: how to
 prepare a deployment, how to keep its relayer going, what each alert asks for,
@@ -10,9 +14,8 @@ The vault is a research prototype without an independent audit. Its programs
 have run on isolated devnets with regtest coins. Do not put real funds into it.
 It needs a domain that lets an input use 100 million gas, as on Zeno's devnet
 today. The domains with validity proofs that Zeno plans for its mainnet
-[allow far less](registrar-spv.md#a-domain-with-validity-proofs). The
-[vault on a light client](contract-light-client/README.md) fits there, and its
-page says how to run it.
+[allow far less](registrar-spv.md#a-domain-with-validity-proofs), and only the
+newer vault fits there.
 
 ## Who runs what
 
