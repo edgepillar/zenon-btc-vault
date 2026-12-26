@@ -1,20 +1,20 @@
 // Runs the vault that holds a Bitcoin light client on the isolated devnet, with a live Bitcoin Core node. No call gets
 // more than the 2 million gas that an input has on a domain with validity proofs.
 //
-// Bitcoin Core regtest mines the vault's funding and CSV refund for the devnet's chain ID and depositor. The relayer,
+// Two wallets of Bitcoin Core, the depositor's and an operator's, share the release key of each deposit. The relayer,
 // light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
 // hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
-// light-deposit.ts, says what to pay and registers the deposit once the client has settled the funding, and the depositor
-// takes the one authorization. Then the relayer is killed, Core mines a heavier branch that confirms the refund one block
-// later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator of the pause and
-// sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
+// light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program registers the deposit once the client
+// has settled the payment. The depositor takes the one authorization, but no payout comes, so after the CSV delay the
+// wallet takes the bitcoin back. Then the relayer is killed, Core mines a heavier branch that confirms this refund one
+// block later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator of the pause
+// and sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
 // depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
 // deposit back. The withdrawal is relayed, released and received on L1.
 //
-// The depositor then hands a second deposit over, and this one is paid out. Its release key lies in two wallets of Bitcoin
-// Core, the depositor's and an operator's, and the depositor's wallet pays for the deposit. light-release.ts, the program
-// of whoever signs a payout, waits until Settlement has finalized the depositor's authorization and says that the payout
-// may go out. Both wallets sign it, the operator's pays the fee, and Core takes it before a refund could come.
+// The depositor then hands a second deposit over, and this one is paid out. light-release.ts, the program of whoever signs
+// a payout, waits until Settlement has finalized the depositor's authorization and says that the payout may go out. Both
+// wallets sign it, the operator's pays the fee, and Core takes it before a refund could come.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -43,21 +43,17 @@ const STORAGE = 131_072n
 // about a batch a minute, and with inputs as often its backlog would never shrink. So the relayer sends one only when the
 // client's clock would stand, which it then does for some Momentums.
 const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180, storageAlert: 16_384, gasPerDay: 1_000_000_000 }
-// The depositor's programs look as often. The funding and the refund lie above block 90.
+// The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
-interface MainBranch {
+// What both deposits have in common.
+const SATS = 1_250_000
+const RECIPIENT = "42".repeat(32)
+
+interface Payment {
   fundingTxidRpc: string
-  fundingTxid: string
-  fundingVout: number
-  payoutSats: number
-  recipient: string
+  fundingHeight: number
   outputKey: string
-  refundKey: string
-  cooperativeKey: string
-  commitment: string
-  refundTxidRpc: string
-  refundHeight: number
   tip: number
 }
 
@@ -102,17 +98,13 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { contract, chainId, call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
+  const { call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
     return hex(key)
   }
   const node = ["--rpc-port", String(rpcPort), "--cookie", cookie]
-  const mine = async <T>(stage: "main" | "fork") => await python<T>(repo, [
-    "tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", hex(user.address.getBytes()),
-    "--contract-id", contract,
-  ])
   const wallets = async <T>(...command: string[]) => await python<T>(repo, ["tests.light_wallets", ...node, ...command])
   const prove = async (txid: string, ...flags: string[]) => {
     const { root } = await head()
@@ -124,30 +116,33 @@ async function lightVault(ctx: Ctx) {
     (await peek())?.tip === tip ? true : undefined)
   let running: RunningRelayer | undefined
   try {
-    const main = await mine<MainBranch>("main")
-    assert.equal(main.tip, 114)
+    const coins = await wallets<{ tip: number }>("start")
     running = startRelayer()
-    await waitForTip(main.tip)
+    await waitForTip(coins.tip)
     assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
 
-    // The depositor's program says what to pay, and hands the deposit over once the client has settled that.
-    const terms = {
-      asset: "ZNN", amount: main.payoutSats, recipient: main.recipient, refundKey: main.refundKey, cooperativeKey: main.cooperativeKey,
-    } as const
-    const asked = await runDeposit("payment.json", terms)
-    assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
-    const [output, data] = asked.payment?.outputs ?? []
-    assert.deepEqual([Object.values(output ?? {}), data], [[(main.payoutSats / 1e8).toFixed(8)], { data: main.commitment }])
-    const handedOver = await runDeposit("deposit.json", { ...terms, txid: main.fundingTxidRpc })
+    // The depositor's program says what to pay. Once the wallet has paid that and the client has settled it, the program
+    // hands the deposit over.
+    const pay = async (index: number, file: string) => {
+      const { refundKey, cooperativeKey } = await wallets<{ refundKey: string; cooperativeKey: string }>("keys", String(index))
+      const terms = { asset: "ZNN", amount: SATS, recipient: RECIPIENT, refundKey, cooperativeKey } as const
+      const asked = await runDeposit(file, terms)
+      assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
+      const payment = await wallets<Payment>("pay", JSON.stringify(asked.payment))
+      return { ...payment, terms: { ...terms, txid: payment.fundingTxidRpc } }
+    }
+    const first = await pay(0, "payment.json")
+    const handedOver = await runDeposit("deposit.json", first.terms)
     assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
     assert.deepEqual(handedOver.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"]])
 
-    const funding = await prove(main.fundingTxidRpc)
+    const funding = await prove(first.fundingTxidRpc)
+    const recipient = Buffer.from(RECIPIENT, "hex")
     const register: Args = [
-      BigInt(main.fundingVout), user.address.toString(), Buffer.from(main.recipient, "hex"), Buffer.from(main.outputKey, "hex"),
-      Buffer.from(main.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
+      0n, user.address.toString(), recipient, Buffer.from(first.outputKey, "hex"), Buffer.from(first.terms.refundKey, "hex"),
+      Buffer.from(funding.evidence, "hex"),
     ]
-    const deposit = BigInt(main.payoutSats)
+    const deposit = BigInt(SATS)
     // Another account cannot use the funding, and neither can the depositor again. Both get their deposits back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
     await call(user, "register", register, { deposit, abortCode: REGISTERED, outbox: 1 })
@@ -156,17 +151,21 @@ async function lightVault(ctx: Ctx) {
     const header = Buffer.from(funding.evidence, "hex").subarray(6, 86)
     const record = Buffer.concat([header.subarray(0, 4), header.subarray(36, 72), header.subarray(76)])
     await call(stranger, "relay", [BigInt(funding.height - 1), header.subarray(4, 36), record])
-    const outpoint: Args = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
-    const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex")]
+    // The contract takes a txid in the order of its bytes, which Bitcoin Core shows reversed.
+    const outpoint: Args = [Buffer.from(first.fundingTxidRpc, "hex").reverse(), 0n]
+    const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, recipient]
     await call(user, "authorize", authorize)
     await call(user, "authorize", authorize, { abortCode: CLOSED })
 
+    // No payout comes, so the depositor's wallet takes the bitcoin back.
+    const main = await wallets<{ refundTxidRpc: string; refundHeight: number; tip: number }>("back", first.fundingTxidRpc)
+    assert.equal(main.refundHeight, first.fundingHeight + CSV_DELAY)
+    await waitForTip(main.tip)
     const old = await prove(main.refundTxidRpc, "--witness")
     assert.equal(old.height, main.refundHeight)
     // The relayer keeps nothing that it could not read again but its budget.
     assert.deepEqual(await running.end("SIGKILL"), [null, "SIGKILL"])
-    const fork = await mine<{ tip: number }>("fork")
-    assert.equal(fork.tip, 120)
+    const fork = await wallets<{ refundHeight: number; tip: number }>("fork", main.refundTxidRpc, String(main.refundHeight))
     // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
     // whole answer to the branch back, and sends it once the pause is over.
     const setPause = (active: boolean) =>
@@ -177,38 +176,33 @@ async function lightVault(ctx: Ctx) {
     running = startRelayer()
     await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
     // Somebody outside sees both, and the program ends with an error for them.
-    const paused = await status("status-2.json", LIMITS, main.fundingTxidRpc)
+    const paused = await status("status-2.json", LIMITS, first.fundingTxidRpc)
     assert.deepEqual([paused.ended, paused.deposit], [1, "authorized"])
     for (const finding of ["closed", "branch"]) assert.ok(paused.findings.includes(finding), finding)
     await setPause(false)
     await waitForTip(fork.tip)
     assert.deepEqual(answers().slice(0, 3).map(({ blocks }) => blocks?.[0]), Array(3).fill(main.refundHeight))
     const refunding = await prove(main.refundTxidRpc, "--witness")
-    assert.equal(refunding.height, main.refundHeight + 1)
+    assert.equal(refunding.height, fork.refundHeight)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
     await call(user, "refund", refund(old.evidence), { abortCode: BITCOIN_EVIDENCE, returnData: BLOCK_NOT_IN_CHAIN })
     await call(user, "refund", refund(refunding.evidence), { abortCode: TOO_EARLY })
 
     // The depositor's program waits for the delay, and proves the refund wherever the root is by then.
-    const back = await paidBack({ txid: main.fundingTxidRpc, refunds: [main.refundTxidRpc] }, deposit)
+    const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, deposit)
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
-    const { refundKey, cooperativeKey } = await wallets<{ refundKey: string; cooperativeKey: string }>("keys")
-    const shared = { ...terms, refundKey, cooperativeKey }
-    const owed = await runDeposit("second-payment.json", shared)
-    assert.deepEqual([owed.ended, owed.steps, owed.made], [0, ["pay"], []])
-    const second = await wallets<{ fundingTxidRpc: string; fundingHeight: number }>("pay", JSON.stringify(owed.payment))
-    const agreed = { ...shared, txid: second.fundingTxidRpc }
+    const second = await pay(1, "second-payment.json")
     // Whoever signs the payout watches from the start, and lets nothing out before the authorization.
-    const releasing = runRelease("release.json", agreed, PAYOUT_BLOCKS)
-    const handedOverToo = await runDeposit("second.json", { ...agreed, authorize: true })
+    const releasing = runRelease("release.json", second.terms, PAYOUT_BLOCKS)
+    const handedOverToo = await runDeposit("second.json", { ...second.terms, authorize: true })
     assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "authorize", "authorized"]])
     const released = await releasing
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
     const { payout } = released
     assert.deepEqual([payout?.txid, payout?.sats, payout?.script, payout?.before],
-      [second.fundingTxidRpc, main.payoutSats, `5120${main.recipient}`, second.fundingHeight + CSV_DELAY])
+      [second.fundingTxidRpc, SATS, `5120${RECIPIENT}`, second.fundingHeight + CSV_DELAY])
     const file = join(work, "payout.json")
     await writeFile(file, JSON.stringify(payout), { flag: "wx" })
     const paid = await wallets<{ payoutTxidRpc: string; payoutHeight: number; signers: number; feeTxidRpc: string; feeSats: number }>(
@@ -236,10 +230,10 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v4", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v5", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
-      refund: { height: refunding.height, ...back },
+      refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
