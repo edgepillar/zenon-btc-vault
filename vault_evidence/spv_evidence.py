@@ -39,7 +39,7 @@ from hashlib import sha256
 from pathlib import Path
 from struct import pack
 
-from regtest import BitcoinRPC, RegtestError, require
+from regtest import BitcoinRPC, RegtestError, RPCError, require
 
 
 HEADER_SIZE = 80
@@ -267,10 +267,9 @@ class Chain:
         require(0 <= start <= end, "Expected a block range on the node's chain")
 
         def read(height):
-            block_hash = rpc.call("getblockhash", height)
             if headers and height not in whole:
-                return Header(bytes.fromhex(rpc.call("getblockheader", block_hash, False)))
-            return Block(bytes.fromhex(rpc.call("getblock", block_hash, 0, limit=BLOCK_RPC_LIMIT)))
+                return Header(bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False)))
+            return Block(bytes.fromhex(kept_block(rpc, height, LOST, 0, limit=BLOCK_RPC_LIMIT)))
         return cls(start, [read(height) for height in range(start, end + 1)])
 
     @property
@@ -294,6 +293,24 @@ class Chain:
                 if transaction.txid == txid:
                     return self.start + offset, index
         raise LookupError("The transaction is not in the loaded blocks")
+
+
+# Why a proof or a search fails on a node that no longer has a block, or that is still downloading.
+LOST = ("The node does not have block {height}. If it has pruned that, `getblockfrompeer {hash}` with a peer's number "
+        "can fetch it again for about a month. Or ask another node")
+UNSEEN = ("The node does not have block {height}, and no block above that holds the transaction. If the transaction is "
+          "younger, start the search higher. Or ask another node")
+
+
+def kept_block(rpc, height, missing, *arguments, **more):
+    """`getblock` for the block at `height`, which a pruned node keeps for some time only."""
+    block_hash = rpc.call("getblockhash", height)
+    try:
+        return rpc.call("getblock", block_hash, *arguments, **more)
+    except RPCError as error:
+        if error.code != -1:
+            raise
+    raise RegtestError(missing.format(height=height, hash=block_hash))
 
 
 class NotInBlocks(LookupError):
@@ -328,7 +345,7 @@ def find_one(rpc, txids, low, end):
             if header["height"] < low:
                 raise NotInBlocks("The transaction is below the loaded blocks")
     for height in range(end, low - 1, -1):
-        held = shown.keys() & set(rpc.call("getblock", rpc.call("getblockhash", height), 1)["tx"])
+        held = shown.keys() & set(kept_block(rpc, height, UNSEEN, 1)["tx"])
         if held:
             return shown[held.pop()], height
     raise NotInBlocks("The transaction is not in the loaded blocks")

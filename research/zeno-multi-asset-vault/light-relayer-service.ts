@@ -109,20 +109,27 @@ export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = 
   }
 }
 
-// Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output.
+// Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output. If
+// it fails, the last line of its errors says why.
 export async function python<T>(repository: string, args: string[], input: string): Promise<T> {
   const child = spawn("python3", ["-B", "-m", ...args], {
-    cwd: repository, stdio: ["pipe", "pipe", "inherit"], timeout: DECISION_TIMEOUT_MS,
+    cwd: repository, stdio: ["pipe", "pipe", "pipe"], timeout: DECISION_TIMEOUT_MS,
   })
   const chunks: Buffer[] = []
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
+  const errors: Buffer[] = []
+  child.stderr.on("data", (chunk: Buffer) => errors.push(chunk))
   child.stdin.on("error", () => undefined)
   child.stdin.end(input)
   const code = await new Promise<number | null>((resolve, reject) => {
     child.once("error", reject)
     child.once("close", resolve)
   })
-  if (code !== 0) throw new Error(`The decision ended with ${code}`)
+  if (code !== 0) {
+    const last = Buffer.concat(errors).toString("utf8").trim().split("\n").at(-1) ?? ""
+    const reason = last.replace(/^regtest\.\w+: /, "").slice(0, 500)
+    throw new Error(code === null ? "The decision took too long" : `The decision ended with ${code}: ${reason}`)
+  }
   const lines = Buffer.concat(chunks).toString("utf8").trim().split("\n")
   return JSON.parse(lines[lines.length - 1]) as T
 }

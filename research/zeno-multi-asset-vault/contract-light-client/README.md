@@ -293,7 +293,9 @@ back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
 
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
-of the payment or the refund until the vault has taken its proof. No bitcoin and
+of the payment or the refund until the vault has taken its proof. If it no
+longer has that block, the program says so, and Core's `getblockfrompeer` can
+fetch it again for about a month. No bitcoin and
 no deposit goes out once the client has had no input for `quiet` Momentums, 720
 by default. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
