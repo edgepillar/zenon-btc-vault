@@ -89,7 +89,8 @@ who forges a refund, pauses, a node that lags, a proven state that lies minutes
 behind, and now and then a second relayer. The forger is paid only where, during
 the contract's whole delay, the public chain never led for longer than the
 relayer needs to answer. The owner's calls go out when the decision says so, and
-the contract has to take them then.
+the contract has to take them then. CI plays 35 of these worlds with every
+change, and 2,500 others on request.
 
 Another [test](../../../tests/light_vault_history.py) plays three weeks of
 mainnet's own blocks with the [configuration below](#running-a-relayer). The
