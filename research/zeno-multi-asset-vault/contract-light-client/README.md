@@ -452,11 +452,13 @@ also says what the vault holds for it.
   all, one honest relayer has to show the public chain within the delay.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
-  long as a block allows takes 125 calls of 1.64 million gas each. The largest
-  coinbase in a sample of mainnet's blocks has 1.9 KB.
+  long as a block allows takes 125 calls of 1.64 million gas each.
 - A deposit comes with the proof of its funding, so the coinbase of the
-  funding's block has to fit the call. Beyond 2,560 bytes the owner's program
+  funding's block has to fit the call. Beyond 3,072 bytes the owner's program
   registers none, and the depositor takes the bitcoin back with the CSV refund.
+  The pool OCEAN pays its miners from the coinbase and has the longest. The
+  largest in its [last 200 blocks](../coinbase-sample/ocean-sample.json) up to
+  26 December 2026 has 2,379 bytes.
 - Its storage grows by one hash for every eight blocks, some 630 KB of quota a
   year, and somebody has to buy it.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
