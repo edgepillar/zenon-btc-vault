@@ -1,11 +1,12 @@
 """A deposit of the vault on a light client whose release key lies in several wallets of Bitcoin Core.
 
-The depositor and an operator each have a wallet. They exchange public keys, find the same output, and the depositor
-pays into it as the owner's program says. Once the signer's decision releases the payout, both sign it, in two rounds
-that survive a restart of the node. It pays the recipient the whole deposit, and a second transaction pays the fee,
-first too little and then more. For another deposit three wallets share the key and one of them never signs. The
-depositor's wallet alone takes the bitcoin back once the CSV delay has passed, first with too low a fee and then with a
-higher one. The vault's record is written here by hand.
+The depositor and an operator each have a wallet, and the operator's has a passphrase and is locked now and then. They
+exchange public keys, find the same output, and the depositor pays into it as the owner's program says. Once the
+signer's decision releases the payout, both sign it, in two rounds that survive a restart of the node. It pays the
+recipient the whole deposit, and a second transaction pays the fee, first too little and then more. For another deposit
+three wallets share the key and one of them never signs. The depositor's wallet alone takes the bitcoin back once the
+CSV delay has passed. It has just been restored from a backup that is older than the deposit, and raises the fee of the
+refund once. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind>
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 from regtest import require, start_regtest
 from tests import regtest_vault_spv_core as core
@@ -29,7 +31,10 @@ SATS, BLOCKS = 1_250_000, 2
 class Deposit:
     """One deposit, with the same number in every wallet."""
 
-    def __init__(self, rpc, index, depositor, others, recipient, files):
+    def __init__(self, rpc, index, depositor, others, recipient, files, payer=None):
+        # The depositor's only backup, from before the wallet knew anything of the deposit.
+        self.backup = files / f"depositor-{index}.dat"
+        rpc.call("backupwallet", str(self.backup), wallet=depositor.name)
         self.rpc, self.index, self.depositor, self.signers = rpc, index, depositor, [depositor, *others]
         self.file = files / f"payout-{index}.json"
         shares = [signer.call("share", index) for signer in self.signers]
@@ -43,7 +48,8 @@ class Deposit:
             "cooperativeKey": found[0]["cooperativeKey"]}
         asked = payment(rpc, agreed(self.terms, core.CSV_DELAY))
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
-        sent = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=depositor.name)
+        sent = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"],
+                        wallet=payer or depositor.name)
         self.txid = sent["txid"]
 
     def join(self, signer, keys, **options):
@@ -67,12 +73,21 @@ class Deposit:
         return signer.call("sign", self.file, "--blocks", BLOCKS, *given, **options)
 
 
+def unlock(rpc, party):
+    rpc.call("walletpassphrase", "a passphrase", 600, wallet=party.name)
+
+
 def first(rpc, miner, deposit, restart):
     """Both sign, and the payout goes out."""
     depositor, operator = deposit.signers
     require(deposit.decision() == "wait", "Expected the decision to wait for the payment's second block")
     miner(1)
     require(deposit.decision() == "release", "Expected the decision to release the payout")
+
+    # The operator's wallet has a passphrase. It may lock itself between the two rounds.
+    rpc.call("walletlock", wallet=operator.name)
+    deposit.sign(operator, fails="The wallet is locked")
+    unlock(rpc, operator)
 
     # Whoever starts again gets another nonce, and either of the two leads on.
     require(deposit.sign(depositor)["psbt"] != (begun := deposit.sign(depositor))["psbt"], "Expected a new nonce")
@@ -81,11 +96,14 @@ def first(rpc, miner, deposit, restart):
     require((both["nonces"], both["signatures"]) == (2, 0), "Expected both nonces before any signature")
     # Another node of the same wallets has no nonces, so they start again.
     rpc = restart()
+    unlock(rpc, operator)
     lost = deposit.sign(depositor, both["psbt"])
     require(lost["signatures"] == 0 and not lost["complete"], "Expected no signature after the restart")
 
     psbt = deposit.sign(operator, deposit.sign(depositor)["psbt"])["psbt"]
+    rpc.call("walletlock", wallet=operator.name)
     half = deposit.sign(depositor, psbt)
+    unlock(rpc, operator)
     require((half["signatures"], half["complete"]) == (1, False), "Expected one signature, which is not enough")
     depositor.call("send", deposit.file, half["psbt"], "--feerate", 2, fails="Not everybody has signed")
     whole = deposit.sign(operator, half["psbt"])
@@ -135,7 +153,15 @@ def second(rpc, miner, deposit):
     require(deposit.decision() == "late", "Expected the payout to be late")
     deposit.sign(depositor, fails="and it needs 2")
     require(not depositor.call(*options)["sent"], "The refund went out before the CSV delay")
-    miner(1)
+    # Some hours later the depositor's machine is lost. The old backup and everybody's keys are enough, although another
+    # wallet has paid, and one that joins looks no more than two hours back for payments to the output.
+    rpc.call("setmocktime", int(time.time()) + 4 * 3_600)
+    miner(7)
+    rpc.call("unloadwallet", depositor.name)
+    depositor = Party("restored", rpc)
+    rpc.call("restorewallet", depositor.name, str(deposit.backup), timeout=60)
+    depositor.call(*options, fails="Has it joined")
+    require(deposit.join(depositor, deposit.keys)["refundKey"] == deposit.terms["refundKey"], "Expected the same keys")
     slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
     require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
@@ -143,8 +169,8 @@ def second(rpc, miner, deposit):
     shown = rpc.call("getrawtransaction", refund["txid"], 1, rpc.call("getbestblockhash"))
     require((len(shown["vin"]), len(shown["vout"]), len(shown["vin"][0]["txinwitness"])) == (1, 1, 3),
             "Expected a refund with one input and one output through the leaf")
-    print(f"PASS: without the third signer the depositor's wallet took {refund['sats']} sats back after "
-          f"{core.CSV_DELAY} blocks", flush=True)
+    print(f"PASS: without the third signer the depositor's wallet took {refund['sats']} sats back, restored from a "
+          "backup that is older than the deposit", flush=True)
 
 
 def run(bitcoind, datadir, files):
@@ -173,6 +199,7 @@ def run(bitcoind, datadir, files):
         attach(rpc)
         for name in ("miner", *(party.name for party in parties)):
             rpc.call("createwallet", name, timeout=60)
+        rpc.call("encryptwallet", "a passphrase", wallet=operator.name, timeout=60)
         address = rpc.call("getnewaddress", "", "bech32m", wallet="miner")
         mine(104)
         for party in (depositor, operator):
@@ -182,14 +209,16 @@ def run(bitcoind, datadir, files):
         mine(1)
         recipient = rpc.call("validateaddress", address)["witness_program"]
 
+        unlock(rpc, operator)
         deposit = Deposit(rpc, 0, depositor, [operator], recipient, files)
         deposit.join(auditor, deposit.keys, fails="None of the keys is the wallet's")
+        deposit.join(Party("nobody", rpc), deposit.keys, fails="has not loaded a wallet of this name")
         deposit.join(operator, [*deposit.keys, deposit.keys[0]], fails="each only once")
         deposit.join(operator, [operator.call("share", 1)["release"], deposit.keys[0]], fails="as `share 0` shows them")
         mine(1)
         rpc = first(rpc, mine, deposit, restart)
 
-        deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files)
+        deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner")
         mine(1)
         second(rpc, mine, deposit)
     finally:

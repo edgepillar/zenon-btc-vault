@@ -361,6 +361,9 @@ wallet() {
 }
 ```
 
+A wallet with a passphrase has to be unlocked for every step but `share`. It may
+be locked between the two rounds of a signature.
+
 1. Every signer shows two public keys for the deposit with `wallet share 0`.
    The number is another one for each deposit. The signers send each other the
    `release` keys, and the depositor sends the others its `refund` key too.
@@ -372,7 +375,8 @@ wallet() {
 
    All of them have to see the same `address`, `cooperativeKey` and `refundKey`
    before anybody pays. The two keys go into the configurations above. The
-   wallet needs a new backup now.
+   wallet needs a new backup now. Keep this command too: with an older backup,
+   call it again before anything else.
 3. The depositor's wallet pays what `light-deposit.ts` says. Core's `send` takes
    its `outputs` and `options` as they are.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
