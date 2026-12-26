@@ -30,8 +30,8 @@ class Node:
         assert txids == [FUNDING_TX]
         return (FUNDING_TX, HEIGHT, self.transaction, b"") if self.there else None
 
-    def waits(self, txid):
-        return False
+    def waiting(self, txid):
+        return None
 
     def unspent(self, txid, vout):
         assert (txid, vout) == (FUNDING_TX, 0)

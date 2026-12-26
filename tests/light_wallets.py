@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 
 from regtest import BitcoinRPC, bitcoin_amount, require
 from tests import regtest_vault_spv_core as core
@@ -81,9 +82,11 @@ def keys(rpc, index):
 
 
 def pay(rpc, asked):
-    """Pays the outputs that the depositor's program asks for, and mines another block on theirs."""
-    sent = rpc.call("send", asked["outputs"], None, "unset", FEERATE, asked["options"], wallet=NAMES[0])
-    require(sent["complete"], "The depositor's wallet could not pay")
+    """Pays what the depositor's program asks for, and mines another block on that."""
+    with NamedTemporaryFile("w", suffix=".json") as file:
+        json.dump(asked, file)
+        file.flush()
+        sent = Party(NAMES[0], rpc).call("pay", file.name, "--feerate", FEERATE)
     height = mine(rpc, [sent["txid"]])
     output = rpc.call("gettxout", sent["txid"], 0)["scriptPubKey"]["hex"]
     require(output.startswith("5120"), "Expected the vault's Taproot output first")

@@ -197,6 +197,12 @@ behind them:
 bitcoin-cli -named send outputs='[{"bc1p...": "0.01250000"}, {"data": "..."}]' options='{"change_position": 2}'
 ```
 
+Do not raise the fee of this transaction with `bumpfee`. That can put the change
+first, and the vault takes only an output at the first place. Send the same
+`outputs` again at a higher `fee_rate`, with the coins of the first transaction
+as `inputs` in the `options`, `"add_inputs": true` and the same
+`change_position`.
+
 Add the transaction's `txid` to `deposit` and start the program again. It proves
 the bitcoin to the vault, which takes one ZNN for that here, and hands the
 deposit over once the bitcoin has as many confirmations as `confirmations` says.
