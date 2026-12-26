@@ -300,16 +300,40 @@ jobs:
           )
           timeout 60s "$work/proof-tool" verify "$work/statement.json" "$source/proof.json" "$(cat "$source/proof.sha256")"
 
-  spv-vault:
+  vault-parts:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.parts.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Choose the parts of the next job that a pull request can break
+        id: parts
+        shell: bash
+        run: |
+          parts='["contract", "programs", "mainnet", "light"]'
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The first parent of the commit that GitHub has merged for the check is the branch that it goes to.
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+            parts="$(python3 -B .github/scripts/vault_parts.py < "$RUNNER_TEMP/changed.txt")"
+          fi
+          echo "parts=$parts" | tee -a "$GITHUB_OUTPUT"
+
+  spv-vault:
+    needs: vault-parts
+    if: needs.vault-parts.outputs.parts != '[]'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Each part but the last builds the vault again, which takes a minute, and does a third of the work. The last one
-    # checks the vault on a light client.
+    # Each part but the last builds the older vault again, which takes a minute, and does a third of the work. The last
+    # one checks the vault on a light client.
     strategy:
       fail-fast: false
       matrix:
-        part: [contract, programs, mainnet, light]
+        part: ${{ fromJSON(needs.vault-parts.outputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

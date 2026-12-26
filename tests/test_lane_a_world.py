@@ -1,7 +1,7 @@
 """Random swaps in a small world, with both operators' own programs or with one of them and a hostile party.
 
 Each seed is another swap, and a failure tells the story of its seed. LANE_A_SWAPS sets how many there are of each kind,
-and LANE_A_FIRST_SWAP the first seed.
+40 in CI and 5 elsewhere, and LANE_A_FIRST_SWAP the first seed.
 """
 
 import os
@@ -15,7 +15,8 @@ from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import PAYOUT_TXID, TERMS
 from tests.lane_a_world import BitcoinNode, Spend, World, payout
 
-SWAPS, FIRST_SWAP = int(os.environ.get("LANE_A_SWAPS", 40)), int(os.environ.get("LANE_A_FIRST_SWAP", 0))
+SWAPS = int(os.environ.get("LANE_A_SWAPS", 40 if os.environ.get("CI") else 5))
+FIRST_SWAP = int(os.environ.get("LANE_A_FIRST_SWAP", 0))
 # What a place in a block may cost when the depositor signs, in sats per vB, and what the whole vault pays for if the
 # payout has the largest child.
 SIGNING_PRICE = TERMS.signing_limit / (PAYOUT_VSIZE + LARGEST_CHILD_VSIZE)
