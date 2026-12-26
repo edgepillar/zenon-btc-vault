@@ -6,7 +6,8 @@ signer's decision releases the payout, both sign it, in two rounds that survive 
 recipient the whole deposit, and a second transaction pays the fee, first too little and then more. For another deposit
 three wallets share the key and one of them never signs. The depositor's wallet alone takes the bitcoin back once the
 CSV delay has passed. It has just been restored from a backup that is older than the deposit, and raises the fee of the
-refund once. The vault's record is written here by hand.
+refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes back as well once a block
+has it. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind>
 """
@@ -19,7 +20,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from regtest import require, start_regtest
+from regtest import RegtestError, require, start_regtest
 from tests import regtest_vault_spv_core as core
 from tests.light_wallets import Party
 from vault_evidence.light_owner import AUTHORIZED, Node, agreed
@@ -48,9 +49,18 @@ class Deposit:
             "cooperativeKey": found[0]["cooperativeKey"]}
         asked = payment(rpc, agreed(self.terms, core.CSV_DELAY))
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
-        sent = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"],
-                        wallet=payer or depositor.name)
-        self.txid = sent["txid"]
+        if payer is not None:
+            self.txid = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=payer)["txid"]
+            return
+        # As the program prints it. The first fee is too low.
+        payment_file = files / f"payment-{index}.json"
+        payment_file.write_text(json.dumps(asked))
+        first, second = (depositor.call("pay", payment_file, "--feerate", feerate) for feerate in (2, 9))
+        require((first["replaced"], second["replaced"]) == (None, first["txid"]), "Expected one to replace the other")
+        require(rpc.call("getrawmempool") == [second["txid"]], "Expected one payment only")
+        outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]
+        require(outputs[0]["scriptPubKey"]["address"] == found[0]["address"], "Expected the deposit's output first")
+        self.txid, self.payment = second["txid"], payment_file
 
     def join(self, signer, keys, **options):
         return signer.call("join", self.index, "--csv-delay", core.CSV_DELAY, "--refund", self.refund, *keys, **options)
@@ -132,6 +142,37 @@ def first(rpc, miner, deposit, restart):
     return rpc
 
 
+def moved(rpc, miner, deposit):
+    """The depositor raises the payment's fee with Core's own command, which can move the deposit's output."""
+    depositor, _ = deposit.signers
+    terms = agreed(deposit.terms, core.CSV_DELAY)
+
+    def bump(feerate):
+        for step in range(40):
+            deposit.txid = rpc.call("bumpfee", deposit.txid, {"fee_rate": feerate + 2 * step},
+                                    wallet=depositor.name)["txid"]
+            waiting = Node(rpc).waiting(bytes.fromhex(deposit.txid)[::-1])
+            if not terms.paid_by(waiting):
+                return feerate + 2 * step
+        raise RegtestError("Bitcoin Core has not moved the output once")
+
+    # The payment can still be made again, in the right order.
+    paid = depositor.call("pay", deposit.payment, "--feerate", bump(12) + 2)
+    require(paid["replaced"] == deposit.txid, "Expected the program to replace the payment")
+    deposit.txid = paid["txid"]
+    require(terms.paid_by(Node(rpc).waiting(bytes.fromhex(deposit.txid)[::-1])), "Expected the deposit's output first")
+    # Once a block has it the vault takes no deposit, but the bitcoin comes back.
+    bump(100)
+    miner(1)
+    depositor.call("pay", deposit.payment, "--feerate", 300, fails="A block already has the payment")
+    miner(core.CSV_DELAY - 1)
+    refund = depositor.call("back", deposit.txid, "--csv-delay", core.CSV_DELAY, "--feerate", 3)
+    require(refund["sent"], "Expected the refund to go out")
+    miner(1)
+    print(f"PASS: the depositor's wallet took {refund['sats']} sats back from an output that `bumpfee` had moved",
+          flush=True)
+
+
 def second(rpc, miner, deposit):
     """One of three never signs, and the depositor takes the bitcoin back."""
     miner(1)
@@ -165,7 +206,7 @@ def second(rpc, miner, deposit):
     slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
     require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
-    require([Node(rpc).waits(bytes.fromhex(each["txid"])[::-1]) for each in (slow, refund)] == [False, True],
+    require([Node(rpc).waiting(bytes.fromhex(each["txid"])[::-1]) is None for each in (slow, refund)] == [True, False],
             "Expected the owner's node to know which refund waits")
     miner(1)
     shown = rpc.call("getrawtransaction", refund["txid"], 1, rpc.call("getbestblockhash"))
@@ -219,6 +260,8 @@ def run(bitcoind, datadir, files):
         deposit.join(operator, [operator.call("share", 1)["release"], deposit.keys[0]], fails="as `share 0` shows them")
         mine(1)
         rpc = first(rpc, mine, deposit, restart)
+
+        moved(rpc, mine, Deposit(rpc, 2, depositor, [operator], recipient, files))
 
         deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner")
         mine(1)

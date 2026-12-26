@@ -418,8 +418,8 @@ class OwnerNode(Node):
     def find(self, txids, spends=None):
         return (txids[0], self.place, None, self.coinbase) if self.place <= self.height else None
 
-    def waits(self, _):
-        return True
+    def waiting(self, txid):
+        return txid
 
     def prove(self, _, height, root, witness, apart=False):
         """The headers go up to a block whose hash the client has."""

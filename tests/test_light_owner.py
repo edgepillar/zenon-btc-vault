@@ -30,7 +30,7 @@ PAID = SimpleNamespace(outputs=list(TERMS.outputs))
 class Node:
     """A node with a chain and transactions in some of its blocks, whose coinbases have `coinbase` bytes."""
 
-    def __init__(self, chain, held, coinbase=200, mempool=(), unspent=True):
+    def __init__(self, chain, held, coinbase=200, mempool={}, unspent=True):
         self.chain, self.held, self.mempool, self.left = chain, held, mempool, unspent
         self.coinbase = bytes(at % 251 for at in range(coinbase))
         self.height = chain.height
@@ -42,8 +42,8 @@ class Node:
         assert spends in (None, (FUNDING_TX, 0))
         return next(((txid, *self.held[txid], self.coinbase) for txid in txids if txid in self.held), None)
 
-    def waits(self, txid):
-        return txid in self.mempool
+    def waiting(self, txid):
+        return self.mempool.get(txid)
 
     def unspent(self, txid, vout):
         assert (txid, vout) == (FUNDING_TX, 0)
@@ -78,10 +78,13 @@ class DepositTests(unittest.TestCase):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300))
         self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 20).step, "pay")
-        # A payment that waits, and one that the wallet has replaced.
-        for mempool, reason in (([FUNDING_TX], "waits in the node's mempool"), ([], "If its fee was raised")):
+        # A payment that waits, one that the wallet has replaced, and one whose outputs it has moved meanwhile.
+        moved = SimpleNamespace(outputs=PAID.outputs[::-1])
+        for mempool, expected, reason in (({FUNDING_TX: PAID}, "wait", "waits in the node's mempool"),
+                                          ({}, "wait", "If its fee was raised"),
+                                          ({FUNDING_TX: moved}, "refused", "can still replace it")):
             step = deposit(client, None, Node(chain, {}, mempool=mempool), TERMS, FUNDING_TX, 20, 20)
-            self.assertEqual(step.step, "wait")
+            self.assertEqual(step.step, expected)
             self.assertIn(reason, step.reason)
         # The client's tip is not on the node's chain, or nobody has called the vault for long.
         other = grow(GENESIS, 31, salt=1)
@@ -159,7 +162,8 @@ class RefundTests(unittest.TestCase):
         for kept, expected in ((record(REFUNDED), "refunded"), (None, "unknown"),
                                (record(depositor=b"\x99" * 20), "unknown")):
             self.assertEqual(ask(320, kept, node, [REFUND_TX]).step, expected)
-        for elsewhere, reason in (({"mempool": [REFUND_TX]}, "A refund waits"), ({}, "no refund has gone out yet"),
+        for elsewhere, reason in (({"mempool": {REFUND_TX: PAID}}, "A refund waits"),
+                                  ({}, "no refund has gone out yet"),
                                   ({"unspent": False}, "Another transaction than the refunds")):
             found = ask(320, record(), Node(chain, {}, **elsewhere), [b"\x00" * 32, REFUND_TX])
             self.assertEqual(found.step, "wait")
@@ -208,19 +212,23 @@ class NodeTests(unittest.TestCase):
         self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
 
     def test_the_mempool_holds_a_transaction_or_not(self):
-        def call(method, txid):
-            self.assertEqual((method, txid), ("getmempoolentry", FUNDING_TX[::-1].hex()))
-            if answer is None or answer < 0:
-                raise RPCError(method, answer)
-            return {"vsize": answer}
+        held = MAIN[107].transactions[1]
+
+        def call(method, txid, *more):
+            self.assertEqual(txid, held.txid[::-1].hex())
+            if code is not None:
+                raise RPCError(method, code)
+            return {"getmempoolentry": {"vsize": 150}, "getrawtransaction": held.raw.hex()}[method]
 
         node = light_owner.Node(SimpleNamespace(call=lambda *_: 100))
         node.rpc = SimpleNamespace(call=call)
-        for answer, expected in ((150, True), (-5, False)):
-            self.assertIs(node.waits(FUNDING_TX), expected)
-        answer = -28
+        code = None
+        self.assertEqual(node.waiting(held.txid).outputs, held.outputs)
+        code = -5
+        self.assertIsNone(node.waiting(held.txid))
+        code = -28
         with self.assertRaises(RPCError):
-            node.waits(FUNDING_TX)
+            node.waiting(held.txid)
 
     def test_an_output_that_the_mempool_spends_is_spent(self):
         asked = []

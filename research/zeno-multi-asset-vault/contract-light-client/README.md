@@ -297,9 +297,13 @@ of the payment or the refund until the vault has taken its proof. If it no
 longer has that block, the program says so, and Core's `getblockfrompeer` can
 fetch it again for about a month.
 
-A wallet that raises the fee of the payment makes another transaction. Its
-`txid` then takes the place of the old one, and `refunds` gets each refund that
-went out. No bitcoin and no deposit goes out once the client has had no input
+The vault takes the deposit only if its output is the first one of the payment.
+A wallet that raises the fee of the payment makes another transaction, and
+Core's `bumpfee` can put the change first in it. Core's `send` keeps the order
+if it gets the first payment's `inputs` along with the same `outputs` and
+`options`, and so does [`pay`](#sharing-the-releases-key) below. The new `txid`
+then takes the place of the old one. In the same way `refunds` gets each refund
+that went out. No bitcoin and no deposit goes out once the client has had no input
 for `quiet` Momentums, 720 by default. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 
@@ -382,8 +386,11 @@ be locked between the two rounds of a signature.
    before anybody pays. The two keys go into the configurations above. The
    wallet needs a new backup now. Keep this command too: with an older backup,
    call it again before anything else.
-3. The depositor's wallet pays what `light-deposit.ts` says. Core's `send` takes
-   its `outputs` and `options` as they are.
+3. The depositor keeps the payment that `light-deposit.ts` prints in a file and
+   pays it with `wallet pay payment.json --feerate 5`. With a higher rate the
+   same command replaces the payment while no block has it. Another wallet can
+   pay as well, since Core's `send` takes the `outputs` and `options` as they
+   are.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints in a file. Then the first one signs, and the PSBT
    goes round until it is `complete`, which takes each of them twice:
@@ -404,7 +411,8 @@ be locked between the two rounds of a signature.
    `wallet back "$txid" --csv-delay 1008 --feerate 5`. The txid that it prints
    goes into the `refunds` of `light-refund.ts`. To raise the fee before a block
    has it, run it again with a higher rate. That is another refund with a txid of
-   its own, and `refunds` needs both.
+   its own, and `refunds` needs both. This also works if the vault has not taken
+   the deposit, wherever its output lies in the payment.
 
 `join` reads the wallet's private master key from the node and hands it back in
 the output's descriptor, since Core takes none without. No other step touches

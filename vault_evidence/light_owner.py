@@ -40,7 +40,7 @@ import sys
 from regtest import BitcoinRPC, RegtestError, RPCError, require
 from vault_evidence.light_relayer import FINAL, HEAD, PIECE, Client, Missing, prove
 from vault_evidence.spv_deposit import ALL, DUST, Terms, payment
-from vault_evidence.spv_evidence import Chain, hash256
+from vault_evidence.spv_evidence import Chain, hash256, parse_transaction
 from vault_evidence.spv_owner import Wait, find, hash_of, known
 
 # The states of a vault in the contract.
@@ -133,9 +133,14 @@ def _settled(client, node, height, settled, momentum):
                wake_at=momentum + settled.delay - deep)
 
 
+# A wallet that raises the fee of a payment can also move its outputs.
+UNFIT = ("The payment does not pay the deposit's output first and commit to its terms, so the vault cannot take the "
+         "deposit")
+
+
 def missing_payment(node, txid):
     """Why the node's chain does not hold a payment. A wallet that raises its fee makes another one."""
-    if node.waits(txid):
+    if node.waiting(txid):
         return "The payment waits in the node's mempool for a block"
     return ("Neither the node's chain nor its mempool holds the payment. If its fee was raised, name its new txid "
             "instead")
@@ -143,7 +148,7 @@ def missing_payment(node, txid):
 
 def _missing_refund(node, funding, refunds):
     """Why the node's chain holds none of the refunds of a deposit's output."""
-    if any(map(node.waits, refunds)):
+    if any(map(node.waiting, refunds)):
         return "A refund waits in the node's mempool for a block"
     if node.unspent(funding, 0):
         return "Nothing has spent the payment's output, so no refund has gone out yet"
@@ -168,12 +173,14 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
         if txid is None:
             return Step("pay", "The client follows the node's chain, so the bitcoin can go out")
         found = node.find([txid])
+        waiting = node.waiting(txid) if found is None else None
+        if waiting is not None and not terms.paid_by(waiting):
+            return Step("refused", f"{UNFIT}. No block has it yet, so `light_wallet.py pay` can still replace it")
         if found is None:
             raise Wait(missing_payment(node, txid))
         _, height, transaction, coinbase = found
         if not terms.paid_by(transaction):
-            return Step("refused", "The transaction does not pay the deposit's output first and commit to its terms, "
-                        "so the vault cannot take the deposit. Take the bitcoin back")
+            return Step("refused", f"{UNFIT}. Take the bitcoin back")
         if len(coinbase) > LONGEST_FUNDING:
             return Step("refused", f"The funding's block has a coinbase of {len(coinbase)} bytes, too long for the "
                         "vault's call. Take the bitcoin back")
@@ -237,14 +244,15 @@ class Node:
         """Whether nothing has spent an output, in the chain or in the mempool."""
         return bool(self.rpc.call("gettxout", txid[::-1].hex(), vout, True))
 
-    def waits(self, txid):
-        """Whether the mempool holds a transaction."""
+    def waiting(self, txid):
+        """A transaction that the mempool holds, or None."""
         try:
-            return bool(self.rpc.call("getmempoolentry", txid[::-1].hex()))
+            self.rpc.call("getmempoolentry", txid[::-1].hex())
+            return parse_transaction(bytes.fromhex(self.rpc.call("getrawtransaction", txid[::-1].hex(), 0)))[0]
         except RPCError as error:
             if error.code != -5:
                 raise
-        return False
+        return None
 
     def prove(self, txid, height, root, witness, apart=False):
         """The evidence for a transaction in the block at `height`, as the contract takes it while the client's root is
