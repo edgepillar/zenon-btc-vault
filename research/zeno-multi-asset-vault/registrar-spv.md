@@ -894,17 +894,17 @@ than the refund in a block with 14 levels.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 631,573 | 1,004,686 |
-| `relay` with four blocks, and four steps of the root | 1,045,189 | 1,506,794 |
-| `tick` | 445,043 | 784,509 |
-| `register` | 1,148,176 | 1,533,930 |
-| `register` in a block with 14 levels and a coinbase of 3,072 bytes | 1,520,156 | 1,910,870 |
-| `authorize` | 439,712 | 775,650 |
-| `refund` | 1,140,550 | 1,524,502 |
-| `refund` from a block that the root has passed, with seven headers | 1,204,619 | 1,568,165 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,405,754 | 1,798,350 |
-| `coinbase` with a piece of 7,936 bytes | 1,279,288 | 1,640,856 |
-| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,207,454 | 1,594,924 |
+| `relay` with a block, and a step of the root | 631,644 | 1,004,819 |
+| `relay` with four blocks, and four steps of the root | 1,045,257 | 1,506,924 |
+| `tick` | 445,046 | 784,512 |
+| `register` | 1,148,179 | 1,533,933 |
+| `register` in a block with 14 levels and a coinbase of 3,072 bytes | 1,520,159 | 1,910,873 |
+| `authorize` | 439,715 | 775,653 |
+| `refund` | 1,140,553 | 1,524,505 |
+| `refund` from a block that the root has passed, with seven headers | 1,204,622 | 1,568,168 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,405,757 | 1,798,353 |
+| `coinbase` with a piece of 7,936 bytes | 1,279,291 | 1,640,859 |
+| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,207,457 | 1,594,927 |
 
 One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
 blocks from height 689,300 on, some 145 days with eleven changes of the
