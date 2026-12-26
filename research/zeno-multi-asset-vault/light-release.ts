@@ -6,7 +6,8 @@
 // It believes the vault only in a batch that Settlement has finalized, and only with the module that the configuration
 // names, which nobody may be able to change. It has no key of its own and signs nothing. Once the payout may go out it
 // prints the output to spend, the recipient, and the first block that could hold a refund instead, and ends with 0.
-// The holder signs and sends the payout then. After a wait it has to be asked again.
+// The holder signs and sends the payout then, with light_wallet.py if several share the key. After a wait it has to be
+// asked again.
 //
 // It ends with 1 if no payout may go out any more, with the reason.
 //
@@ -55,7 +56,7 @@ interface Step extends OwnerStep {
   // The height of the first block that could hold the depositor's refund.
   before: number | null
   // The output that the payout spends, and the recipient that gets its sats, less the fee.
-  payout: { txid: string; vout: number; sats: number; script: string; address: string } | null
+  payout: { txid: string; vout: number; height: number; sats: number; script: string; address: string } | null
 }
 
 interface State {

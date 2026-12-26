@@ -303,13 +303,13 @@ back yet. The depositor allows that with the vault's one authorization. With
 `"authorize": true` in the `deposit` of its configuration its program takes that
 too, right after the deposit or when it is started again later.
 
-Whoever holds the key of the cooperative release cannot take a payout back, so
-the holder has to look before signing. [`light-release.ts`](../light-release.ts)
-does that and signs nothing itself. It waits until Settlement has finalized a
-batch with the authorization. The holder's own Bitcoin node has to show the
-payment, as deep as the module asks and unspent. Then the program prints the
-output, the recipient and the first block that could hold a refund instead. It
-has no key and needs none:
+Whoever signs with the key of the cooperative release cannot take a payout back,
+so each signer has to look first. [`light-release.ts`](../light-release.ts) does
+that and signs nothing itself. It waits until Settlement has finalized a batch
+with the authorization. The signer's own Bitcoin node has to show the payment,
+as deep as the module asks and unspent. Then the program prints the output, the
+recipient and the first block that could hold a refund instead. It has no key
+and needs none:
 
 ```json
 {
@@ -340,6 +340,65 @@ depositor takes the bitcoin back. The answer holds for the moment, so sign and
 send at once, or ask again. A payout that waits for its block after the CSV
 delay can still lose to a refund, so raise its fee in time.
 [`light_release.py`](../../../vault_evidence/light_release.py) decides.
+
+## Sharing the release's key
+
+Whoever holds the release's key alone can take the bitcoin at any time, so
+nobody should. [`light_wallet.py`](../../../vault_evidence/light_wallet.py)
+shares it with MuSig2 between several signers, each with a wallet of Bitcoin
+Core on a node of their own. Nothing goes out unless all of them sign. The
+depositor should be one of them. Then the others cannot take the bitcoin, not
+even all together. If one of them is gone or refuses, the depositor's wallet
+takes it back alone after the CSV delay. So the recipient can count on a payout
+only once it has confirmed, even after the authorization.
+
+```sh
+wallet() {
+  python3 -B -m vault_evidence.light_wallet --rpc-port 8332 \
+    --cookie /var/lib/bitcoind/.cookie --wallet vault "$@"
+}
+```
+
+1. Every signer shows two public keys for the deposit with `wallet share 0`.
+   The number is another one for each deposit. The signers send each other the
+   `release` keys, and the depositor sends the others its `refund` key too.
+2. Each of them makes the output from these keys:
+
+   ```sh
+   wallet join 0 --csv-delay 1008 --refund "$refund" "$release1" "$release2"
+   ```
+
+   All of them have to see the same `address`, `cooperativeKey` and `refundKey`
+   before anybody pays. The two keys go into the configurations above. The
+   wallet needs a new backup now.
+3. The depositor's wallet pays what `light-deposit.ts` says. Core's `send` takes
+   its `outputs` and `options` as they are.
+4. Every signer runs `light-release.ts` against a node of their own and keeps
+   the payout that it prints in a file. Then the first one signs, and the PSBT
+   goes round until it is `complete`, which takes each of them twice:
+
+   ```sh
+   wallet sign payout.json --blocks 144
+   wallet sign payout.json --blocks 144 --psbt "$psbt"
+   ```
+
+   `sign` takes no other transaction than that payout, and none that comes too
+   late. The nonces of the first round lie in the node's memory. If a node
+   restarts before the second one, start again without a PSBT.
+5. Anybody with a confirmed coin sends the payout with `wallet send payout.json
+   "$psbt" --feerate 5`. The recipient gets the whole deposit, and a second
+   transaction pays for both. To raise the fee, send it again with a higher rate.
+   Nobody has to sign again.
+6. If no payout came, the depositor takes the bitcoin back with
+   `wallet back "$txid" --csv-delay 1008 --feerate 5`. The txid that it prints
+   goes into the `refunds` of `light-refund.ts`.
+
+`join` reads the wallet's private master key from the node and hands it back in
+the output's descriptor, since Core takes none without. No other step touches
+it, and it never leaves the machine. A
+[test](../../../tests/regtest_light_wallet.py) goes through these steps with
+Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
+and once with a third signer who never signs.
 
 ## Watching from outside
 

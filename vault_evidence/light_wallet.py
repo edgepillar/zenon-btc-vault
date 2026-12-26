@@ -1,0 +1,246 @@
+"""Hold the bitcoin of the vault on a light client with the wallets of Bitcoin Core.
+
+A deposit's output takes the key of the cooperative release, or the depositor's refund key once the CSV delay has
+passed. Whoever holds the first key alone can take the bitcoin at any time. So several signers share it with MuSig2,
+each with a wallet on a node of their own, and nothing goes out unless all of them sign. The depositor should be one of
+them, and can hold the refund key in the same wallet.
+
+- `share` shows the two public keys that a wallet gives to the others for a deposit;
+- `join` makes the deposit's output from everybody's keys and lets the wallet watch it and sign for it. All of them have
+  to see the same address and keys;
+- `sign` adds the wallet's part to a payout that `light_release.py` has released. Each signer calls it twice: first for
+  a nonce, and once everybody's is there for a signature. It signs nothing but that payout, and looks again whether the
+  payout still has the next blocks for itself;
+- `send` sends the signed payout. The recipient gets the whole deposit, since a second transaction pays the fee, from
+  any wallet. Sent again with a higher rate it replaces that one, and nobody has to sign again;
+- `back` takes the bitcoin back with the refund key.
+
+The nonces lie in the node's memory only. After a restart between the two rounds the signers start again without a PSBT.
+`join` hands the wallet's own private key back to it in the output's descriptor, since the wallet takes none without.
+The wallet needs a new backup after that.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from math import ceil
+from pathlib import Path
+import re
+
+from regtest import BitcoinRPC, RegtestError, bitcoin_amount, require
+from vault_evidence import taproot
+from vault_evidence.spv_deposit import DUST
+
+# A wallet's first Taproot account: its place below the wallet's master key, and its public key.
+ACCOUNT = re.compile(r"tr\((\[[0-9a-f]{8}(?:/[0-9]+h)+\])(\w+)/0/\*\)#\w{8}")
+KEY = re.compile(r"\[[0-9a-f]{8}(?:/[0-9]+h)+\]\w+/([23])/([0-9]+)")
+# The wallet's own addresses have the branches 0 and 1 of the account.
+RELEASE, REFUND = 2, 3
+# A payout can be replaced, which only all of its signers together could do.
+SEQUENCE = 0xFFFFFFFD
+# Anybody can spend this output of the payout, to pay for it.
+ANCHOR = "51024e73"
+
+
+class Wallet:
+    def __init__(self, rpc, name):
+        self.rpc, self.name = rpc, name
+
+    def call(self, method, *params, **options):
+        return self.rpc.call(method, *params, wallet=self.name, **options)
+
+    def account(self, private=False):
+        """The place and the public key of the wallet's Taproot account, and the wallet's private key if asked for."""
+        for key in self.call("gethdkeys", {"active_only": True, "private": private}):
+            for shown in key["descriptors"]:
+                if found := ACCOUNT.fullmatch(shown["desc"]):
+                    return (*found.groups(), key.get("xprv"))
+        raise RegtestError("The wallet has no Taproot account of its own")
+
+    def share(self, index):
+        place, key, _ = self.account()
+        return {"release": f"{place}{key}/{RELEASE}/{index}", "refund": f"{place}{key}/{REFUND}/{index}"}
+
+
+def descriptor(rpc, keys, refund, csv_delay):
+    text = f"tr(musig({','.join(keys)}),and_v(v:pk({refund}),older({csv_delay})))"
+    return f"{text}#{rpc.call('getdescriptorinfo', text)['checksum']}"
+
+
+def output(rpc, shown):
+    """The address of an output's descriptor, its cooperative key and its refund key, as Bitcoin Core derives them."""
+    address, = rpc.call("deriveaddresses", shown)
+    psbt = rpc.call("descriptorprocesspsbt", rpc.call("createpsbt", [], [{address: bitcoin_amount(DUST)}]), [shown])
+    found, = rpc.call("decodepsbt", psbt["psbt"])["outputs"]
+    leaf, = found["taproot_tree"]
+    return address, bytes.fromhex(found["taproot_internal_key"]), bytes.fromhex(leaf["script"])[1:33]
+
+
+def join(wallet, index, keys, refund, csv_delay):
+    require(1 <= csv_delay <= 0xffff, "The CSV delay is a number of blocks up to 65,535")
+    require(len(set(keys)) == len(keys) >= 2, "Expected the keys of at least two signers, and each only once")
+    for key, branch in (*((key, RELEASE) for key in keys), (refund, REFUND)):
+        found = KEY.fullmatch(key)
+        require(found and (int(found[1]), int(found[2])) == (branch, index),
+                f"Expected keys as `share {index}` shows them, not {key}")
+    own = wallet.share(index)
+    require(own["release"] in keys or own["refund"] == refund, "None of the keys is the wallet's")
+    address, cooperative, back = output(wallet.rpc, descriptor(wallet.rpc, keys, refund, csv_delay))
+    # The vault derives the output from the two keys in this way.
+    script = f"5120{taproot.output_key(cooperative, taproot.refund_leaf(back, csv_delay)).hex()}"
+    require(wallet.rpc.call("decodescript", script)["address"] == address, "The vault does not take such an output")
+    place, _, private = wallet.account(private=True)
+    require(private is not None, "The wallet has no private keys")
+    # The place without the fingerprint leads from the wallet's master key to the account.
+    held = {own["release"]: f"{private}{place[9:-1]}/{RELEASE}/{index}",
+            own["refund"]: f"{private}{place[9:-1]}/{REFUND}/{index}"}
+    shown = descriptor(wallet.rpc, [held.get(key, key) for key in keys], held.get(refund, refund), csv_delay)
+    answer, = wallet.call("importdescriptors", [{"desc": shown, "timestamp": "now", "label": f"vault {index}"}],
+                          timeout=60)
+    require(answer["success"], "The wallet did not take the output's descriptor")
+    return {"address": address, "cooperativeKey": cooperative.hex(), "refundKey": back.hex()}
+
+
+def unsigned(rpc, payout):
+    """The payout as every signer makes it: the whole deposit to the recipient, and the anchor for the fee. A PSBT of
+    version 0 holds the transaction itself, and so its txid."""
+    recipient, anchor = (rpc.call("decodescript", script)["address"] for script in (payout["script"], ANCHOR))
+    return rpc.call("createpsbt", [{"txid": payout["txid"], "vout": payout["vout"], "sequence": SEQUENCE}],
+                    [{recipient: bitcoin_amount(payout["sats"])}, {anchor: "0"}], 0, True, 3, 0)
+
+
+def same(rpc, psbt, payout):
+    """Whether a PSBT holds the payout. The txid stands for all of it but the signatures."""
+    first, second = (rpc.call("decodepsbt", each).get("tx") for each in (psbt, unsigned(rpc, payout)))
+    return first is not None and first["txid"] == second["txid"]
+
+
+def check(rpc, payout, blocks):
+    """Whether what `light_release.py` has said of the payment still holds."""
+    held = rpc.call("gettxout", payout["txid"], payout["vout"], True)
+    require(held is not None, "Something has spent the output, or waits in the mempool to do so")
+    tip = rpc.call("getblockheader", held["bestblock"])["height"]
+    require(tip - held["confirmations"] + 1 == payout["height"], "The payment lies in another block now. Ask again")
+    left = payout["before"] - tip - 1
+    require(left >= blocks, f"The payout has {max(left, 0)} blocks for itself, and it needs {blocks}")
+
+
+def sign(wallet, payout, blocks, psbt=None):
+    rpc = wallet.rpc
+    check(rpc, payout, blocks)
+    require(psbt is None or same(rpc, psbt, payout), "The PSBT holds another transaction than the payout")
+    psbt = wallet.call("walletprocesspsbt", psbt or unsigned(rpc, payout), True, "DEFAULT", True, False)["psbt"]
+    found, = rpc.call("decodepsbt", psbt)["inputs"]
+    nonces, signatures = (len(found.get(f"musig2_{name}", [])) for name in ("pubnonces", "partial_sigs"))
+    signers = sum(len(group["participant_pubkeys"]) for group in found.get("musig2_participant_pubkeys", []))
+    require(nonces > 0, "The wallet does not hold a key of the output's release")
+    return {"psbt": psbt, "signers": signers, "nonces": nonces, "signatures": signatures,
+            "complete": rpc.call("finalizepsbt", psbt)["complete"]}
+
+
+def _coin(wallet, payout_txid):
+    """A confirmed coin that pays the fee: the one of the transaction that pays it so far, or the largest."""
+    spender = wallet.rpc.call("gettxspendingprevout", [{"txid": payout_txid, "vout": 1}])[0].get("spendingtxid")
+    if spender is not None:
+        for spent in wallet.rpc.call("getrawtransaction", spender, 1)["vin"]:
+            if spent["txid"] != payout_txid:
+                coin = wallet.rpc.call("gettxout", spent["txid"], spent["vout"], False)
+                if coin is not None and wallet.call("getaddressinfo", coin["scriptPubKey"]["address"])["ismine"]:
+                    return {"txid": spent["txid"], "vout": spent["vout"]}, coin["value"]
+    coins = [coin for coin in wallet.call("listunspent", 1) if coin["spendable"]]
+    require(coins, "The wallet has no confirmed coin that could pay the fee")
+    coin = max(coins, key=lambda coin: coin["amount"])
+    return {"txid": coin["txid"], "vout": coin["vout"]}, coin["amount"]
+
+
+def send(wallet, payout, psbt, feerate):
+    rpc = wallet.rpc
+    require(same(rpc, psbt, payout), "The PSBT holds another transaction than the payout")
+    final = rpc.call("finalizepsbt", psbt)
+    require(final["complete"], "Not everybody has signed the payout yet")
+    shown = rpc.call("decoderawtransaction", final["hex"])
+    (coin, value), change = _coin(wallet, shown["txid"]), wallet.call("getrawchangeaddress", "bech32m")
+    sats, anchor = int(value * 10**8), {"txid": shown["txid"], "vout": 1}
+
+    def child(fee):
+        require(sats - fee >= DUST, f"The coin of {sats} sats cannot pay {fee} sats")
+        raw = rpc.call("createrawtransaction", [anchor, coin], [{change: bitcoin_amount(sats - fee)}], 0, True, 3)
+        signed = wallet.call("signrawtransactionwithwallet", raw, [{**anchor, "scriptPubKey": ANCHOR, "amount": 0}])
+        require(signed["complete"], "The wallet cannot sign the transaction that pays the fee")
+        return signed["hex"]
+
+    size = shown["vsize"] + rpc.call("decoderawtransaction", child(0))["vsize"]
+    fee = ceil(feerate * size)
+    paying = child(fee)
+    answer = rpc.call("submitpackage", [final["hex"], paying])
+    require(answer["package_msg"] == "success", f"The node refuses the payout: {answer['package_msg']}")
+    return {"txid": shown["txid"], "feeTxid": rpc.call("decoderawtransaction", paying)["txid"], "fee": fee}
+
+
+def back(wallet, txid, csv_delay, feerate):
+    """One input and one output, as the vault asks for a refund."""
+    rpc = wallet.rpc
+    held = rpc.call("gettxout", txid, 0, False)
+    require(held is not None, "The chain holds no such output, or something has spent it")
+    sats, address = int(held["value"] * 10**8), wallet.call("getnewaddress", "", "bech32m")
+
+    def refund(fee):
+        require(sats - fee >= DUST, f"The output of {sats} sats cannot pay {fee} sats")
+        psbt = rpc.call("createpsbt", [{"txid": txid, "vout": 0, "sequence": csv_delay}],
+                        [{address: bitcoin_amount(sats - fee)}], 0, True, 2)
+        signed = wallet.call("walletprocesspsbt", psbt, True, "DEFAULT", True, True)
+        require(signed["complete"], "The wallet does not hold the output's refund key, or it has another CSV delay")
+        return signed["hex"]
+
+    fee = ceil(feerate * rpc.call("decoderawtransaction", refund(0))["vsize"])
+    signed = refund(fee)
+    checked, = rpc.call("testmempoolaccept", [signed])
+    sent = checked["allowed"]
+    require(sent or checked["reject-reason"] == "non-BIP68-final",
+            f"The node refuses the refund: {checked.get('reject-reason')}")
+    if sent:
+        rpc.call("sendrawtransaction", signed)
+    return {"txid": checked["txid"], "sent": sent, "sats": sats - fee}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--rpc-port", type=int, required=True)
+    parser.add_argument("--cookie", type=Path, required=True)
+    parser.add_argument("--wallet", required=True, help="the name of a wallet that the node has loaded and unlocked")
+    commands = parser.add_subparsers(dest="command", required=True)
+    each = {name: commands.add_parser(name) for name in ("share", "join", "sign", "send", "back")}
+    for name in ("share", "join"):
+        each[name].add_argument("index", type=int, help="the deposit's number. Take another one for each")
+    each["join"].add_argument("keys", nargs="+", help="the signers' `release` keys, in any order")
+    each["join"].add_argument("--refund", required=True, help="the depositor's `refund` key")
+    for name in ("sign", "send"):
+        each[name].add_argument("payout", type=Path, help="a file with what light-release.ts has printed as the payout")
+    each["sign"].add_argument("--psbt", help="what the others have signed so far")
+    each["sign"].add_argument("--blocks", type=int, required=True,
+                              help="how many of the next blocks the payout has to have for itself")
+    each["send"].add_argument("psbt", help="the payout with all signatures")
+    each["back"].add_argument("txid", help="the payment")
+    for name in ("join", "back"):
+        each[name].add_argument("--csv-delay", type=int, required=True, help="the module's CSV_DELAY")
+    for name in ("send", "back"):
+        each[name].add_argument("--feerate", type=float, required=True, help="sats for a virtual byte")
+    args = parser.parse_args()
+    wallet = Wallet(BitcoinRPC(args.rpc_port, args.cookie), args.wallet)
+    payout = json.loads(args.payout.read_text(encoding="utf-8")) if "payout" in args else None
+    try:
+        answer = {
+            "share": lambda: wallet.share(args.index),
+            "join": lambda: join(wallet, args.index, args.keys, args.refund, args.csv_delay),
+            "sign": lambda: sign(wallet, payout, args.blocks, args.psbt),
+            "send": lambda: send(wallet, payout, args.psbt, args.feerate),
+            "back": lambda: back(wallet, args.txid, args.csv_delay, args.feerate),
+        }[args.command]()
+    except (RegtestError, OSError) as error:
+        parser.exit(1, f"{args.command}: {error}\n")
+    print(json.dumps(answer))
+
+
+if __name__ == "__main__":
+    main()

@@ -96,7 +96,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((found["step"], found["method"], found["before"]), ("release", None, 106))
         script = f"5120{TERMS.recipient.hex()}"
         self.assertEqual(found["payout"], {
-            "txid": FUNDING_TX[::-1].hex(), "vout": 0, "sats": TERMS.amount, "script": script,
+            "txid": FUNDING_TX[::-1].hex(), "vout": 0, "height": 100, "sats": TERMS.amount, "script": script,
             "address": f"address of {script}"})
         self.assertEqual((answer(Node(101), record=None)["step"], answer(Node(104))["payout"]), ("wait", None))
         # With mainnet's rules the refund's output is another one, and so are the terms that the payment commits to.
