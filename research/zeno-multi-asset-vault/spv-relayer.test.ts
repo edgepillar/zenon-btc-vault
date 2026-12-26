@@ -3,7 +3,7 @@ import { test } from "node:test"
 import {
   CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, ONE_SEND_EVIDENCE, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
   REGTEST,
-  relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
+  forgetSpent, relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
 
@@ -438,6 +438,12 @@ test("withholds calls while the budget's window has used its limit", async () =>
   assert.deepEqual(budget.spent, [{ at: 600, gas: 6 }, { at: 600, gas: 6 }])
   assert.equal(spentGas(budget, 600), 12)
   assert.equal(spentGas(budget, 1_600), 0)
+  // A clock that somebody has set back does not keep a call for longer than the window.
+  const later: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 100, gas: 1 }, { at: 700, gas: 2 }, { at: 9_000, gas: 4 }] }
+  forgetSpent(later, 800)
+  assert.deepEqual(later.spent, [{ at: 700, gas: 2 }, { at: 800, gas: 4 }])
+  forgetSpent(later, 1_300)
+  assert.deepEqual(later.spent, [])
 })
 
 test("answers a proposal that the node's chain does not hold while the budget is spent", async () => {
