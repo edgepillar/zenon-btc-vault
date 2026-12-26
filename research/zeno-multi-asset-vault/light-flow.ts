@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
+import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
@@ -46,8 +47,8 @@ export interface FlowConfig {
   storage: bigint
   relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "lost" | "storageAlert"> & { gasPerDay: number }
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
-  // The module's rules, if they are not regtest's.
-  rules?: { relayer: ClientRules; deposit: LightRules; refund: LightRules; release: ReleaseRules }
+  // The module's rules, if they are not regtest's, for the programs that a run starts.
+  rules?: { relayer: ClientRules; deposit?: LightRules; refund?: LightRules; release?: ReleaseRules }
 }
 
 interface CallRecord {
@@ -338,6 +339,43 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   return {
     contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack, receipt,
+  }
+}
+
+const LOOK_MS = 15_000
+
+// Follows the client beside a node on a public network, until `end` tells how many blocks came meanwhile, and how many
+// seconds after the node Settlement held each in the client.
+export function watchBlocks(title: string, node: NodeConfig, peek: Vault["peek"]) {
+  const seen = new Map<number, number>()
+  const taken = new Map<number, number>()
+  let done = false
+  const watch = async () => {
+    let [known, tip] = [await bitcoinRpc<number>(node, "getblockcount"), 0]
+    while (!done) {
+      await sleep(LOOK_MS)
+      try {
+        const height = await bitcoinRpc<number>(node, "getblockcount")
+        for (; known < height; known += 1) seen.set(known + 1, Date.now())
+        const client = await peek()
+        if (client === undefined) continue
+        if (tip !== client.tip) console.log(title, JSON.stringify({ root: client.root, tip: client.tip, node: height }))
+        tip = client.tip
+        for (const each of seen.keys()) if (each <= tip && !taken.has(each)) taken.set(each, Date.now())
+      } catch (error) {
+        console.log(`The watch missed a look: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+  const watching = watch()
+  watching.catch(() => undefined)
+  return {
+    end: async () => {
+      done = true
+      await watching
+      const waits = [...taken].map(([height, at]) => Math.round((at - (seen.get(height) ?? at)) / 1_000)).sort((a, b) => a - b)
+      return { count: waits.length, medianSeconds: waits[waits.length >> 1] ?? null, mostSeconds: waits.at(-1) ?? null }
+    },
   }
 }
 

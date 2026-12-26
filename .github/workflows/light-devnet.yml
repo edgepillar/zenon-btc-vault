@@ -6,13 +6,16 @@ name: Light vault on a devnet
 # With `signet` the vault follows the public Signet through two nodes, for about three hours, with a root that it pins a
 # dozen blocks below the tip. Then the funding and its refund go through Signet too, paid from the coins of the Lane A
 # pilot. The nodes start from the directory that lane-a-signet.yml caches, which never holds a wallet.
+#
+# With `mainnet` it rehearses a deployment there: the module has mainnet's rules and a root some 590 blocks below the
+# tip, and its client follows mainnet's own blocks through two nodes of headers alone. No bitcoin moves.
 on:
   workflow_dispatch:
     inputs:
       network:
         description: The Bitcoin network that the vault follows
         type: choice
-        options: [regtest, signet]
+        options: [regtest, signet, mainnet]
         default: regtest
       way:
         description: How the deposit on Signet ends. On regtest one ends either way
@@ -25,7 +28,7 @@ permissions:
 
 jobs:
   light-devnet:
-    if: inputs.network != 'signet'
+    if: inputs.network == 'regtest'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -142,5 +145,66 @@ jobs:
         with:
           name: light-vault-signet-receipt
           path: ${{ env.LIGHT_WORK }}/light-vault-signet.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  light-mainnet:
+    if: inputs.network == 'mainnet'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Start two nodes of mainnet's headers and pick a root
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/light-mainnet.XXXXXX")"
+          printf 'LIGHT_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          # They run until the job ends, and each asks public nodes of its own. The hash is that of block 957,299.
+          for port in 38332 38432; do
+            setsid nohup python3 -B -m tests.header_node serve "$port" "$work/headers-$port.cookie" 957300 \
+              00000000000000000000a4e356da32fa562086fff0bb8602a2c92c0eb4cfa121 \
+              > "$work/headers-$port.log" 2>&1 < /dev/null &
+          done
+          for port in 38332 38432; do
+            until [[ -s "$work/headers-$port.cookie" ]]; do sleep 5; done
+            tail -n 1 "$work/headers-$port.log"
+          done
+          python3 -B -m tests.header_node root 38332 "$work/headers-38332.cookie" "$work/mainnet-headers.bin" |
+            tee "$work/root.json"
+      - name: Build and test the vault with that root, then check its flow
+        shell: bash
+        run: |
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          spv=research/zeno-multi-asset-vault
+          timeout 30m bash "$spv/contract-light-client/check.sh" "$LIGHT_WORK" "$LIGHT_WORK/mainnet-headers.bin" \
+            "$(jq -r .first "$LIGHT_WORK/root.json")"
+          bash "$spv/check-relayer.sh" "$LIGHT_WORK"
+      - name: Run the vault on the devnet and mainnet's blocks
+        shell: bash
+        run: |
+          bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$LIGHT_WORK" mainnet \
+            38332 "$LIGHT_WORK/headers-38332.cookie" 38432 "$LIGHT_WORK/headers-38432.cookie"
+      - if: always()
+        name: Show what the nodes of headers said last
+        shell: bash
+        run: tail -n 40 "$LIGHT_WORK"/headers-*.log
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: light-vault-mainnet-receipt
+          path: ${{ env.LIGHT_WORK }}/light-vault-mainnet.json
           if-no-files-found: warn
           retention-days: 90

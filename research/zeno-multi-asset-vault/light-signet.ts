@@ -19,7 +19,7 @@ import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { flow, type Ctx } from "./lib.js"
 import { waitFor } from "../src/devnet.js"
-import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, type RunningRelayer } from "./light-flow.js"
+import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, watchBlocks, type RunningRelayer } from "./light-flow.js"
 import type { NodeConfig } from "./spv-client.js"
 
 const [artifact, work, repo, ...places] = process.argv.slice(2)
@@ -41,7 +41,6 @@ const PAYOUT_BLOCKS = 3
 const PAYOUT_FEERATE = "0.4"
 const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, lost: 180, storageAlert: 16_384, gasPerDay: 500_000_000 }
 const STORAGE = 131_072n
-const LOOK_MS = 15_000
 
 interface Terms { amount: number; recipient: string; refundKey: string; cooperativeKey: string }
 
@@ -66,34 +65,12 @@ async function lightSignet(ctx: Ctx) {
     return tip + 1 - held.confirmations
   }
 
-  // When the node had each block, and when Settlement held the batch in which the client took it.
-  const seen = new Map<number, number>()
-  const taken = new Map<number, number>()
-  let done = false
-  const watch = async () => {
-    let [known, tip] = [await bitcoinRpc<number>(node, "getblockcount"), 0]
-    while (!done) {
-      await sleep(LOOK_MS)
-      try {
-        const height = await bitcoinRpc<number>(node, "getblockcount")
-        for (; known < height; known += 1) seen.set(known + 1, Date.now())
-        const client = await peek()
-        if (client === undefined) continue
-        if (tip !== client.tip) console.log("LIGHT_SIGNET_CLIENT", JSON.stringify({ root: client.root, tip: client.tip, node: height }))
-        tip = client.tip
-        for (const each of seen.keys()) if (each <= tip && !taken.has(each)) taken.set(each, Date.now())
-      } catch (error) {
-        console.log(`The watch missed a look: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-  }
-
   let running: RunningRelayer | undefined
-  let watching: Promise<void> | undefined
+  let watch: ReturnType<typeof watchBlocks> | undefined
   try {
     running = startRelayer()
     const began = await waitFor("the relayer to put the client into the contract", 30 * 60_000, peek)
-    watching = watch()
+    watch = watchBlocks("LIGHT_SIGNET_CLIENT", node, peek)
     await waitFor("the client to be level with the node", 60 * 60_000, async () =>
       (await peek())?.tip === await bitcoinRpc<number>(node, "getblockcount") ? true : undefined)
 
@@ -134,19 +111,16 @@ async function lightSignet(ctx: Ctx) {
     }
     const end = pays ? await paidOut() : await refunded()
 
-    done = true
-    await watching
+    const blocks = await watch.end()
     assert.deepEqual(await running.end("SIGTERM"), [0, null])
     running = undefined
-    const waits = [...taken].map(([height, at]) => Math.round((at - (seen.get(height) ?? at)) / 1_000)).sort((a, b) => a - b)
     const alerts = (await vault.alerts()).map(({ state, key }) => `${state} ${key}`)
     const receipt = await vault.receipt()
     await saveReceipt(join(work, "light-vault-signet.json"), "LIGHT_VAULT_SIGNET", {
       schema: "zenon-btc-vault/light-vault-signet/v1", bitcoinCore: await bitcoinVersion(node), firstRoot: began.root,
       funding: { txid, sats: terms.amount, height: funded },
       ...end,
-      // The blocks that came while the relayer ran, and how many seconds after the node the client had them.
-      blocks: { count: waits.length, medianSeconds: waits[waits.length >> 1], mostSeconds: waits.at(-1) },
+      blocks,
       alerts, ...receipt,
     })
     assert.ok(vault.relayed.every(({ status }) => status === "SUCCESS"))
@@ -154,7 +128,7 @@ async function lightSignet(ctx: Ctx) {
     // A read can fail for a moment while the gateway and the node are some batches apart.
     assert.deepEqual(alerts.filter((alert) => !alert.endsWith(" failed")), [])
   } finally {
-    done = true
+    await watch?.end()
     await running?.end("SIGKILL")
   }
 }

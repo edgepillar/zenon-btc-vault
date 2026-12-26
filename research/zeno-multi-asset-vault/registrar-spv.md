@@ -37,6 +37,7 @@ public chain outgrew them within a day's pause.
 | What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
 | That relayer, and the vault's devnet flow with its receipt | [`light-relayer-service.ts`](light-relayer-service.ts), [`light-devnet.ts`](light-devnet.ts), [`light-devnet-receipt.json`](light-devnet-receipt.json) |
 | The same vault on the public Signet | [`signet.rs`](contract-light-client/src/signet.rs), [`light-signet.ts`](light-signet.ts), [`signet_light_vault.py`](../../tests/signet_light_vault.py) |
+| A rehearsal of its deployment on mainnet's own blocks | [`light-mainnet.ts`](light-mainnet.ts), [`light-mainnet-receipt.json`](light-mainnet-receipt.json), [`header_node.py`](../../tests/header_node.py) |
 | What an owner of a deposit in it sends, and the programs that do | [`light_owner.py`](../../vault_evidence/light_owner.py), [`light-deposit.ts`](light-deposit.ts), [`light-refund.ts`](light-refund.ts) |
 | When a payout from it may go out, and the program that says so | [`light_release.py`](../../vault_evidence/light_release.py), [`light-release.ts`](light-release.ts) |
 | How it stands, for anybody outside | [`light_status.py`](../../vault_evidence/light_status.py), [`light-status.ts`](light-status.ts) |

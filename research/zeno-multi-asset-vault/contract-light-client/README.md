@@ -121,14 +121,21 @@ held for the blocks from height 959,144 on
    the headers and the first one's height it takes the block 1,844 above that
    one as the root, and lets the module follow all the others up to today. Let
    somebody else do the same and compare the hash of `btc_vault_light_mainnet`.
-4. Deploy it with the immutable policy. Its contract ID is part of every
+4. Rehearse it. With `network` set to `mainnet` the
+   [devnet workflow](../../../.github/workflows/light-devnet.yml) picks a root
+   four days below the tip, builds the module with it and deploys it on an
+   isolated devnet. A relayer with the configuration below brings the client to
+   mainnet's tip and keeps it there for an hour.
+   [That took](../spv-devnet-runs.md#on-mainnets-own-blocks) 34 minutes and 75
+   million gas on 26 December 2026.
+5. Deploy it with the immutable policy. Its contract ID is part of every
    funding, so nothing moves to another deployment later.
-5. Buy storage quota for it: up to 180 KB for the blocks above the root, some
+6. Buy storage quota for it: up to 180 KB for the blocks above the root, some
    630 KB for each year of kept hashes, and about 200 bytes for each deposit.
    Keep 210 KB more in reserve. So much do the blocks take that come at once
    after a week in which Settlement took no calls, and the root needs months to
    work them off.
-6. Start [a relayer](#running-a-relayer) before the first deposit, and better
+7. Start [a relayer](#running-a-relayer) before the first deposit, and better
    two by different people. The first call puts the client into the contract.
 
 ## Running a relayer
