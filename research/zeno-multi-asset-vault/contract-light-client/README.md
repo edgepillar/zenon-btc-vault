@@ -361,6 +361,9 @@ wallet() {
 }
 ```
 
+A wallet with a passphrase has to be unlocked for every step but `share`. It may
+be locked between the two rounds of a signature.
+
 1. Every signer shows two public keys for the deposit with `wallet share 0`.
    The number is another one for each deposit. The signers send each other the
    `release` keys, and the depositor sends the others its `refund` key too.

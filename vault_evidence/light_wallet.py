@@ -28,7 +28,7 @@ from math import ceil
 from pathlib import Path
 import re
 
-from regtest import BitcoinRPC, RegtestError, bitcoin_amount, require
+from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require
 from vault_evidence import taproot
 from vault_evidence.spv_deposit import DUST
 
@@ -41,6 +41,12 @@ RELEASE, REFUND = 2, 3
 SEQUENCE = 0xFFFFFFFD
 # Anybody can spend this output of the payout, to pay for it.
 ANCHOR = "51024e73"
+# What the node's numbers mean for whoever calls this. It does not say more, since its words can hold a private key.
+REASONS = {
+    -13: "The wallet is locked. Unlock it with `walletpassphrase` and try again",
+    -18: "The node has not loaded a wallet of this name",
+    -28: "The node is still starting",
+}
 
 
 class Wallet:
@@ -237,6 +243,8 @@ def main():
             "send": lambda: send(wallet, payout, args.psbt, args.feerate),
             "back": lambda: back(wallet, args.txid, args.csv_delay, args.feerate),
         }[args.command]()
+    except RPCError as error:
+        parser.exit(1, f"{args.command}: {REASONS.get(error.code, error)}\n")
     except (RegtestError, OSError) as error:
         parser.exit(1, f"{args.command}: {error}\n")
     print(json.dumps(answer))

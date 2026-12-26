@@ -31,6 +31,14 @@ class RegtestError(RuntimeError):
     """A failed regtest control."""
 
 
+class RPCError(RegtestError):
+    """What the node has refused, with the number that says why."""
+
+    def __init__(self, method, code):
+        super().__init__(f"{method}: RPC error {code}")
+        self.code = code
+
+
 def require(condition, message):
     if not condition:
         raise RegtestError(message)
@@ -71,7 +79,7 @@ class BitcoinRPC:
             connection.close()
         if result.get("error") is not None:
             # RPC error details can include supplied descriptors or raw transactions.
-            raise RegtestError(f"{method}: RPC error {result['error']['code']}")
+            raise RPCError(method, result["error"]["code"])
         return result["result"]
 
 
