@@ -263,10 +263,10 @@ def shared(client, node):
 def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=None, filling=0):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
     `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
-    Momentum of the last call that kept its clock running. `cap` bounds the blocks of a piece after one has needed more gas than an input has. At 0
-    a tick goes first, since the root's steps in an input come before its blocks. With a cap no block waits for others,
-    so that the root has few steps to make in its input. `spare` is the vault's storage quota left, where its domain
-    keeps one, and `filling` counts the calls of `fill` that the client does not show yet."""
+    Momentum of the last call that kept its clock running. `cap` bounds the blocks of a piece after one has needed more
+    gas than an input has. At 0 a tick goes first, since the root's steps in an input come before its blocks. With a cap
+    no block waits for others, so that the root has few steps to make in its input. `spare` is the vault's storage quota
+    left, where its domain keeps one, and `filling` counts the calls of `fill` that the client does not show yet."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
