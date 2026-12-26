@@ -1,0 +1,23 @@
+[package]
+name = "contract-call"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "Runs a recorded call of a Zeno contract again, from proofs of the state that it needs"
+
+[workspace]
+
+[features]
+# Reads the calls that the executor has written down.
+recorded = []
+
+[dependencies]
+sha3 = { version = "=0.10.8", default-features = false }
+state-tree = { path = "../../state-tree" }
+# The interpreter that Zeno has chosen for its proven domains, with the features that its record R14 names.
+wasmi = { version = "=2.0.6", default-features = false, features = ["validate", "portable-dispatch", "indirect-dispatch", "prefer-btree-collections"] }
+
+[[test]]
+name = "replay"
+required-features = ["recorded"]

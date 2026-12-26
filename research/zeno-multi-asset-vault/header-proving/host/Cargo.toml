@@ -10,6 +10,7 @@ description = "Runs the header guest over mainnet's blocks and prints what it co
 
 [dependencies]
 btc-light-client = { path = "../../light-client" }
+contract-call = { path = "../call", features = ["recorded"] }
 sha3 = { version = "=0.10.8", default-features = false }
 sp1-sdk = "=6.10.0"
 state-tree = { path = "../../state-tree" }
