@@ -1,0 +1,65 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-27",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [],
+ "logs": [
+  {
+   "run": 52159324279,
+   "attempt": 1,
+   "asset": "52159324279-attempt-1-logs.zip",
+   "bytes": 103100,
+   "sha256": "a057053a0bec32a1065aa3a8d9b4a20d78c80682ec7646a8f2d0f62f992d157f",
+   "files": 13,
+   "unpacked_bytes": 493486,
+   "workflow": "light-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "67027a6818e7faca5a98523cbc2d08f2f5a5085f",
+   "created_at": "2026-12-27T19:24:28Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/52159324279"
+  },
+  {
+   "run": 52161338223,
+   "attempt": 1,
+   "asset": "52161338223-attempt-1-logs.zip",
+   "bytes": 104623,
+   "sha256": "89cd6f0da17a6dcb9158339d956499693b2fa5fd361b6a10ec1b13e5453153a8",
+   "files": 13,
+   "unpacked_bytes": 503858,
+   "workflow": "light-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "c03d0c0b84174d575b9986c76fccb441f34b2888",
+   "created_at": "2026-12-27T19:41:19Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/52161338223"
+  },
+  {
+   "run": 52162365866,
+   "attempt": 1,
+   "asset": "52162365866-attempt-1-logs.zip",
+   "bytes": 104576,
+   "sha256": "8f90eb3ca3955823864ff4c860b3fef457fa510e700067688eecda6a8bf7debb",
+   "files": 13,
+   "unpacked_bytes": 505313,
+   "workflow": "light-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "a1a765d456c1f6fc907930eb2ee5e4fe2b9eddc4",
+   "created_at": "2026-12-27T19:50:03Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/52162365866"
+  }
+ ]
+}

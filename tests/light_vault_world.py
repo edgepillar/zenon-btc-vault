@@ -89,7 +89,7 @@ BESIDE = 344 + 96 + 260
 def documented():
     """The sizes that the page gives for mainnet. A branch has to lead for a day there, so the miner is stronger."""
     shown = [json.loads(text) for text in re.findall(r"```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)]
-    relayer = shown[0]
+    relayer = next(config for config in shown if "margin" in config)
     rules = [config.get("vault", {}).get("rules", {}) for config in shown]
     settled = [rule["settled"] for rule in rules if "settled" in rule]
     assert len(settled) == 2 and settled[0] == settled[1], settled

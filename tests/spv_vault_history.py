@@ -79,8 +79,10 @@ class Recorded:
 
 
 def shown_configuration(page):
-    """A relayer's configuration on a page of the documentation, the first one there."""
-    return json.loads(re.search(r"```json\n(.*?)```", (VAULT / page).read_text(encoding="utf-8"), re.S)[1])
+    """The relayer's configuration on a page of the documentation, the only one with a budget."""
+    shown = map(json.loads, re.findall(r"```json\n(.*?)```", (VAULT / page).read_text(encoding="utf-8"), re.S))
+    config, = (config for config in shown if "budget" in config)
+    return config
 
 
 def deploy(work, chain, parameters):

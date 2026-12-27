@@ -10,15 +10,15 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
-import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
+import { parseInterface, prepareCall, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Address, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
-  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
-  IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, relay, release, send, stageChunked, track, user, verified, type Ctx,
-  type Tracked,
+  ZNN_ASSET, expectStatus, relay, release, send, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
+import type { LightDeployConfig } from "./light-deploy.js"
 import type { LightDepositConfig } from "./light-deposit.js"
 import { openLink } from "./light-link.js"
 import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
@@ -112,20 +112,47 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   })
   await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), FUSE_QSR))
 
+  // The files of the owner's programs.
+  const files = join(work, "light-owner")
+  await mkdir(files, { mode: 0o700 })
+  const file = async (name: string, content: string) => {
+    const path = join(files, name)
+    await writeFile(path, content, { flag: "wx", mode: 0o600 })
+    return path
+  }
+  const password = randomBytes(24).toString("hex")
+  const key = {
+    file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
+    passwordFile: await file("password", password), index: ACCOUNTS.user, address: user.address.toString(),
+  }
+  // The programs reach the node by WebSocket, as the vault's page shows it, and over links that a run can cut.
+  const links = { relayer: await openLink(NODE_WS_URL), owner: await openLink(NODE_WS_URL) }
+  const zenon = { node: links.owner.url, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID }
+
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
-  const payload = prepareDeploy(wasm, IMMUTABLE_METADATA, iface, {
-    interfaceEncodings: ctx.contracts.interfaceEncodings, maxChunkedPayload: RUNTIME_CONFIG.maxChunkedPayload,
-  })
-  const staged = await stageChunked(ctx, "vault on a light client", payload)
-  const deployed = await settled(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
-  const vault = Hash.parse(deployed.receipt.contractId)
-  const contract = vault.toString()
-  await settled(await buyStorage(ctx, { contractId: vault }, storage))
-  // The funding commits to the contract's ID, which follows from the deployer, its input and the chain ID.
+  const codeHash = hex(sha3(wasm))
+  // The program deploys the module, and brings the contract's storage quota up to `bytes`, or does only that.
+  const runDeploy = async (name: string, bytes: bigint, contract?: string) => {
+    const { stdout } = await run(process.execPath, ["--import", "tsx", "flows/light-deploy.ts", await file(name, JSON.stringify({
+      zenon, key, network: "devnet", plasmaLimit: INPUT_GAS.toString(), storage: Number(bytes),
+      vault: { module: `${artifact}.wasm`, interface: `${artifact}.interface.json`, codeHash, ...(contract !== undefined && { contract }) },
+    } satisfies LightDeployConfig))])
+    console.log(stdout.trim())
+    const said = (what: string) => {
+      const line = stdout.split("\n").find((each) => each.startsWith(`LIGHT_DEPLOY_${what} `))
+      return line === undefined ? undefined : JSON.parse(line.slice(line.indexOf(" "))) as { contract: string; purchased?: number }
+    }
+    const deployed = said("CONTRACT")
+    assert.deepEqual([deployed === undefined, said("STORAGE")?.purchased], [contract !== undefined, Number(bytes)])
+    return deployed?.contract ?? contract ?? ""
+  }
+  // Half of the storage comes with the deployment, and somebody adds the rest.
+  const contract = await runDeploy("deploy.json", storage / 2n)
+  await runDeploy("storage.json", storage, contract)
+  const vault = Hash.parse(contract)
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
-  assert.equal(contractId(user.address, deployed.globalInputIndex, Hash.parse(chainId)).toString(), contract)
 
   const calls: CallRecord[] = []
   const call = async (
@@ -187,24 +214,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const roomFor = async (blocks: number) => await waitFor(`room for ${blocks} blocks`, 60 * 60_000, async () =>
     ((await peek())?.room ?? 0) >= 208 * blocks ? true : undefined)
 
-  // The files of the owner's programs.
-  const files = join(work, "light-owner")
-  await mkdir(files, { mode: 0o700 })
-  const file = async (name: string, content: string) => {
-    const path = join(files, name)
-    await writeFile(path, content, { flag: "wx", mode: 0o600 })
-    return path
-  }
-  const password = randomBytes(24).toString("hex")
-  const keys = {
-    file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
-    passwordFile: await file("password", password),
-  }
-  // The programs reach the node by WebSocket, as the vault's page shows it, and over links that a run can cut.
-  const links = { relayer: await openLink(NODE_WS_URL), owner: await openLink(NODE_WS_URL) }
   const common = {
-    zenon: { node: links.owner.url, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
-    vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
+    zenon, vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
   }
   const ruled = <Rules>(chosen: Rules | undefined) => chosen === undefined ? {} : { rules: chosen }
   // The page's configuration, but for what this run has otherwise.
@@ -251,8 +262,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     // It says why it waits, and then what it does.
     return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment, payout }
   }
-  const own = { ...common, key: { ...keys, index: ACCOUNTS.user, address: user.address.toString() }, ...owner }
-  const codeHash = hex(sha3(wasm))
+  const own = { ...common, key, ...owner }
   const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"], seen?: Seen) => await runOwner("deposit", name, {
     ...own, vault: { ...own.vault, codeHash, ...ruled(rules?.deposit) }, network: "devnet", deposit,
   }, seen)

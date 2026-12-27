@@ -548,9 +548,20 @@ export class VaultClient {
     method: string, args: Args, evidence: number, log: (record: CallRecord) => void, attached?: Attached,
   ): Promise<{ record: Promise<CallRecord> }> {
     const { iface } = this.options
-    const { ledger } = this.zenon
     const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
-    const hash = await this.publishCall(data, attached)
+    const hash = await this.deliver(data, attached)
+    return { record: this.record(method, evidence, data.length, hash, log) }
+  }
+
+  // Hands `data` to the contract as an input, requires Settlement to accept it,
+  // and returns the send's hash.
+  async deliver(data: Uint8Array, attached?: Attached): Promise<Hash> {
+    return await this.accepted(await this.publishCall(data, attached))
+  }
+
+  // The hash of a send to Settlement, once Settlement has accepted it.
+  async accepted(hash: Hash): Promise<Hash> {
+    const { ledger } = this.zenon
     const receive = await awaited(`the receive of ${hash}`, async () =>
       (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined, { silentMs: SILENT_MS })
     const confirmed = await awaited(`the confirmation of ${receive.hash}`, async () => {
@@ -560,7 +571,7 @@ export class VaultClient {
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const accepted = Buffer.from(confirmed.data)
     if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
-    return { record: this.record(method, evidence, data.length, hash, log) }
+    return hash
   }
 
   private async record(
@@ -584,7 +595,7 @@ export class VaultClient {
   // The own executor's receipt counts as soon as it has run the call.
   // Otherwise the client checks the receipt against the batch that Settlement
   // holds, and says so once it holds one.
-  private async receipt(hash: Hash): Promise<ReceiptResult> {
+  async receipt(hash: Hash): Promise<ReceiptResult> {
     return await awaited(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
       const own = this.beside
         ? await this.source("pending").then(({ gateway }) => gateway.getReceipt(hash.toString())).catch(() => undefined)
