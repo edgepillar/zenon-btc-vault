@@ -28,7 +28,7 @@ class Node:
     """A node at a height, with the payment in block 100 unless it is not `there`."""
 
     def __init__(self, height, transaction=PAID, there=True, unspent=True):
-        self.height, self.transaction, self.there, self.left = height, transaction, there, unspent
+        self.height, self.transaction, self.there, self.left, self.low = height, transaction, there, unspent, 0
         self.rpc = SimpleNamespace(call=lambda method, script: {"address": f"address of {script}"})
 
     def find(self, txids):

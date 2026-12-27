@@ -166,12 +166,17 @@ UNFIT = ("The payment does not pay the deposit's output first and commit to its 
          "deposit")
 
 
+def _since(node):
+    """Where the node has looked for a transaction whose first output somebody has spent."""
+    return f". It has looked from block {node.low} on" if node.low else ""
+
+
 def missing_payment(node, txid):
     """Why the node's chain does not hold a payment. A wallet that raises its fee makes another one."""
     if node.waiting(txid):
         return "The payment waits in the node's mempool for a block"
     return ("Neither the node's chain nor its mempool holds the payment. If its fee was raised, name its new txid "
-            "instead")
+            f"instead{_since(node)}")
 
 
 def _missing_refund(node, funding, refunds):
@@ -181,7 +186,7 @@ def _missing_refund(node, funding, refunds):
     if node.unspent(funding, 0):
         return "Nothing has spent the payment's output, so no refund has gone out yet"
     return ("Another transaction than the refunds has spent the payment's output. If it is a refund whose fee was "
-            "raised, its txid has to be named too. If it is the payout, the vault pays nothing back")
+            f"raised, its txid has to be named too. If it is the payout, the vault pays nothing back{_since(node)}")
 
 
 def _roomy(client, room):

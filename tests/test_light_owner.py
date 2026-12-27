@@ -36,7 +36,7 @@ class Node:
     def __init__(self, chain, held, coinbase=200, mempool={}, unspent=True):
         self.chain, self.held, self.mempool, self.left = chain, held, mempool, unspent
         self.coinbase = bytes(at % 251 for at in range(coinbase))
-        self.height = chain.height
+        self.height, self.low = chain.height, 0
 
     def hash(self, height):
         return self.chain.hash(height)
@@ -194,6 +194,11 @@ class RefundTests(unittest.TestCase):
             found = ask(320, record(), Node(chain, {}, **elsewhere), [b"\x00" * 32, REFUND_TX])
             self.assertEqual(found.step, "wait")
             self.assertIn(reason, found.reason)
+        # A refund whose own output is spent as well shows only from the configured block on.
+        self.assertNotIn("looked from", found.reason)
+        node = Node(chain, {}, unspent=False)
+        node.low = 25
+        self.assertIn("It has looked from block 25 on", ask(320, record(), node, [REFUND_TX]).reason)
 
     def test_a_long_coinbase_goes_first_in_pieces(self):
         chain = grow(GENESIS, 30)
