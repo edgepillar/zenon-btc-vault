@@ -15,16 +15,20 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `b5595e1`, passed on 27 December 2026 in 85 minutes once the
+The latest run, at `a1a765d`, passed on 27 December 2026 in 86 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
-of each deposit. The relayer, the depositor's programs and the signer's are
-processes of their own. They reach the Zenon node by WebSocket, as the vault's
-page configures them, through a [link](light-link.ts) that can break the
-connection.
+of each deposit. The relayer is a service of systemd with a user of its own,
+[installed](../../tests/install_light_relayer.py) with the
+[commands on the vault's page](contract-light-client/README.md#as-a-service).
+The depositor's programs and the signer's are processes of their own. They all
+reach the Zenon node by WebSocket, as the page configures them, through a
+[link](light-link.ts) that can break the connection.
 
-1. The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), put the
+1. [`light-deploy.ts`](light-deploy.ts) deployed the module with half of the
+   storage that the run needs, and bought the other half when it ran again. The
+   relayer, [`light-relayer-service.ts`](light-relayer-service.ts), put the
    client into the contract and brought it to block 102. The first of its two
    Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -34,27 +38,27 @@ connection.
    ZNN, and the depositor's wallet paid 0.0125 BTC in block 103. As soon as the
    node had taken the relayer's call with that block, the connection broke
    before the answer, and nobody reached the node for 20 seconds. The relayer
-   told its operator and went on after 48 seconds. It did not know that its call
-   had gone out, so it sent the block again, which the contract takes for a
-   `tick`. Once the client had settled that block, the program registered the
-   deposit with a fee of 1 ZNN and 728,975 gas. Another account could not use
-   the payment (code 8), and the depositor could not use it twice (code 10).
-   Another account's `relay` of a block that the client had already counted as a
-   `tick`. The depositor took the one authorization, and a second one failed
-   (code 13).
+   waited for the node and asked it for the call. The node had it, so the
+   relayer did not send it again, and its operator heard nothing of it. Once the
+   client had settled that block, the program registered the deposit with a fee
+   of 1 ZNN and 728,975 gas. Another account could not use the payment (code 8),
+   and the depositor could not use it twice (code 10). Another account's `relay`
+   of a block that the client had already counted as a `tick`. The depositor
+   took the one authorization, and a second one failed (code 13).
 3. No payout came, so the depositor's wallet took the bitcoin back in block 109,
    the first that the CSV delay of six blocks allows.
 4. The flow killed the relayer. Core mined a heavier branch that confirmed the
    same refund in block 110 and led at block 121, and Settlement's administrator
    paused the domain. The relayer started again, told its operator of the pause
-   and kept its answer back for four rounds. `light-status.ts` named the pause,
+   and kept its answer back for three rounds. `light-status.ts` named the pause,
    the branch and the 13 blocks that the client lacked, and ended with an error.
    Once the pause was over, the relayer sent the answer in two pieces.
 5. The refund's old proof failed (code 1), and the new one did too (code 7)
    until the branch had led for the contract's delay. Then
    [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 742,513 gas. The
    withdrawal was relayed, released and received on L1. A second refund failed
-   (code 13).
+   (code 13). Then the flow killed the relayer again, and this time systemd
+   started it after 30 seconds.
 6. The depositor paid for two more deposits, in blocks 122 and 124. When the
    program had just sent its call for the first of them, the domain's executor
    and its gateway stopped, and the flow killed the program. Settlement took the
@@ -64,10 +68,9 @@ connection.
    last call was missing there, and so did the one for the other deposit. Once
    the executor was back, one found its deposit registered. The other registered
    its own, and the connection broke once more, right after the node had taken
-   that call. The program said so and tried again until it reached the node.
-   Then it found its call among the account's last ones, waited for it and took
-   the authorization. The account made three calls for both deposits and the
-   authorization, and none of them twice.
+   that call. The program found it at the node 20 seconds later, waited for its
+   receipt and took the authorization. The account made three calls for both
+   deposits and the authorization, and none of them twice.
 7. [`light-release.ts`](light-release.ts) watched the other deposit without a
    key of its own. It waited until Settlement had finalized the deposit and the
    authorization, and then let the payout out. Both wallets signed it, each of
@@ -76,12 +79,14 @@ connection.
    before block 130. A last look from outside found nothing wrong.
 
 The relayer has the receipts of 65 calls, all of them successful, with
-45,106,286 gas and 1,084,341 for the dearest, of the 2 million that the flow
-gives each call. Two more were on their way when the connection broke and when
-the flow killed it. It raised no other alert than those four.
+45,354,989 gas and 1,084,341 for the dearest, of the 2 million that the flow
+gives each call. Two more were on their way when the flow killed it. Its alerts
+went to a webhook, and it raised no others than those of the first Bitcoin node,
+which every start repeats, of the pause and of the gateway. It gave 72 signs of
+life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52146255225/job/161246482378)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52162365866/job/161298053829)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -106,6 +111,9 @@ the devnet is up:
 | [`962692a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52068639341/job/160998079200) | 27 | 85 | The depositor's program looks at the account, the storage quota, Settlement and the most that a batch pays out before it asks for bitcoin |
 | [`6d54ef7`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52111999620/job/161136964057) | 27 | 87 | The release's program and the wallets ask whether the node has seen a block lately. This chain's blocks have times of 2011, so the flow allows a century |
 | [`b5595e1`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52146255225/job/161246482378) | 27 | 85 | The programs reach the node by WebSocket, and lose the connection twice right after a call. Until then they used HTTP |
+| [`67027a6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52159324279/job/161288296596) | 27 | 85 | The programs find a call again whose answer a broken connection kept back. The relayer had sent its one a second time until then |
+| [`c03d0c0`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52161338223/job/161294747286) | 27 | 85 | The relayer as a service of systemd, which starts it again once it is killed. Until then it was a process of the flow |
+| [`a1a765d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52162365866/job/161298053829) | 27 | 86 | `light-deploy.ts` deploys the module and buys its storage. Until then the flow did both with the devnet's own code |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization

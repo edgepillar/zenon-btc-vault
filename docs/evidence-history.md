@@ -863,6 +863,12 @@ connection to its Zenon node right after a call. The first is the failed attempt
 before the other.
 [2026-12-27 light vault lost connection manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-lost-connection.json) ·
 [2026-12-27 light vault lost connection checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-lost-connection)
+An eighty-third added the logs of three devnet runs of the light vault. In the
+first the programs find a call again whose answer a broken connection kept back.
+In the second the relayer is a service of systemd, and in the third a program
+deploys the module and buys its storage.
+[2026-12-27 light vault service manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-service.json) ·
+[2026-12-27 light vault service checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-service)
 
 ## Multi-asset and payable evidence
 
