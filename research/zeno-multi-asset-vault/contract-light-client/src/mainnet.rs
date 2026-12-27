@@ -26,10 +26,10 @@ pub const REFUND: Settled = FUNDING;
 /// takes about 180 of these blocks, and the payout has to confirm in the others.
 pub const CSV_DELAY: u16 = 1_008;
 /// For how many blocks the contract keeps room besides those that it has. All
-/// miners together find some 1,008 in a week in which Settlement may be closed, and
-/// one with 45 percent of the hashrate can have kept back some 470 that leave the
-/// chain above the root.
-pub const ROOM: u32 = 1_500;
+/// miners together find some 2,016 in the two weeks for which Settlement may be
+/// closed at a stretch, and one with 45 percent of the hashrate can have kept back
+/// some 470 that leave the chain above the root.
+pub const ROOM: u32 = 2_500;
 /// What a deposit in each asset pays for the storage of its record, 260 bytes, in
 /// the asset's smallest unit. Without it anyone could use up the storage quota with
 /// small deposits that come back. A deployment sets it at least at its

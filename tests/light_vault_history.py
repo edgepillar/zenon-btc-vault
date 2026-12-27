@@ -1,8 +1,8 @@
 """Mainnet's own blocks against the vault that holds a light client, with the configuration that its page gives.
 
 The relayer's own loop hands the contract each block when its header says. It finds the client four days behind. Later
-it is down for five weeks and for two days, then Settlement takes no calls for a week, and then the domain's executor is
-down. The contract runs in an executor, where no call gets more than 2 million gas, and has the storage quota that the
+it is down for five weeks and for two days, then Settlement takes no calls for two weeks, the longest that it can be
+closed at a stretch, and then the domain's executor is down. The contract runs in an executor, where no call gets more than 2 million gas, and has the storage quota that the
 page asks for. The relayer's operator has to hear of what goes wrong and of nothing else.
 
 In a second run the client is three weeks behind, and the vault has storage for a third of these blocks only. The
@@ -26,7 +26,7 @@ from vault_evidence.light_relayer import LEVEL, Rules
 
 DAY = 86_400 // MOMENTUM
 # For the room, for the blocks above the root, and for the kept hashes of two months. And what holds some 1,200 blocks.
-STORAGE, LITTLE = 390_000 + 180_000 + 105_000, 250_000
+STORAGE, LITTLE = 650_000 + 180_000 + 105_000, 250_000
 
 
 class MainnetVault(LightVault):
@@ -86,7 +86,7 @@ class History(Domain):
         return self.read(lambda client: client)
 
 
-def play(world, blocks, name, alerts, up=True, within=DAY // 8, opens_again=True):
+def play(world, blocks, name, alerts, up=True, within=DAY // 6, opens_again=True):
     """Goes on until the network has so many more blocks. With `up` the relayer runs and Settlement takes its calls.
     Then the client has to be level with the network `within` so many Momentums, its clock may not stand meanwhile, and
     in the end the vault has to take deposits, if it `opens_again`. The operator has to hear of `alerts` and of nothing
@@ -141,7 +141,7 @@ def main():
     root, headers = args.first + 1_844, args.headers.read_bytes()
 
     def world_from(behind, *more):
-        chain = Recorded(headers, args.first, root, 11_000)
+        chain = Recorded(headers, args.first, root, 12_500)
         chain.tip = root + behind
         return History(args.program, args.contract, chain, *more)
 
@@ -155,16 +155,16 @@ def main():
         relayer.stop()
         play(world, 5_000, "five weeks without the relayer", [], up=False)
         relayer.start()
-        # A day's gas is good for some 1,200 blocks, and then the root has to make room.
-        play(world, 1_000, "after it is back", ["raised budget", "cleared budget"], within=5 * DAY)
+        # A day's gas is good for some 2,500 blocks, and then the root has to make room.
+        play(world, 1_000, "after it is back", ["raised budget", "cleared budget"], within=2 * DAY)
         relayer.stop()
         play(world, 300, "two days without the relayer", [], up=False)
         relayer.start()
         play(world, 600, "after it is back", [])
         world.pause = True
-        play(world, 1_000, "a week in which Settlement takes no calls", ["raised paused"], up=False)
+        play(world, 2_016, "two weeks in which Settlement takes no calls", ["raised paused"], up=False)
         world.pause = False
-        play(world, 600, "after the week", ["cleared paused"])
+        play(world, 900, "after the two weeks", ["cleared paused"])
         world.stop()
         play(world, 600, "four days without the domain's executor", ["raised unsettled"], up=False)
         world.resume()

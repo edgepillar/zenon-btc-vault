@@ -21,7 +21,7 @@ const COMMON = {
 }
 const DEPOSIT: LightDepositConfig = {
   ...COMMON,
-  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008, room: 1_500, fee: 100_000_000 } },
+  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008, room: 2_500, fee: 100_000_000 } },
   network: "example",
   deposit: {
     asset: "ZNN", amount: 700_000_000, sats: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32),
@@ -67,7 +67,7 @@ test("the contract's page shows a configuration of each program", async () => {
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const [, deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
   const { csvDelay, room, fee } = parseDepositConfig(deposit ?? "").vault.rules ?? {}
-  assert.deepEqual([csvDelay, room, fee], [1_008, 1_500, 100_000_000])
+  assert.deepEqual([csvDelay, room, fee], [1_008, 2_500, 100_000_000])
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
   assert.equal(parseReleaseConfig(release ?? "").vault.rules?.csvDelay, 1_008)
   assert.equal(parseStatusConfig(status ?? "").limits.silent, 360)
@@ -111,7 +111,7 @@ test("a release names what the parties have agreed on, and needs no key", () => 
   }
 })
 
-const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 1_500 }
+const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 2_500 }
 
 test("a status needs limits, and no key", () => {
   const { contract, codeHash } = DEPOSIT.vault

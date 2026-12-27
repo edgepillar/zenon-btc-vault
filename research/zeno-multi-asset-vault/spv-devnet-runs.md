@@ -194,7 +194,7 @@ all 173 calls took 1,010,659 gas of the 2 million that an input may use.
 Somebody outside looked five times, a quarter of an hour apart, and found
 nothing wrong. The relayer raised no alert. The root itself did not move, since
 a block has to lie 576 deep for six hours before it can. A
-[test](../../tests/light_vault_history.py) plays that part with nine weeks of
+[test](../../tests/light_vault_history.py) plays that part with ten weeks of
 older blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
 [Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52063307450/job/160981107605)

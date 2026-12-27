@@ -26,7 +26,7 @@ const nodes: NodeConfig[] = []
 for (let at = 0; at < places.length; at += 2) nodes.push({ rpcPort: Number(places[at]), cookie: places[at + 1] })
 
 // The blocks above the root, the room for more, and a reserve.
-const STORAGE = 1_048_576n
+const STORAGE = 1_310_720n
 // The devnet settles about a batch a minute, and the way from four days behind takes some eighty inputs.
 const CATCH_UP_MS = 200 * 60_000
 // Then somebody outside looks at the vault every quarter of an hour, for an hour.
