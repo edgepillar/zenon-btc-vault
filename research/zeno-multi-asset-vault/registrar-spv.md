@@ -1795,8 +1795,10 @@ the new version in place of the old one. It makes the next block only once a
 Momentum holds this one, and after a restart it first sees to a call that the
 run before left waiting. An account whose fused QSR would not do even at the
 lowest price does the proof of work, which takes many minutes for a long call.
-[`spv-account.test.ts`](spv-account.test.ts) checks all of this on an imitated
-node.
+If the connection breaks while a block is on its way, the program asks the node
+for that block once it is back, and makes it anew only if the node has not got
+it. [`spv-account.test.ts`](spv-account.test.ts) checks all of this on an
+imitated node.
 
 [`spv_alert.py`](../../vault_evidence/spv_alert.py) is an alert command that
 posts each alert to the operator's webhook as JSON. It adds the

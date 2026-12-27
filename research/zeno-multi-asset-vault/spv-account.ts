@@ -14,6 +14,10 @@
 // either one counts. The next block is made only once this one is in a
 // Momentum, so that a new version never drops a later block. Plasma is not
 // spent: a Momentum later it is back.
+//
+// A connection that breaks says nothing about a block that is on its way. So
+// the node is asked whether it has the block once it is back, and the block
+// is made anew only if it has not.
 import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
   type KeyPair, type Zenon,
@@ -54,11 +58,14 @@ export interface AccountNode {
   pending(): Promise<AccountBlockTemplate | undefined>
   confirmed(hash: Hash): Promise<boolean>
   publish(block: AccountBlockTemplate): Promise<void>
+  // Whether the block is the account's at its height, in a Momentum or not yet.
+  holds(block: AccountBlockTemplate): Promise<boolean>
   // Signs the block with proof of work for the plasma that the account lacks.
   prove(tx: AccountBlockTemplate): Promise<AccountBlockTemplate>
 }
 
-// Tries `poll` again until it gives a value, or throws after a while.
+// Tries `poll` again until it gives a value, or throws after a while. It puts
+// up with a node that does not answer for a moment.
 export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Promise<T>
 
 export class AccountPublisher {
@@ -84,7 +91,7 @@ export class AccountPublisher {
       return await this.node.most() < base ? 0 : undefined
     })
     const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, await this.node.next(), pays)
-    await this.node.publish(block)
+    await this.hand(block)
     return await this.land(block, pays > 0)
   }
 
@@ -107,11 +114,21 @@ export class AccountPublisher {
     return block
   }
 
+  // Gives the node a block. If it did not answer, or refused, it says itself
+  // whether it has the block.
+  private async hand(block: AccountBlockTemplate): Promise<void> {
+    try {
+      await this.node.publish(block)
+    } catch (error) {
+      if (!await this.settle(`the node to say whether it has ${block.hash}`, async () => await this.node.holds(block))) throw error
+    }
+  }
+
   // Waits until a Momentum holds the block or, if `again`, another version of
   // it that pays more.
   private async land(block: AccountBlockTemplate, again: boolean): Promise<Hash> {
     const versions = [block]
-    let since = await this.node.momentum()
+    let since: bigint | undefined
     return await this.settle(`a Momentum to take ${block.hash}`, async () => {
       for (const { hash } of versions) {
         if (await this.node.confirmed(hash)) return hash
@@ -120,13 +137,14 @@ export class AccountPublisher {
       const { fusedPlasma: pays } = versions[versions.length - 1]
       const { available, asked } = await this.node.quote(block)
       const now = await this.node.momentum()
+      since ??= now
       if (asked <= pays && now < since + MISSED) return undefined
       // The new version takes the plasma of the last one too.
       const more = offer(Math.max(asked, pays), available + pays)
       if (more <= pays || more < asked) return undefined
       const next = this.sign(block, block, more)
       try {
-        await this.node.publish(next)
+        await this.hand(next)
       } catch (error) {
         // A Momentum may have taken the last version meanwhile.
         if (await this.node.confirmed(versions[versions.length - 1].hash)) return undefined
@@ -169,6 +187,10 @@ export function accountNode(zenon: Zenon, key: KeyPair): AccountNode {
     },
     confirmed: async (hash) => (await ledger.getAccountBlockByHash(hash))?.confirmationDetail !== undefined,
     publish: async (block) => { await ledger.publishRawTransaction(block) },
+    holds: async ({ height, hash }) => {
+      const { list: [block] } = await ledger.getAccountBlocksByHeight(address, height, 1)
+      return block?.hash.toString() === hash.toString()
+    },
     prove: async (tx) => await zenon.prepareBlock(tx, key),
   }
 }

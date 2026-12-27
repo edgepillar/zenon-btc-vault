@@ -12,14 +12,14 @@ function frame(text: string): Buffer {
   return Buffer.concat([Buffer.from([0x81, ...length]), mask, body.map((byte, at) => byte ^ mask[at % 4])])
 }
 const question = (method: string, id: number, size = 0) =>
-  JSON.stringify({ jsonrpc: "2.0", method, params: ["x".repeat(size)], id })
+  JSON.stringify({ jsonrpc: "2.0", method, params: [{ data: "x".repeat(size), hash: `block ${id}` }], id })
 const PUBLISH = "ledger.publishRawTransaction"
 
 test("only a frame that publishes an account block is a call", () => {
   assert.deepEqual([question(PUBLISH, 7), question(PUBLISH, 8, 900), question("embedded.plasma.getRequiredPoWForAccountBlock", 9, 900)]
-    .map((text) => published(frame(text))), [7, 8, undefined])
+    .map((text) => published(frame(text))), [{ id: 7, hash: "block 7" }, { id: 8, hash: "block 8" }, undefined])
   // A chunk can hold several frames.
-  assert.equal(published(Buffer.concat([frame(question("ledger.getFrontierMomentum", 5)), frame(question(PUBLISH, 6))])), 6)
+  assert.equal(published(Buffer.concat([frame(question("ledger.getFrontierMomentum", 5)), frame(question(PUBLISH, 6))]))?.id, 6)
   for (const chunk of [Buffer.from("GET / HTTP/1.1\r\n"), Buffer.from([0x81]), Buffer.from(question(PUBLISH, 1)), frame("no JSON")]) {
     assert.equal(published(chunk), undefined)
   }
@@ -29,7 +29,7 @@ test("the link passes everything on, and cuts once the node has taken a call", a
   // A node that answers a question with its number, and what it has got.
   const got: string[] = []
   const node = createServer((socket) => socket.on("error", () => undefined).on("data", (chunk: Buffer) => {
-    const id = published(chunk)
+    const id = published(chunk)?.id
     got.push(id === undefined ? "question" : `call ${id}`)
     socket.write(`{"jsonrpc":"2.0","id":${id ?? 1}}`)
   }))
@@ -61,7 +61,7 @@ test("the link passes everything on, and cuts once the node has taken a call", a
   await assert.rejects(program(), /ECONNREFUSED/)
 
   // The link is back at the same place, and the next call goes through.
-  await back
+  assert.equal(await back, "block 13")
   const again = await program()
   assert.equal(await ask(again, question(PUBLISH, 14)), 14)
   again.destroy()

@@ -288,14 +288,14 @@ mainnet's rules a configuration looks like this:
 ```
 
 `margin` says how many Momentums before the clock would stand it sends an input.
-Each block goes once. It goes again only if its call has failed, if the
-connection to the Zenon node broke before the node had answered, or if the
-vault's state holds the call and does not show the block. So a domain whose
-executor was down for a week finds each block once, and has soon caught up.
-After a piece that needs more gas than an input has, it sends half as many
-blocks, and only after eight that fit twice as many again. A tick goes right
-before a single block that did not fit, since the root's steps come first in an
-input, and more ticks if that is not enough.
+Each block goes once. It goes again only if its call has failed, if the Zenon
+node was out of reach for more than a minute right after it, or if the vault's
+state holds the call and does not show the block. So a domain whose executor was
+down for a week finds each block once, and has soon caught up. After a piece
+that needs more gas than an input has, it sends half as many blocks, and only
+after eight that fit twice as many again. A tick goes right before a single
+block that did not fit, since the root's steps come first in an input, and more
+ticks if that is not enough.
 
 The budget bounds what a day may cost, but never holds back an answer to a
 branch that the node does not follow. A usual day takes some 60 million gas, and

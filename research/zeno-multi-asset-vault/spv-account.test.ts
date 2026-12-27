@@ -40,6 +40,8 @@ class Network implements AccountNode {
   }
   pending = async () => [...this.pool.values()][0]
   confirmed = async (hash: Hash) => this.taken.some((block) => block.hash.toString() === hash.toString())
+  holds = async ({ hash }: AccountBlockTemplate) =>
+    [...this.taken, ...this.pool.values()].some((block) => block.hash.toString() === hash.toString())
   prove = async (tx: AccountBlockTemplate) => {
     this.proofs += 1
     const block = new AccountBlockTemplate({ ...tx, ...await this.next(), fusedPlasma: this.plasma, difficulty: 1 })
@@ -133,6 +135,26 @@ test("counts an earlier version that a Momentum took after all", async () => {
   assert.equal(network.published.length, 2)
   assert.equal(hash.toString(), network.taken[0].hash.toString())
   assert.equal(network.taken[0].fusedPlasma, 125_000)
+})
+
+test("finds a block again whose answer a broken connection kept back", async () => {
+  // The first version pays too little for the room there is, and both answers are lost.
+  const network = new Network(1_000_000, () => 1_000, (pays) => pays > 125_000)
+  const { publish } = network
+  network.publish = async (block) => {
+    await publish(block)
+    throw new Error("Connection closed before the node replied")
+  }
+  const hash = await publisher(network).publish(call("once"))
+  assert.equal(network.published.length, 2)
+  assert.deepEqual(network.taken.map((block) => [block.hash.toString(), block.fusedPlasma]), [[hash.toString(), network.published[1]]])
+})
+
+test("says why the node has not got a block", async () => {
+  const network = new Network(1_000_000)
+  network.publish = async () => { throw new Error("Connection closed before the node replied") }
+  await assert.rejects(publisher(network).publish(call("lost")), /^Error: Connection closed before the node replied$/)
+  assert.deepEqual([network.published, network.taken], [[], []])
 })
 
 test("does the proof of work only if the account lacks QSR at the lowest price", async () => {

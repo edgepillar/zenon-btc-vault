@@ -18,7 +18,7 @@
 //
 // The programs reach their Zenon node by WebSocket. Twice that connection breaks for a while right after the node has taken
 // a call and before it answers, once under the relayer and once while the depositor's program registers a deposit. Neither
-// knows then whether its call went out. The deposit may still go only once.
+// knows then whether its call went out. Both have to find it once the node is back, and may not make it again.
 //
 // The other one is paid out. light-release.ts, the program of whoever signs a payout, waits until Settlement has finalized
 // the depositor's authorization and says that the payout may go out. Both wallets sign it, the operator's pays the fee, and
@@ -46,8 +46,6 @@ const CLOSED = 13
 // For how long nobody reaches the Zenon node after a cut, in milliseconds.
 const CUT = 20_000
 const BLOCK_NOT_IN_CHAIN = "06"
-// What the SDK says of a question to a node that it has lost before the answer.
-const CONNECTION_CLOSED = "Connection closed before the node replied"
 // How many blocks after the funding the depositor can take the bitcoin back, and how many the payout has for itself.
 const CSV_DELAY = 6
 const PAYOUT_BLOCKS = 2
@@ -77,7 +75,7 @@ interface Payment {
 }
 
 // What has to have begun by now ends within a minute, or never.
-const within = async (what: string, awaited: Promise<void>) =>
+const within = async <T>(what: string, awaited: Promise<T>) =>
   await Promise.race([awaited, sleep(60_000).then(() => assert.fail(`Timed out waiting for ${what}`))])
 
 async function freePort(): Promise<number> {
@@ -155,15 +153,14 @@ async function lightVault(ctx: Ctx) {
       const payment = await wallets<Payment>("pay", JSON.stringify(asked.payment))
       return { ...payment, terms: { ...terms, txid: payment.fundingTxidRpc } }
     }
-    // The relayer loses its node right after its next call. It says so, and goes on once the node is back.
+    // The relayer loses its node right after its next call, and finds that call once the node is back.
     const relayerCut = vault.links.relayer.cutAtCall(CUT)
     const first = await pay(0, "payment.json")
     const handedOver = await runDeposit("deposit.json", first.terms)
     assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
     assert.deepEqual(handedOver.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"]])
-    await within("the relayer to lose its node", relayerCut)
-    const alone = (await vault.alerts()).find(({ key, message }) => key === "failed" && message.includes(CONNECTION_CLOSED))
-    assert.ok(alone !== undefined, "The relayer never said that it had lost its node")
+    const relayersCall = await within("the relayer to lose its node", relayerCut)
+    assert.ok(vault.relayed.some(({ sendHash }) => sendHash === relayersCall), "The relayer lost sight of its call")
 
     const funding = await prove(first.fundingTxidRpc)
     const recipient = Buffer.from(RECIPIENT, "hex")
@@ -257,12 +254,13 @@ async function lightVault(ctx: Ctx) {
     const ownerCut = vault.links.owner.cutAtCall(CUT)
     await startExecutor(ctx.executor)
     const [found, handedOverToo] = [await again, await handingOver]
-    await within("the depositor's program to lose its node", ownerCut)
-    assert.ok(handedOverToo.steps.includes("failed"), "The program never lost its node")
+    const ownersCall = await within("the depositor's program to lose its node", ownerCut)
+    assert.equal(handedOverToo.made[0]?.sendHash, ownersCall)
     // A round can fail while the gateway and the node are some batches apart.
     const acted = (steps: string[]) => steps.filter((step) => step !== "failed")
     assert.deepEqual([found.ended, acted(found.steps), found.made], [0, ["registered"], []])
     assert.deepEqual([handedOverToo.ended, acted(handedOverToo.steps)], [0, ["register", "authorize", "authorized"]])
+    assert.deepEqual(handedOverToo.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"], ["authorize", "SUCCESS"]])
     const receipt = (await ctx.gateway.getReceipt(lost.hash)).unverified
     expectStatus(receipt, "SUCCESS")
     // Both deposits and the authorization are one call each.
@@ -300,14 +298,14 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v8", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v9", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       outage: {
         sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
-      cut: { told: alone.message },
+      cuts: { relayer: relayersCall, owner: ownersCall },
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,

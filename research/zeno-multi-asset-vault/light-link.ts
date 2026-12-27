@@ -9,14 +9,15 @@ export interface Link {
   // The node's address through this link.
   url: string
   // Cuts every connection once the node has taken the next call, and keeps its answer back. Nobody reaches the node for so
-  // long then. Resolves once the link is back.
-  cutAtCall(ms: number): Promise<void>
+  // long then. Resolves once the link is back, with the hash of the call's block.
+  cutAtCall(ms: number): Promise<string>
   close(): void
 }
 
-// The number of the question by which a client publishes an account block, if one of the frames of text in a chunk asks
-// that. A client masks what it sends with the four bytes before it. A block is short enough to come in one piece.
-export function published(chunk: Buffer): number | undefined {
+// The question by which a client publishes an account block, if one of the frames of text in a chunk asks that: its number
+// and the block's hash. A client masks what it sends with the four bytes before it. A block is short enough to come in one
+// piece.
+export function published(chunk: Buffer): { id: number; hash: string } | undefined {
   for (let at = 0; at + 6 <= chunk.length;) {
     if (chunk[at] !== 0x81 || (chunk[at + 1] & 0x80) === 0) return undefined
     const short = chunk[at + 1] & 0x7f
@@ -25,7 +26,10 @@ export function published(chunk: Buffer): number | undefined {
     const length = short < 126 ? short : short === 126 ? chunk.readUInt16BE(at + 2) : Number(chunk.readBigUInt64BE(at + 2))
     const mask = chunk.subarray(start - 4, start)
     const text = Buffer.from(chunk.subarray(start, start + length).map((byte, place) => byte ^ mask[place % 4])).toString("utf8")
-    if (text.includes('"ledger.publishRawTransaction"')) return Number(/"id":(\d+)/.exec(text)?.[1])
+    if (text.includes('"ledger.publishRawTransaction"')) {
+      const { id, params: [{ hash }] } = JSON.parse(text) as { id: number; params: [{ hash: string }] }
+      return { id, hash }
+    }
     at = start + length
   }
   return undefined
@@ -35,8 +39,8 @@ export async function openLink(node: string): Promise<Link> {
   const { hostname, port } = new URL(node)
   const sockets = new Set<Socket>()
   // Set while a cut waits for a call, and which answer that is once the node has it.
-  let armed: (() => void) | undefined
-  let call: { from: Socket; answer: RegExp } | undefined
+  let armed: ((hash: string) => void) | undefined
+  let call: { from: Socket; answer: RegExp; hash: string } | undefined
   const server = createServer((program) => {
     const upstream = connect(Number(port), hostname)
     for (const [socket, other] of [[program, upstream], [upstream, program]]) {
@@ -49,12 +53,12 @@ export async function openLink(node: string): Promise<Link> {
       })
     }
     program.on("data", (chunk: Buffer) => {
-      const id = armed === undefined || call !== undefined ? undefined : published(chunk)
-      if (id !== undefined) call = { from: upstream, answer: new RegExp(`"id":${id}\\b`) }
+      const asked = armed === undefined || call !== undefined ? undefined : published(chunk)
+      if (asked !== undefined) call = { from: upstream, answer: new RegExp(`"id":${asked.id}\\b`), hash: asked.hash }
       upstream.write(chunk)
     })
     upstream.on("data", (chunk: Buffer) => {
-      if (call?.from === upstream && call.answer.test(chunk.toString("latin1"))) armed?.()
+      if (call?.from === upstream && call.answer.test(chunk.toString("latin1"))) armed?.(call.hash)
       else program.write(chunk)
     })
   })
@@ -68,12 +72,13 @@ export async function openLink(node: string): Promise<Link> {
   return {
     url: `ws://127.0.0.1:${at}`,
     cutAtCall: async (ms) => {
-      await new Promise<void>((resolve) => { armed = resolve })
+      const hash = await new Promise<string>((resolve) => { armed = resolve })
       armed = call = undefined
       server.close()
       for (const socket of sockets) socket.destroy()
       await sleep(ms)
       await listen(at)
+      return hash
     },
     close: () => {
       server.close()
