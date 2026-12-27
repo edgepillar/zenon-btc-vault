@@ -130,21 +130,31 @@ def pay(wallet, payment, feerate):
     """Pays for a deposit that the wallet has joined, or replaces the payment that waits."""
     address, = payment["outputs"][0]
     require(wallet.call("getaddressinfo", address)["ismine"], "The wallet has not joined this deposit")
-    options, before = dict(payment["options"]), None
+    mempool, versions = wallet.rpc.call("getrawmempool"), []
     for received in wallet.call("listreceivedbyaddress", 0, False, False, address):
         for txid in received["txids"]:
-            known = wallet.call("gettransaction", txid)
+            known, waits = wallet.call("gettransaction", txid), txid in mempool
             require(known["confirmations"] <= 0, f"A block already has the payment {txid}")
-            # Of several that have replaced each other the mempool holds the last one.
-            if txid not in wallet.rpc.call("getrawmempool"):
-                continue
-            require("fee" in known, f"Another wallet has made the payment {txid}, which waits for a block")
-            coins = wallet.rpc.call("getrawtransaction", txid, 1)["vin"]
-            options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
-            options["add_inputs"], before = True, txid
+            require("fee" in known or not waits, f"Another wallet has made the payment {txid}, which waits for a block")
+            # With less than none a block has spent its coins for something else.
+            if "fee" in known and known["confirmations"] == 0:
+                versions.append((waits, txid, known["hex"]))
+    options, before = {**payment["options"], "add_to_wallet": False}, None
+    if versions:
+        # Of several that have replaced each other the mempool holds the last one. It drops that too once it asks for a
+        # higher fee, but others may still have it. So the new payment spends the same coins, and only one can confirm.
+        _, before, raw = max(versions, key=lambda version: version[0])
+        coins = wallet.rpc.call("decoderawtransaction", raw)["vin"]
+        options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
+        options["add_inputs"] = True
     wallet.keep()
     sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
     require(sent["complete"], "The wallet cannot sign the payment")
+    # Core's own command would keep the payment and name it even if no node takes it, as one that adds too little fee.
+    checked, = wallet.rpc.call("testmempoolaccept", [sent["hex"]])
+    require(checked["allowed"], f"The node refuses the payment: {checked.get('reject-details')}"
+            f"{f'. The one before, {before}, still counts' if before else ''}")
+    wallet.rpc.call("sendrawtransaction", sent["hex"])
     # The wallet may pay for something else before anybody calls this again.
     wallet.keep()
     return {"txid": sent["txid"], "replaced": before}
@@ -265,9 +275,12 @@ def back(wallet, txid, csv_delay, feerate):
     sent = checked["allowed"]
     require(sent or checked["reject-reason"] == "non-BIP68-final",
             f"The node refuses the refund: {checked.get('reject-reason')}")
-    if sent:
-        rpc.call("sendrawtransaction", signed)
-    return {"txid": checked["txid"], "sent": sent, "sats": sats - fee}
+    # The next try takes another address, so a refund that has not gone out has no txid to remember.
+    first = rpc.call("getblockcount") + 1 - held["confirmations"] + csv_delay
+    if not sent:
+        return {"txid": None, "sent": False, "from": first}
+    rpc.call("sendrawtransaction", signed)
+    return {"txid": checked["txid"], "sent": True, "sats": sats - fee}
 
 
 def main():
