@@ -238,7 +238,12 @@ def send(wallet, payout, psbt, feerate):
     fee = ceil(feerate * size)
     paying = child(fee)
     answer = rpc.call("submitpackage", [final["hex"], paying])
-    require(answer["package_msg"] == "success", f"The node refuses the payout: {answer['package_msg']}")
+    if answer["package_msg"] != "success":
+        reasons = {result["error"] for result in answer["tx-results"].values() if "error" in result}
+        waits = shown["txid"] in rpc.call("getrawmempool")
+        raise RegtestError(f"The node refuses {'this fee' if waits else 'the payout'}: "
+                           f"{', '.join(sorted(reasons)) or answer['package_msg']}"
+                           f"{'. The payout waits for a block with the fee of before' if waits else ''}")
     return {"txid": shown["txid"], "feeTxid": rpc.call("decoderawtransaction", paying)["txid"], "fee": fee}
 
 
