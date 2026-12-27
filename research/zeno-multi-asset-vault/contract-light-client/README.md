@@ -348,9 +348,10 @@ crash. The paths in the configuration above are those of an instance `light` of
 the template [`spv-relayer@.service`](../spv-relayer@.service). It runs as a
 user of its own, which can write below `/var/lib/spv-relayer/light` only. First
 come this user, its key, and the token for your alerts' webhook. The key's
-password and the token lie on the disk only encrypted. `bitcoin` stands for the
-group that can read [each node's cookie](../spv-operating.md#the-relayer), and
-systemd asks for the token:
+password and the token lie on the disk only encrypted, but on a machine without
+a TPM their key lies there too. `bitcoin` stands for the group that can read
+[each node's cookie](../spv-operating.md#the-relayer), and systemd asks for the
+token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
@@ -671,9 +672,19 @@ for anybody with a Bitcoin node of their own:
 ```
 
 It prints what it sees and ends with status 0, or with 1 if something needs
-attention or it cannot tell. Run it from another machine every few minutes and
-raise an alarm once it has failed twice in a row. With a payment's `txid` it
-also says what the vault holds for it.
+attention or it cannot tell. With a payment's `txid` it also says what the vault
+holds for it. A finding can pass by itself, so one alone is no reason for an
+alarm. Run it on another machine than the relayer's, every five minutes, and let
+it report to a monitor elsewhere each time that all is well. This line in
+`crontab -e` does both:
+
+```crontab
+*/5 * * * * cd /opt/spv-relayer && node --import tsx flows/light-status.ts "$HOME/status.json" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
+```
+
+Let the monitor alert you after a quarter of an hour without a report. It then
+also notices if the watching machine is down. Run the program by hand to see
+what it has found.
 
 | Finding | What it says |
 | --- | --- |
