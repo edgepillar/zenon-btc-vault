@@ -217,6 +217,41 @@ CI does that on request.
    Once the client is level with the network, the relayer makes the room, in
    some 160 calls.
 
+## Installing the programs
+
+The relayer and the programs for a deposit are TypeScript, and import two
+packages at the commits that Zeno's devnet pins.
+[`check-relayer.sh`](../check-relayer.sh) fetches that devnet, puts the programs
+into its `flows` directory, installs the packages from GitHub and npm, and runs
+the type check and the programs' tests. It starts no devnet. What the programs
+decide is Python in a checkout of this repository, which each configuration
+names as its `repository` and which needs nothing but Python itself. CI runs all
+of it on Ubuntu 24.04 with Python 3.12 and Node.js 24.17:
+
+```sh
+sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
+bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
+sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
+```
+
+They start from there, each with a configuration of its own. The next sections
+show them all:
+
+```sh
+cd /opt/spv-relayer
+node --import tsx flows/light-relayer-service.ts --check relayer.json
+node --import tsx flows/light-deposit.ts deposit.json
+node --import tsx flows/light-refund.ts refund.json
+node --import tsx flows/light-release.ts release.json
+node --import tsx flows/light-status.ts status.json
+```
+
+`--check` reads the relayer's configuration and key and ends. Without it the
+relayer runs until it is stopped. The interface that the relayer's and the
+deposit's configurations name is in the module's `artifacts`, where
+[`check.sh`](check.sh) has built it. The wallets need [Bitcoin
+Core](#sharing-the-releases-key), and the tests use its version 32.1.
+
 ## Running a relayer
 
 [`light-relayer-service.ts`](../light-relayer-service.ts) is a program that

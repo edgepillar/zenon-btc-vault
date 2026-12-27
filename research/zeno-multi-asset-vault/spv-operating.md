@@ -61,7 +61,9 @@ for both.
 
 [`spv-relayer@.service`](spv-relayer@.service) is a systemd template with one
 instance for each vault. Its comments say how to install it, encrypt the key's
-password and the webhook's token, and check a configuration before it runs. A
+password and the webhook's token, and check a configuration before it runs. How
+the programs of both vaults get to `/opt/spv-relayer`, [the other vault's
+page](contract-light-client/README.md#installing-the-programs) says. A
 configuration for the vault above:
 
 ```json
@@ -192,12 +194,12 @@ the vault that the owner has chosen:
 ```
 
 `codeHash` is the hash of the module that the owner has built or reviewed, and
-`network` the name of the domain's network. Start it with
-`tsx spv-deposit.ts deposit.json`. The program checks that the contract holds
-this module and that nobody can change it, that the vault follows the node's
-chain, and that a relayer keeps it moving. Then it prints what the owner's
-wallet has to pay. With Bitcoin Core both go into one transaction, the change
-behind them:
+`network` the name of the domain's network. Start it in `/opt/spv-relayer` with
+`node --import tsx flows/spv-deposit.ts deposit.json`. The program checks that
+the contract holds this module and that nobody can change it, that the vault
+follows the node's chain, and that a relayer keeps it moving. Then it prints
+what the owner's wallet has to pay. With Bitcoin Core both go into one
+transaction, the change behind them:
 
 ```bash
 bitcoin-cli -named send outputs='[{"bc1p...": "0.01250000"}, {"data": "..."}]' options='{"change_position": 2}'
@@ -254,12 +256,12 @@ Then this program gets the deposit from the vault:
 }
 ```
 
-Start it with `tsx spv-refund.ts refund.json` before or after the refund has
-confirmed, and let it run until it ends. It says what it waits for. It can be
-stopped and started again at any time. If a refund was replaced by one with a
-higher fee, name both. Once the vault has paid, the domain's executor sends the
-deposit on to the owner's account after the domain's withdrawal delay, and the
-owner receives it there with any wallet.
+Start it with `node --import tsx flows/spv-refund.ts refund.json` before or
+after the refund has confirmed, and let it run until it ends. It says what it
+waits for. It can be stopped and started again at any time. If a refund was
+replaced by one with a higher fee, name both. Once the vault has paid, the
+domain's executor sends the deposit on to the owner's account after the domain's
+withdrawal delay, and the owner receives it there with any wallet.
 
 The owner's account needs fused QSR for the plasma of its calls, about 280 for
 one of 8 KB at the lowest price, and ZNN while the refund lies far above the
