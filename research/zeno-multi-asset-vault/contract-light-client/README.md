@@ -174,9 +174,10 @@ December 2026 a shorter form of the test also held for the blocks from height
    [devnet workflow](../../../.github/workflows/light-devnet.yml) picks a root
    four days below the tip, builds the module with it and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
-   mainnet's tip and keeps it there for an hour.
-   [That took](../spv-devnet-runs.md#on-mainnets-own-blocks) 34 minutes and 75
-   million gas on 26 December 2026.
+   mainnet's tip, makes the room and keeps the client there for an hour. On 27
+   December 2026 it was [level after 35
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas, and
+   the vault could take a deposit after an hour and 113 million.
 5. Deploy it with the immutable policy. Its contract ID is part of every
    funding, so nothing moves to another deployment later.
 6. Buy storage quota for it: 390 KB for the room, up to 180 KB for the blocks
