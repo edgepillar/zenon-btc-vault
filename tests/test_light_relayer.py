@@ -304,6 +304,18 @@ class DecisionTests(unittest.TestCase):
         lagging, _ = asked(storage(client, last=100), Node(client.blocks[:29]), momentum=110)
         self.assertEqual((lagging.kind, lagging.method), ("behind", "tick"))
 
+    def test_an_answer_that_comes_too_late_is_none(self):
+        public = grow(GENESIS, 20)
+        # A branch leaves the public chain after block `fork`, and the client learned of its block `h` at `10·h`. The
+        # twentieth one makes the first deep enough for the root, which passes four blocks in an input.
+        for fork, clock, expected in ((2, 270, "disconnected"), (2, 269, "answer"), (3, 280, "disconnected"),
+                                      (4, 500, "answer")):
+            values = learned(grow(public, 30, salt=1, at=fork), public, fork, clock)
+            action, _ = asked(values, grow(public, 20), momentum=10)
+            self.assertEqual(action.kind, expected)
+        # Without more work on the public chain it is behind as before.
+        self.assertEqual(asked(values, grow(public, 2), momentum=10)[0].kind, "behind")
+
     def test_a_shorter_chain_with_more_work_is_an_answer(self):
         client = grow(GENESIS, 30)
         node = grow(client, 6, bits=HARD, at=20)

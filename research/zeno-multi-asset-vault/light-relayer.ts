@@ -254,6 +254,8 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
             } else refused = reasonOf(error)
             sent = undefined
             unsettled = undefined
+            // It has not kept the client's clock running either.
+            last = 0n
           },
         ).finally(() => {
           if (piece !== undefined) piece.heard = true

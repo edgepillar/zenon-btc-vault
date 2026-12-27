@@ -769,10 +769,26 @@ class World(Domain):
             if name not in self.off:
                 place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
                 self.off[name] = 0, self.needed(client, self.seen - place.height)
+            if name == "on a lighter chain" and self.passing():
+                # The branch has led for the client's whole delay, so the public chain comes too late. The miner's next
+                # input settles that.
+                assert self.call(STRANGER, "tick")["status"] == "SUCCESS" and self.lost(), "The root did not move"
+                self.attack()
+                return
             momentums, enough = self.off[name]
             assert momentums < enough, f"{momentums + 1} Momentums {name}"
             self.off[name] = momentums + 1, enough
             self.longest = max(self.longest, momentums + 1)
+
+    def passing(self):
+        """Whether the next input moves the client's root to the miner's branch."""
+        def parts(client):
+            for height in range(client.root.height + 1, min(client.root.height + RULES.steps, client.tip.height) + 1):
+                if not self.public.holds(client.hash_at(height), height):
+                    deep = client.deep_for(height, RULES.depth)
+                    return deep is not None and deep + min(self.now - client.last, RULES.patience) >= RULES.delay
+            return False
+        return self.read(parts)
 
     def lost(self):
         """Whether the client's root is on the miner's branch, so that the client never comes back from there."""

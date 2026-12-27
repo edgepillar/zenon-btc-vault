@@ -16,7 +16,8 @@ when it last ran its clock. `decide` compares that with the relayer's Bitcoin no
 - `wait`: nothing needs a call before the Momentum `wake_at`, unless a block comes;
 - `behind`: the client's best chain is not the node's, and the node's has no more work. A tick keeps the clock running
   meanwhile;
-- `disconnected`: the node's chain does not hold the client's root.
+- `disconnected`: the node's chain does not hold the client's root, or the next input moves the root to another chain.
+  That chain has then led for the client's whole delay, and an answer comes too late.
 
 An `answer` or `follow` without a call means that its blocks have to wait: for storage, where the vault has too little
 left for them, or for gas, where the relayer has to save what is left of its budget for the client's clock. Ticks keep
@@ -341,6 +342,13 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
 
     if known.hash != tip.hash and known.work <= tip.work:
         if known.work + work(known.height, node.height) > tip.work:
+            # The root moves first in each input. Once it passes a block of the other chain, an answer rests on nothing.
+            parted = next((height for height in range(root.height + 1, min(root.height + rules.steps, tip.height) + 1)
+                           if height <= node.height and client.hash_at(height) != node.hash(height)), None)
+            # A call that the client does not show yet may have changed that.
+            if parted is not None and not flying and last <= client.last and passes(parted):
+                return Action("disconnected", f"The next input moves the client's root to block {parted} of another "
+                              "chain, which has led for the whole delay")
             return piece("answer", f"The client follows a chain without the node's block {known.height + 1}")
         return Action("behind", f"The client's tip {tip.height} is not on the node's chain, which has no more work",
                       wake_at=due, ticks=momentum >= due)

@@ -271,7 +271,7 @@ An alert is posted once when it begins and once when it ends.
 | Alert | What it says | What to do |
 | --- | --- | --- |
 | `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
-| `disconnected` | No node's chain holds the client's root | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
+| `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
 | `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers. It answers from an old chain, so the client may miss the public one's blocks |
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |

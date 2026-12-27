@@ -123,6 +123,8 @@ test("a refused call raises an alert", async () => {
   )
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised refused", "cleared refused", "follow from 30"])
+  // Such a call has not kept the client's clock running.
+  assert.deepEqual(known.map(({ last }) => last), [0n, 0n, 0n, 130n, 130n])
   // The loop forgets what a refused call has sent.
   assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, undefined, undefined, 34, 34])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 100])
