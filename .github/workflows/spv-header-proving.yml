@@ -47,7 +47,7 @@ jobs:
           sudo apt-get install --quiet --yes --no-install-recommends protobuf-compiler libprotobuf-dev
           work="$(mktemp -d "$RUNNER_TEMP/header-proving.XXXXXX")"
           asset=17621056922-mainnet-headers.zip
-          curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 --output "$work/$asset" \
+          curl --disable --fail --silent --show-error --location --proto '=https' --retry 7 --max-time 120 --output "$work/$asset" \
             "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
           echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" | sha256sum --check --strict
           unzip -p "$work/$asset" mainnet-headers.bin > "$work/headers.bin"

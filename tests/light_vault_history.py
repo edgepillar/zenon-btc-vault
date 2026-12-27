@@ -2,8 +2,9 @@
 
 The relayer's own loop hands the contract each block when its header says. It finds the client four days behind. Later
 it is down for five weeks and for two days, then Settlement takes no calls for two weeks, the longest that it can be
-closed at a stretch, and then the domain's executor is down. The contract runs in an executor, where no call gets more than 2 million gas, and has the storage quota that the
-page asks for. The relayer's operator has to hear of what goes wrong and of nothing else.
+closed at a stretch, and then the domain's executor is down. The contract runs in an executor, where no call gets more
+than 2 million gas, and has the storage quota that the page asks for. The relayer's operator has to hear of what goes
+wrong and of nothing else.
 
 In a second run the client is three weeks behind, and the vault has storage for a third of these blocks only. The
 relayer has gas enough, so it has to wait for storage and may not send what does not fit.
@@ -37,9 +38,9 @@ class Documented(Relayer):
     """A relayer with the configuration of the page. Its proven state lies two minutes behind."""
 
     def __init__(self, world, config):
-        super().__init__(world, RELAYER, config["intervalMs"] // (1_000 * MOMENTUM), 2)
+        super().__init__(world, RELAYER, config["intervalMs"] // (1_000 * MOMENTUM), 2,
+                         Rules(**config["vault"]["rules"], margin=config["margin"]))
         self.config, self.limit = config, int(config["plasmaLimit"])
-        self.rules = Rules(**config["vault"]["rules"], margin=config["margin"])
         self.seen, self.heard = world.public.tip, []
 
     @property

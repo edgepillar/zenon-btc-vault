@@ -109,7 +109,7 @@ jobs:
             --manifest-path research/zeno-multi-asset-vault/light-client/Cargo.toml -- --include-ignored
           # The state tree that its measurement opens, against the vectors that Zeno published.
           export SMT_VECTORS="$work_dir/smt-v2-test-vectors.json"
-          curl --disable --fail --silent --show-error --proto '=https' --retry 3 --max-time 60 --output "$SMT_VECTORS" \
+          curl --disable --fail --silent --show-error --proto '=https' --retry 7 --max-time 60 --output "$SMT_VECTORS" \
             https://raw.githubusercontent.com/Zeno-L2/zeno-docs/7bedf539165d426e3fa6d96a7e6bde64d0411888/artifacts/smt-v2-test-vectors.json
           echo "57db4c13c6475e87a767f8098ebc9be01628e922b064f16caec40e1ca8230f1a  $SMT_VECTORS" | sha256sum --check --strict
           cargo +1.96.0 test --release --locked \
