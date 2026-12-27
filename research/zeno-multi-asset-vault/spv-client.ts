@@ -478,6 +478,13 @@ export class VaultClient {
     return { hash: call.hash.toString(), received: Boolean(receive?.confirmationDetail) }
   }
 
+  // What the account holds of a token. What somebody has sent it counts once
+  // it has received that.
+  async balance(token: TokenStandard): Promise<bigint> {
+    const info = await this.zenon.ledger.getAccountInfoByAddress(this.caller.key.address)
+    return info?.balanceInfoMap[token.toString()]?.balance ?? 0n
+  }
+
   // Publishes a block of the program's account and returns its hash once a
   // Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {

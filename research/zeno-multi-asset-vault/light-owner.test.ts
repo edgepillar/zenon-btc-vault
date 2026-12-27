@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { parseDepositConfig, type LightDepositConfig } from "./light-deposit.js"
+import { parseDepositConfig, short, type LightDepositConfig } from "./light-deposit.js"
 import { decided, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
@@ -52,6 +52,11 @@ test("both programs take a whole configuration and refuse a wrong one", () => {
   // The regtest fixture's rules need no mention.
   const { rules: _, ...vault } = DEPOSIT.vault
   assert.equal(parseDepositConfig(JSON.stringify({ ...DEPOSIT, vault })).vault.rules, undefined)
+})
+
+test("no bitcoin goes out before the account holds the deposit and its fee", () => {
+  assert.deepEqual([800n, 801n].map((held) => short(held, 800n, "ZNN")), [undefined, undefined])
+  assert.match(short(799n, 800n, "ZNN") ?? "", /^The account holds 799 of the 800 units of ZNN/)
 })
 
 test("the contract's page shows a configuration of each program", async () => {

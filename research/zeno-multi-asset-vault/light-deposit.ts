@@ -5,8 +5,8 @@
 // rest.
 //
 // It starts only with the module that the configuration names, which nobody may be able to change. The bitcoin goes out
-// only to a vault whose client follows the node's chain and that somebody keeps running. The owner alone can take it
-// back after the CSV delay, with the refund key.
+// only to a vault whose client follows the node's chain and that somebody keeps running, and only once the owner's account
+// holds the deposit and the vault's fee. The owner alone can take it back after the CSV delay, with the refund key.
 //
 // With `authorize` it also takes the deposit's one authorization, which allows the payout of the bitcoin. An owner who wants
 // to wait with that starts it again later.
@@ -80,6 +80,12 @@ export function parseDepositConfig(text: string): LightDepositConfig {
   return config
 }
 
+// Why an account cannot hand the deposit and its fee over, if it cannot.
+export function short(held: bigint, needed: bigint, asset: string): string | undefined {
+  return held >= needed ? undefined : `The account holds ${held} of the ${needed} units of ${asset} that the deposit and its fee take. ` +
+    "What it has not received yet does not count"
+}
+
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 async function main(configPath: string): Promise<void> {
@@ -96,10 +102,16 @@ async function main(configPath: string): Promise<void> {
   const txid = deposit.txid ?? null
   console.log("LIGHT_DEPOSIT_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid }))
   const held = { txid, authorize: deposit.authorize ?? false }
+  const amount = BigInt(deposit.amount) + BigInt(rules?.fee ?? FEES[deposit.asset])
+  const lacking = async () => short(await client.balance(token), amount, deposit.asset)
   const io = lightIO(client, config, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
   const last = await follow<LightState, Step>({
     ...io,
-    decide: async (state) => await io.decide(state) as Step,
+    decide: async (state) => {
+      const step = await io.decide(state) as Step
+      const reason = step.step === "pay" ? await lacking() : undefined
+      return reason === undefined ? step : { ...step, step: "wait", reason, payment: null }
+    },
     pays: ({ step }) => step === "register",
     submit: async (step) => {
       const told = (record: CallRecord) => {
@@ -114,7 +126,8 @@ async function main(configPath: string): Promise<void> {
         await client.call("authorize", [reversed(txid ?? ""), 0n, asset.getBytes(), sats, recipient], 0, told)
         return
       }
-      const amount = BigInt(deposit.amount) + BigInt(rules?.fee ?? FEES[deposit.asset])
+      const reason = await lacking()
+      if (reason !== undefined) throw new Error(reason)
       const args = [0n, sats, key.address.toString(), recipient, outputKey, refundKey, evidence]
       await client.call(step.method ?? "", args, evidence.length, told, { token, amount })
     },

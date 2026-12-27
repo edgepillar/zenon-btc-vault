@@ -303,15 +303,15 @@ block. A pause of Settlement adds its own length to each wait of the vault.
 | The vault pays the deposit back | 30 hours after the block of that refund |
 
 [`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
-wallet has to pay, once the client follows the node's chain and somebody keeps
-it running. With the payment's `txid` in the configuration it waits until the
-client has settled the payment's block, and then registers the deposit.
-`rules.settled` is the module's `FUNDING`, `csvDelay` its `CSV_DELAY`, `room`
-its `ROOM`, and `fee` what it takes for a deposit in this asset. With another
-delay the vault does not take the deposit, and the bitcoin comes back only after
-the delay that the owner has named. `amount` is the deposit in the asset's
-smallest unit, which comes back in full, and `sats` the bitcoin. The program
-attaches the fee to the deposit:
+wallet has to pay, once the client follows the node's chain, somebody keeps it
+running, and the owner's account holds the deposit and the fee. With the
+payment's `txid` in the configuration it waits until the client has settled the
+payment's block, and then registers the deposit. `rules.settled` is the module's
+`FUNDING`, `csvDelay` its `CSV_DELAY`, `room` its `ROOM`, and `fee` what it
+takes for a deposit in this asset. With another delay the vault does not take
+the deposit, and the bitcoin comes back only after the delay that the owner has
+named. `amount` is the deposit in the asset's smallest unit, which comes back in
+full, and `sats` the bitcoin. The program attaches the fee to the deposit:
 
 ```json
 {
