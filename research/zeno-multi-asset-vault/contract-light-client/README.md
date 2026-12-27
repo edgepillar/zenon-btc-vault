@@ -188,14 +188,14 @@ CI does that on request.
    proof, so take one that is at least a day old, from a node that you trust.
 3. [Build the module](#building-the-module) with that root, which also runs its
    tests. Let somebody else do the same and compare the hashes.
-4. Rehearse it. With `network` set to `mainnet` the
-   [devnet workflow](../../../.github/workflows/light-devnet.yml) picks a root
-   four days below the tip, builds the module with it and deploys it on an
+4. Rehearse it. With `network` set to `mainnet` the [devnet
+   workflow](../../../.github/workflows/light-devnet.yml) picks a root four days
+   below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
    mainnet's tip, makes the room and keeps the client there for an hour. On 27
    December 2026 it was [level after 29
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas, and
-   the vault could take a deposit after 79 minutes and 142 million.
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas,
+   and the vault could take a deposit after 79 minutes and 142 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
