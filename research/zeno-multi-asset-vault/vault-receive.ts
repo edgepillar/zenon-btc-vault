@@ -9,7 +9,9 @@
 import { readFile } from "node:fs/promises"
 import { AccountBlockTemplate, QSR_ZTS, Zenon, ZNN_ZTS, type Hash } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher } from "./spv-account.js"
-import { checkKey, ConfigError, isInteger, isText, loadKey, settle, type KeyConfig, type ZenonConfig } from "./spv-client.js"
+import {
+  checkKey, ConfigError, isInteger, isText, loadKey, settle, waiting, type KeyConfig, type ZenonConfig,
+} from "./spv-client.js"
 import { runProgram } from "./spv-owner.js"
 
 export interface ReceiveConfig {
@@ -28,8 +30,8 @@ export interface Payment {
 const NAMES = new Map([[ZNN_ZTS.toString(), "ZNN"], [QSR_ZTS.toString(), "QSR"]])
 // A hundredth of a coin, in the smallest unit of either.
 const LEAST = 1_000_000n
-// The node lists 50 payments on a page.
-const PAGES = 10
+// The node lists 50 payments on a page, and looks at 10,000 at most.
+const PAGES = 200
 
 function fail(message: string): never {
   throw new ConfigError(`The configuration ${message}`)
@@ -41,17 +43,6 @@ export function parseReceiveConfig(text: string): ReceiveConfig {
   if (!isText(config.zenon?.node) || !isInteger(config.zenon.chainId, 1)) fail("needs the Zenon node's URL and its chain ID")
   checkKey(config.key, fail)
   return config
-}
-
-// Every payment that waits, or the first 500 of them. The list gets shorter with each one that is taken, so it is read first.
-export async function waiting<P extends Payment>(page: (index: number) => Promise<{ list: P[]; more?: boolean }>): Promise<P[]> {
-  const found: P[] = []
-  for (let index = 0; index < PAGES; index += 1) {
-    const { list, more } = await page(index)
-    found.push(...list)
-    if (!more) break
-  }
-  return found
 }
 
 // The name of the payment's token, if the payment is worth a block.
@@ -68,7 +59,8 @@ async function main(configPath: string): Promise<void> {
   await zenon.initialize(node)
   const publisher = new AccountPublisher(accountNode(zenon, key), key, settle)
   let left = 0
-  for (const payment of await waiting(async (index) => await zenon.ledger.getUnreceivedBlocksByAddress(key.address, index))) {
+  const page = async (index: number) => await zenon.ledger.getUnreceivedBlocksByAddress(key.address, index)
+  for (const payment of await waiting(page, PAGES)) {
     const token = worth(payment)
     if (token === undefined) {
       left += 1

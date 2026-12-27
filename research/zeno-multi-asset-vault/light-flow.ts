@@ -34,8 +34,10 @@ export { python }
 
 // What an input gets on a domain with validity proofs.
 export const INPUT_GAS = 2_000_000n
-// What the account that deploys the vault gets, enough for the module and the storage of every run.
+// What the account that deploys the vault gets, enough for the module and the storage of every run, and how many payments
+// of dust beside it, more than the node lists on a page.
 const FUNDS = 20n * ONE_ZNN
+const DUST = 60
 // Of the blocks below its root the client keeps the hash of every eighth.
 export const KEPT = 8
 
@@ -159,7 +161,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
   const codeHash = hex(sha3(wasm))
   // Whoever deploys the vault has a new account, as the page has it. Somebody fuses QSR for it and sends it ZNN, which it
-  // has to receive. Another payment is too small to be worth a block.
+  // has to receive. Many other payments are too small to be worth a block.
   const deployer: KeyConfig = {
     file: join(files, "deployer.key.json"), passwordFile: await file("deployer.password", password), index: 0, address: "",
   }
@@ -167,9 +169,11 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   deployer.address = made?.address ?? ""
   const newcomer = Address.parse(deployer.address)
   await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(newcomer, FUSE_QSR))
-  for (const amount of [FUNDS, 1n]) await publishBlock(user, AccountBlockTemplate.send(newcomer, ZNN_ZTS, amount))
-  await waitFor("both payments to wait for the new account", 180_000, async () =>
-    (await ctx.zenon.ledger.getUnreceivedBlocksByAddress(newcomer)).list.length === 2 ? true : undefined)
+  for (const amount of [FUNDS, ...Array<bigint>(DUST).fill(1n)]) {
+    await publishBlock(user, AccountBlockTemplate.send(newcomer, ZNN_ZTS, amount))
+  }
+  await waitFor("all payments to wait for the new account", 180_000, async () =>
+    (await ctx.zenon.ledger.getUnreceivedBlocksByAddress(newcomer)).count > DUST ? true : undefined)
 
   // The program deploys the module, and brings the contract's storage quota up to `bytes`, or does only that.
   const deployment = async (name: string, owner: KeyConfig, bytes: bigint, contract?: string) => await file(name, JSON.stringify({
@@ -185,7 +189,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   // Half of the storage comes with the deployment, and somebody else adds the rest.
   const first = await deployment("deploy.json", deployer, storage / 2n)
   const { holds, received } = await receive(first)
-  assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: 1 })
+  assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: DUST })
   assert.deepEqual(received.map(({ token, amount, from }) => [token, amount, from]), [["ZNN", FUNDS.toString(), user.address.toString()]])
   const { deployed: contract, purchased } = await runDeploy(first)
   assert.ok(contract !== undefined && purchased === Number(storage / 2n))

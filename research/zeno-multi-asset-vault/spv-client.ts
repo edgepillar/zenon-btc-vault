@@ -249,6 +249,24 @@ export async function awaited<T>(
 // so a call's record is complete, and also while the node starts anew.
 export const settle = async <T>(what: string, poll: () => Promise<T | undefined>) => await awaited(what, poll, { silentMs: SILENT_MS })
 
+// The payments that wait for an account to receive them, from up to `pages` of
+// the node's pages. The node lists them in the order of their hashes, so anybody
+// can push one off the first page with many small ones. Its `count` is what it
+// has found so far, and its `more` says that it has stopped looking, not that
+// there is another page. Each payment that is received makes the list shorter,
+// so all of it is read before.
+export async function waiting<P>(
+  page: (index: number) => Promise<{ list: P[]; count: number; more: boolean }>, pages: number,
+): Promise<P[]> {
+  const found: P[] = []
+  for (let index = 0; index < pages; index += 1) {
+    const { list, count, more } = await page(index)
+    found.push(...list)
+    if (list.length === 0 || !more && found.length >= count) break
+  }
+  return found
+}
+
 // The height of a node's newest Momentum. A node that has lost its network goes
 // on to answer, and its Momentum stands. A program would then wait for one that
 // never comes and tell nobody.

@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { Hash, QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
-import { ConfigError } from "./spv-client.js"
-import { parseReceiveConfig, waiting, worth, type Payment } from "./vault-receive.js"
+import { ConfigError, waiting } from "./spv-client.js"
+import { parseReceiveConfig, worth, type Payment } from "./vault-receive.js"
 
 const payment = (tokenStandard: Payment["tokenStandard"], amount: bigint): Payment =>
   ({ hash: Hash.parse("ab".repeat(32)), address: "z1from", amount, tokenStandard })
@@ -29,14 +29,18 @@ test("takes ZNN and QSR, and leaves dust and other tokens", () => {
   assert.equal(worth(payment("zts1other", 5_000_000_000n)), undefined)
 })
 
-test("reads every page of what waits, and ten at most", async () => {
-  const one = payment(ZNN_ZTS, 1n)
+test("reads every page of what waits, as the node counts it", async () => {
+  // The node looks at 500 payments and further only as far as a page needs. It says `more` when it has stopped looking.
   const asked: number[] = []
-  const pages = (last: number) => async (index: number) => {
+  const node = (all: number) => async (index: number) => {
     asked.push(index)
-    return { list: Array.from({ length: index === last ? 1 : 50 }, () => one), more: index !== last }
+    const [start, looks] = [50 * index, Math.max(500, 50 * (index + 1))]
+    const count = Math.min(all, looks)
+    return { list: Array.from({ length: Math.max(0, Math.min(50, count - start)) }, (_, at) => start + at), count, more: all >= looks }
   }
-  assert.equal((await waiting(pages(2))).length, 101)
-  assert.equal((await waiting(pages(99))).length, 500)
-  assert.deepEqual(asked, [0, 1, 2, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  for (const [all, pages] of [[0, 1], [1, 1], [50, 1], [51, 2], [120, 3], [500, 11], [501, 11], [730, 15]] as const) {
+    asked.length = 0
+    assert.deepEqual([await waiting(node(all), 200), asked.length], [Array.from({ length: all }, (_, at) => at), pages], `${all} payments`)
+  }
+  assert.equal((await waiting(node(730), 10)).length, 500)
 })
