@@ -1,14 +1,21 @@
 """Checks which keys a wallet takes for a deposit's output, and which payouts it signs."""
 
+from contextlib import redirect_stdout
 from decimal import Decimal
+import io
+from pathlib import Path
+import re
+import shlex
 import time
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from regtest import RegtestError
 from vault_evidence import light_wallet
 from vault_evidence.light_wallet import ACCOUNT, Wallet, check, join, same
 
+PAGE = Path(__file__).resolve().parents[1] / "research/zeno-multi-asset-vault/contract-light-client/README.md"
 PLACES = {"own": "[0a1b2c3d/86h/1h/0h]", "other": "[4e5f6071/86h/1h/0h]"}
 PAYOUT = {"txid": "aa" * 32, "vout": 0, "height": 100, "sats": 1_000, "script": "5120" + "42" * 32, "before": 106}
 
@@ -137,6 +144,37 @@ class PayoutTests(unittest.TestCase):
             wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[], listunspent=unspent, lockunspent=lock,
                    send=send), {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
         self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
+
+
+class PageTests(unittest.TestCase):
+    def test_takes_every_command_that_the_page_shows(self):
+        part = PAGE.read_text(encoding="utf-8").split("\n## Sharing the release's key\n")[1].split("\n## ")[0]
+        function, = re.findall(r"^wallet\(\) \{\n(.*?)^\}$", part, re.M | re.S)
+        start, options = function.replace("\\\n", " ").split("vault_evidence.light_wallet")
+        self.assertEqual(start.split(), ["PYTHONPATH=/opt/zenon-btc-vault", "python3", "-B", "-m"])
+        *options, rest = shlex.split(options)
+        self.assertEqual(rest, "$@")
+        steps = mock.Mock()
+        for step in (steps.Wallet.return_value.share, steps.join, steps.pay, steps.sign, steps.send, steps.back):
+            step.return_value = {}
+        blocks = "".join(re.findall(r"^ *```sh\n(.*?)^ *```$", part, re.M | re.S))
+        shown = [*re.findall(r"^ *(wallet .+)$", blocks, re.M), *re.findall(r"`(wallet [^`]+)`", part)]
+        with mock.patch.multiple(light_wallet, BitcoinRPC=steps.BitcoinRPC, Wallet=steps.Wallet, join=steps.join,
+                                 pay=steps.pay, sign=steps.sign, send=steps.send, back=steps.back), \
+                mock.patch.object(Path, "read_text", lambda path, **_: f'"{path}"'), redirect_stdout(io.StringIO()):
+            for command in shown:
+                with mock.patch("sys.argv", ["light_wallet", *options, *shlex.split(command)[1:]]):
+                    light_wallet.main()
+        steps.BitcoinRPC.assert_called_with(8332, Path("/var/lib/bitcoind/.cookie"))
+        steps.Wallet.assert_called_with(steps.BitcoinRPC.return_value, "vault")
+        own = steps.Wallet.return_value
+        own.share.assert_called_once_with(0)
+        steps.join.assert_called_once_with(own, 0, ["$release1", "$release2"], "$refund", 1_008)
+        steps.pay.assert_called_once_with(own, "payment.json", 5)
+        self.assertEqual(steps.sign.call_args_list, [
+            mock.call(own, "payout.json", 144, psbt, light_wallet.AGE) for psbt in (None, "$psbt")])
+        steps.send.assert_called_once_with(own, "payout.json", "$psbt", 5)
+        steps.back.assert_called_once_with(own, "$txid", 1_008, 5)
 
 
 if __name__ == "__main__":
