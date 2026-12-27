@@ -234,22 +234,35 @@ bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOM
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
 ```
 
-They start from there, each with a configuration of its own. The next sections
-show them all:
+The interface that every configuration names is in the module's `artifacts`,
+where [`check.sh`](check.sh) has built it. Copy it to `/opt/spv-relayer` too.
+
+A program that calls the vault has an account of its own.
+[`vault-key.ts`](../vault-key.ts) makes a key file for it, encrypted with a
+password, and prints the address, which the configuration also names. For a
+deposit:
 
 ```sh
 cd /opt/spv-relayer
-node --import tsx flows/light-relayer-service.ts --check relayer.json
-node --import tsx flows/light-deposit.ts deposit.json
-node --import tsx flows/light-refund.ts refund.json
-node --import tsx flows/light-release.ts release.json
-node --import tsx flows/light-status.ts status.json
+(umask 077 && openssl rand -hex 24 > "$HOME/owner.password")
+node --import tsx flows/vault-key.ts "$HOME/owner.key.json" < "$HOME/owner.password"
+```
+
+Keep a copy of both files elsewhere, since the deposit comes back to this
+account. The programs start from `/opt/spv-relayer`, each with a configuration
+of its own, in which every path is absolute. The next sections show them all:
+
+```sh
+cd /opt/spv-relayer
+node --import tsx flows/light-relayer-service.ts --check "$HOME/relayer.json"
+node --import tsx flows/light-deposit.ts "$HOME/deposit.json"
+node --import tsx flows/light-refund.ts "$HOME/refund.json"
+node --import tsx flows/light-release.ts "$HOME/release.json"
+node --import tsx flows/light-status.ts "$HOME/status.json"
 ```
 
 `--check` reads the relayer's configuration and key and ends. Without it the
-relayer runs until it is stopped. The interface that the relayer's and the
-deposit's configurations name is in the module's `artifacts`, where
-[`check.sh`](check.sh) has built it. The wallets need [Bitcoin
+relayer runs until it is stopped. The wallets need [Bitcoin
 Core](#sharing-the-releases-key), and the tests use its version 32.1.
 
 ## Running a relayer
@@ -323,15 +336,65 @@ bytes, for which the account needs some 30 fused QSR at the lowest price of
 plasma. QSR is not spent, and others can push that price up, so fuse many times
 as much. An account with less does proof of work for each call.
 
-An executor of its own, the alert command and a sign of life are set up
-[as for the other vault's relayer](../spv-operating.md#the-relayer). The same
-[systemd template](../spv-relayer@.service) runs it with a drop-in whose
-`ExecStart=` names `flows/light-relayer-service.ts`. The paths above are those
-of an instance `light`. It can write in its own directory below `/var/lib` only,
-so the budget has to lie there. It also has to read [each node's
-cookie](../spv-operating.md#the-relayer). Without systemd `passwordFile` names a
-file with the key's password. Two relayers do not get in each other's way. A
+An executor of its own and a sign of life are set up [as for the other vault's
+relayer](../spv-operating.md#the-relayer). Without systemd `passwordFile` names
+a file with the key's password. Two relayers do not get in each other's way. A
 `relay` of blocks that the client has already is a `tick`.
+
+### As a service
+
+systemd 254 or newer starts the relayer with the machine and again after a
+crash. The paths in the configuration above are those of an instance `light` of
+the template [`spv-relayer@.service`](../spv-relayer@.service). It runs as a
+user of its own, which can write below `/var/lib/spv-relayer/light` only. First
+come this user, its key, and the token for your alerts' webhook. The key's
+password and the token lie on the disk only encrypted. `bitcoin` stands for the
+group that can read [each node's cookie](../spv-operating.md#the-relayer), and
+systemd asks for the token:
+
+```sh
+sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
+sudo install -d -o spv-relayer -m 0700 /etc/spv-relayer/light
+cd /opt/spv-relayer
+password="$(openssl rand -hex 24)"
+node --import tsx flows/vault-key.ts "$HOME/relayer.key.json" <<< "$password"
+sudo install -o spv-relayer -m 0400 "$HOME/relayer.key.json" /etc/spv-relayer/light/key.json
+sudo systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/light/password.cred <<< "$password"
+systemd-ask-password -n "The webhook's token:" |
+  sudo systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
+```
+
+Fuse QSR from another account for the address that this prints, and put the
+address into `relayer.json`, the configuration above. Its `alert` command posts
+each alert to the webhook that `webhook.json` names:
+
+```json
+{ "url": "https://alerts.example/hooks/relayer", "source": "light", "tokenCredential": "alert-token" }
+```
+
+With both files in the home directory the rest is this. The drop-in
+[`light-relayer.conf`](../light-relayer.conf) makes the instance a relayer of
+this vault, and the last command checks its configuration and its key:
+
+```sh
+sudo install -o spv-relayer -m 0400 "$HOME/relayer.json" "$HOME/webhook.json" /etc/spv-relayer/light/
+cd /opt/zenon-btc-vault/research/zeno-multi-asset-vault
+sudo install -m 0644 spv-relayer@.service spv-relayer-failure@.service /etc/systemd/system/
+sudo install -D -m 0644 light-relayer.conf /etc/systemd/system/spv-relayer@light.service.d/light-relayer.conf
+sudo systemctl daemon-reload
+sudo systemd-run --pipe --wait --collect -p User=spv-relayer -p WorkingDirectory=/opt/spv-relayer \
+  -p LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/light/password.cred \
+  /usr/bin/node --import tsx flows/light-relayer-service.ts --check /etc/spv-relayer/light/relayer.json
+```
+
+Once that says `LIGHT_RELAYER_CHECKED`, start it. `journalctl -u
+spv-relayer@light` has its log:
+
+```sh
+sudo systemctl enable --now spv-relayer@light.service
+```
+
+### What its alerts ask for
 
 An alert is posted once when it begins and once when it ends.
 
@@ -387,12 +450,12 @@ and `sats` the bitcoin. The program attaches the fee to the deposit:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
-    "interface": "btc_vault_light_mainnet.interface.json",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
     "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 }, "csvDelay": 1008, "room": 2500, "fee": 100000000 }
   },
   "network": "example",
   "key": {
-    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "file": "/home/owner/owner.key.json", "passwordFile": "/home/owner/owner.password", "index": 0,
     "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
   },
   "repository": "/opt/zenon-btc-vault",
@@ -421,11 +484,11 @@ every refund of it that the owner has signed:
   "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
-    "interface": "btc_vault_light_mainnet.interface.json",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
     "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
   },
   "key": {
-    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "file": "/home/owner/owner.key.json", "passwordFile": "/home/owner/owner.password", "index": 0,
     "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
   },
   "repository": "/opt/zenon-btc-vault",
@@ -482,7 +545,7 @@ and needs none:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
-    "interface": "btc_vault_light_mainnet.interface.json",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
     "rules": { "depth": 144, "csvDelay": 1008 }
   },
   "network": "example",
@@ -599,7 +662,7 @@ for anybody with a Bitcoin node of their own:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
-    "interface": "btc_vault_light_mainnet.interface.json"
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json"
   },
   "repository": "/opt/zenon-btc-vault",
   "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
