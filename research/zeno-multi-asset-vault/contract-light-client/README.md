@@ -553,7 +553,7 @@ also says what the vault holds for it.
   relayer needs less than three.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
-  long as a block allows takes 125 calls of 1.59 million gas each.
+  long as a block allows takes 125 calls of 1.58 million gas each.
 - A deposit comes with the proof of its funding, so the coinbase of the
   funding's block has to fit the call. Beyond 2,816 bytes the owner's program
   registers none, and the depositor takes the bitcoin back with the CSV refund.
