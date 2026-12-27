@@ -6,8 +6,9 @@
 //
 // It starts only with the module that the configuration names, which nobody may be able to change. The bitcoin goes out
 // only to a vault whose client follows the node's chain and that somebody keeps running, and only once the owner's account
-// holds the deposit and the vault's fee, and Settlement takes deposits. The owner alone can take it back after the CSV delay,
-// with the refund key.
+// holds the deposit and the vault's fee, and Settlement takes deposits. The owner alone can take the bitcoin back after the
+// CSV delay, with the refund key. A deposit above what the domain pays out in one batch would never come back, so the
+// program hands none over.
 //
 // With `authorize` it also takes the deposit's one authorization, which allows the payout of the bitcoin. An owner who wants
 // to wait with that starts it again later.
@@ -87,6 +88,13 @@ export function short(held: bigint, needed: bigint, asset: string): string | und
     "What it has not received yet does not count"
 }
 
+// Why the vault could not pay the deposit back, if it could not. A domain bounds what its contracts may pay out in one batch,
+// and not what goes in.
+export function stuck(deposit: bigint, most: bigint, asset: string): string | undefined {
+  return deposit <= most ? undefined : `The domain pays out at most ${most} units of ${asset} in a batch, so a deposit of ${deposit} ` +
+    "would stay in the vault"
+}
+
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 async function main(configPath: string): Promise<void> {
@@ -115,6 +123,9 @@ async function main(configPath: string): Promise<void> {
     ...io,
     decide: async (state) => {
       const step = await io.decide(state) as Step
+      const kept = step.step === "pay" || step.step === "register"
+        ? stuck(BigInt(deposit.amount), await client.mostPaid(asset), deposit.asset) : undefined
+      if (kept !== undefined) return { ...step, step: "refused", method: null, reason: kept, payment: null }
       const reason = step.step === "pay" ? await early() : undefined
       return reason === undefined ? step : { ...step, step: "wait", reason, payment: null }
     },

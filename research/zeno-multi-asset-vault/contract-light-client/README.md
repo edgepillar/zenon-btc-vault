@@ -575,6 +575,14 @@ also says what the vault holds for it.
   year, and somebody has to buy it. If nobody does, the vault takes no more
   deposits after some days. The client goes on for about half a year, until the
   room is used up.
+- A domain bounds what its contracts may pay out of an asset in one batch, at
+  1,000 ZNN in Zeno's own runbook, but not what goes in. The vault pays a
+  deposit back in one call, which fails above that bound. So such a deposit
+  would stay in the vault until Settlement's administrator raises the bound, and
+  the owner's program hands none over. A larger one has to come in parts, each
+  with a payment of its own. The administrator can also pause a domain and
+  change its runtime, which the [older
+  note](../registrar-spv.md#what-remains-trusted) describes.
 - The fee is a part of the module, so it cannot follow the price of quota. The
   contract keeps the fees, since no call pays them out.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,

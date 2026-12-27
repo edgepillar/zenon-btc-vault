@@ -485,6 +485,13 @@ export class VaultClient {
     return info?.balanceInfoMap[token.toString()]?.balance ?? 0n
   }
 
+  // How much of an asset the domain's contracts may pay out in one batch, and so
+  // in one call. Settlement never lowers it. Without a configuration it is nothing.
+  async mostPaid(asset: Hash): Promise<bigint> {
+    const info = await this.zenon.embedded.settlement.getAssetInfo(this.options.zenon.domainId, asset)
+    return info?.maxBatchWithdrawal ?? 0n
+  }
+
   // Publishes a block of the program's account and returns its hash once a
   // Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
