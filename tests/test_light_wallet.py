@@ -152,6 +152,7 @@ class PayoutTests(unittest.TestCase):
 
     def test_a_payment_takes_the_coins_of_the_one_before(self):
         own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
+        more = {**own, "fee": Decimal("-0.2")}
         lost = {"confirmations": -3, "fee": Decimal("-0.1")}
 
         def pays(mempool, refused=None, **known):
@@ -172,15 +173,18 @@ class PayoutTests(unittest.TestCase):
                        decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {"change_position": 2}}, 5)
             coins = asked[0].get("inputs")
-            more = {"inputs": coins, "add_inputs": True} if coins else {}
+            before = {"inputs": coins, "add_inputs": True} if coins else {}
             # Core's own command would keep a payment that the node refuses.
-            self.assertEqual(asked[0], {"change_position": 2, "add_to_wallet": False, **more})
+            self.assertEqual(asked[0], {"change_position": 2, "add_to_wallet": False, **before})
             return found["replaced"], coins and [coin["txid"] for coin in coins]
 
         self.assertEqual(pays([]), (None, None))
         self.assertEqual(pays(["b", "x"], a=own, b=own), ("b", ["coin of b"]))
-        # The mempool has dropped it, but it can still come into a block.
+        # The mempool has dropped them, but they can still come into a block.
         self.assertEqual(pays(["x"], a=own), ("a", ["coin of a"]))
+        self.assertEqual(pays([], a=own, b=more), ("b", ["coin of b"]))
+        self.assertEqual(pays([], a=more, b=own), ("a", ["coin of a"]))
+        self.assertEqual(pays(["b"], a=more, b=own), ("b", ["coin of b"]))
         # One that lost its coins to a block, and one of another wallet's that nobody waits for, are out of the way.
         self.assertEqual(pays([], a=lost, b=others), (None, None))
         with self.assertRaisesRegex(RegtestError, "Another wallet has made the payment b"):

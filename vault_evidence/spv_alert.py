@@ -114,11 +114,12 @@ def read_token(config, env):
 
 
 def parse_alert(text):
-    lines = text.splitlines()
-    if len(lines) != 1:
+    # Only a line feed ends the line. JSON leaves other ends of a line, such as U+2028, as they are within a text.
+    line, _, more = text.partition("\n")
+    if not line or more:
         raise ConfigError("The alert must be one line of JSON")
     try:
-        alert = json.loads(lines[0])
+        alert = json.loads(line)
     except json.JSONDecodeError as error:
         raise ConfigError(f"The alert is not JSON: {error}") from None
     if (not isinstance(alert, dict) or set(alert) != {"key", "state", "message"}
