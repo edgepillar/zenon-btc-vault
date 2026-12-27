@@ -344,7 +344,7 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
         if known.work + work(known.height, node.height) > tip.work:
             # The root moves first in each input. Once it passes a block of the other chain, an answer rests on nothing.
             parted = next((height for height in range(root.height + 1, min(root.height + rules.steps, tip.height) + 1)
-                           if height <= node.height and client.hash_at(height) != node.hash(height)), None)
+                           if height <= node.height and client.hash_at(height) not in (None, node.hash(height))), None)
             # A call that the client does not show yet may have changed that.
             if parted is not None and not flying and last <= client.last and passes(parted):
                 return Action("disconnected", f"The next input moves the client's root to block {parted} of another "

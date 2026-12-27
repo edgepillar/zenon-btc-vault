@@ -313,6 +313,10 @@ class DecisionTests(unittest.TestCase):
             values = learned(grow(public, 30, salt=1, at=fork), public, fork, clock)
             action, _ = asked(values, grow(public, 20), momentum=10)
             self.assertEqual(action.kind, expected)
+        # Among values that were read at different times the root may have passed a block already.
+        values = learned(grow(public, 30, salt=1, at=8), public, 8, 400)
+        values[level_key(1)] = public.hash(1)
+        self.assertEqual(asked(values, grow(public, 20), momentum=10)[0].kind, "answer")
         # Without more work on the public chain it is behind as before.
         self.assertEqual(asked(values, grow(public, 2), momentum=10)[0].kind, "behind")
 
