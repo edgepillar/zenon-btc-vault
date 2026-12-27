@@ -193,6 +193,14 @@ gas, and all of them together 58 million a day. A relayer that starts four days
 behind needs 48 inputs. With today's table it is 39 million a day, where the
 checkpoint of `contract-spv` takes about 200 million at that depth.
 
+The new table charges for each value by the length of its proof, so a call costs
+more in a larger state. These figures take 17 levels, as in a tree of 100,000
+values. With 37 levels, enough for over a hundred billion, every call of these
+tests still fits. A `register` beside the longest coinbase takes 1,855,983 gas
+then, and the dearest input over the 22,300 blocks 1,929,868. The specification
+leaves open whether the runtime's own record of a contract's balance will cost
+something too, some 20,000 gas for a `register` and a `refund`.
+
 On 25 December 2026 the same test, with the module of that day, followed the
 22,300 blocks from height 959,144 up to that day's tip, with
 [`light_root.py`](../../vault_evidence/light_root.py) pinning the first of them
@@ -307,8 +315,10 @@ while a miner could buy just the bytes that the calls with a private branch
 needed. The prices above would not have held. Now the contract keeps room in
 leaves of zeros, 208 bytes for each block to come. A block's leaves come out of
 that room and go back into it, so the call as a whole needs no quota. The vault
-takes a deposit only while it has room for 1,500 blocks, and takes a fee with it
-that has to cover what the deposit's storage costs. A
+takes a deposit only while it has room for 2,500 blocks, as many as can come in
+the two weeks for which Settlement may be closed, and the private branch that a
+miner may have by then. It takes a fee with the deposit that has to cover what
+that one's storage costs. A
 [test](contract-light-client/src/tests.rs) uses the quota up and then lets the
 public chain take the lead back from a private branch, and the deposit goes back
 to its owner. In a third of the random worlds below the quota is used up too.

@@ -351,30 +351,34 @@ delay ends. Three things can prevent that:
 - Settlement takes no inputs. The network's administrator, one address in
   go-zenon, can pause submissions. In the pinned
   [Settlement](https://github.com/digitalSloth/go-zenon/tree/1622f4339e3aa6729714234dab002cdc5d946d0c)
-  that refuses every input, for up to seven days at a time. The administrator
-  can also set the domain's status to paused, without a limit in time. That
-  refuses deposits and payloads in chunks, but still takes a call without a
-  deposit that fits one send. Momentums go on meanwhile, so the delay of a
-  proposal or a claim that entered just before the pause can end without an
-  answer. The vault therefore does not trust an old one. A finalization
-  `PROPOSAL_LIFE` Momentums after the proposal, 60 in the fixture, starts a
-  second delay instead of moving the checkpoint, and a claim that has waited for
-  `CLAIM_LIFE`, 120, has to be made again. After a long pause relayers then have
-  a whole delay to answer. Two cases remain. When a pause ends before those
-  limits, the first call after it decides. And a long pause can take the public
-  chain past the edge of what a call takes, where it only ties a private branch
-  that got as far. In the fixture that takes about two days, with the
-  [mainnet parameters](#mainnet-parameters) more than seven, the most that one
-  submit pause lasts. A branch of 1,653 blocks, 323 in the fixture, could then
-  take the checkpoint, as the [open items](#open-items) describe. A pool with 45
-  percent of the hashrate needs about 25 days for that many, and one with 14
-  percent about 80, for about 5,200 BTC of rewards. The branch ends once the
-  checkpoint moves past the block where it forks, which relayers reach in the
-  day that must pass between two submit pauses. A paused status can last longer.
-  Relayers can still move a checkpoint whose calls fit one send then, as at the
-  fixture's depth, but a deep checkpoint's calls go in chunks and have to wait
-  until it ends. An owner's claim, and a delivery of a refund that the
-  checkpoint has passed, still fit one send then.
+  that refuses every input, for up to seven days at a time. A pause of the
+  domain and then one of all domains can follow each other without a break,
+  which makes fourteen. After that a day has to pass. The administrator can also
+  set the domain's status to paused, without a limit in time. That refuses
+  deposits and payloads in chunks, but still takes a call without a deposit that
+  fits one send. Momentums go on meanwhile, so the delay of a proposal or a
+  claim that entered just before the pause can end without an answer. The vault
+  therefore does not trust an old one. A finalization `PROPOSAL_LIFE` Momentums
+  after the proposal, 60 in the fixture, starts a second delay instead of moving
+  the checkpoint, and a claim that has waited for `CLAIM_LIFE`, 120, has to be
+  made again. After a long pause relayers then have a whole delay to answer. Two
+  cases remain. When a pause ends before those limits, the first call after it
+  decides. And a long pause can take the public chain past the edge of what a
+  call takes, where it only ties a private branch that got as far. In the
+  fixture that takes about two days, with the [mainnet
+  parameters](#mainnet-parameters) more than seven, the most that one submit
+  pause lasts, but fewer than two pauses in a row. The [vault with a light
+  client](contract-light-client/README.md) has no such edge. A branch of 1,653
+  blocks, 323 in the fixture, could then take the checkpoint, as the [open
+  items](#open-items) describe. A pool with 45 percent of the hashrate needs
+  about 25 days for that many, and one with 14 percent about 80, for about 5,200
+  BTC of rewards. The branch ends once the checkpoint moves past the block where
+  it forks, which relayers reach in the day that must pass between two submit
+  pauses. A paused status can last longer. Relayers can still move a checkpoint
+  whose calls fit one send then, as at the fixture's depth, but a deep
+  checkpoint's calls go in chunks and have to wait until it ends. An owner's
+  claim, and a delivery of a refund that the checkpoint has passed, still fit
+  one send then.
 - No executor settles batches. Inputs still land in order, and run later at the
   Momentum that confirmed them. A relayer that reads the vault from settled
   batches sees neither a proposal nor its finalization before the next batch.
