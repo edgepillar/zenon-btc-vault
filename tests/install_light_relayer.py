@@ -1,4 +1,5 @@
 """Installs the light vault's relayer with the commands on its page, and lets systemd start it. Only on a runner of CI.
+A rehearsal on mainnet's blocks also builds the module with the page's commands.
 
 The commands run as they stand, but for the checkout, which takes the place of the clone, and the webhook's token, which
 nobody is there to type. No Zenon node and no gateway answers here, so the service gets as far as asking for its node,
@@ -12,7 +13,10 @@ A run on the devnet lets the same commands install its relayer, step by step, wi
     python3 -m tests.install_light_relayer start
 
 Before the first one DEVNET holds the programs, and INTERFACE is the module's. Before the second one relayer.json and
-webhook.json are in the home directory.
+webhook.json are in the home directory. This one builds the module for mainnet in ~/vault-build, with a root from the
+Bitcoin node at PORT, and prints what the commands print while they run:
+
+    python3 -m tests.install_light_relayer build PORT COOKIE
 """
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -41,6 +45,7 @@ def shown(heading, language):
     return re.findall(rf"```{language}\n(.*?)```", section, re.S)
 
 
+BUILD, = shown("Building the module", "sh")
 SERVICE_KEY, UNITS, START = shown("As a service", "sh")
 RELAYER, HOOK = (json.loads(shown(heading, "json")[0]) for heading in ("Running a relayer", "As a service"))
 
@@ -101,13 +106,26 @@ def prepare():
     run(f"sudo ln -sfn '{shutil.which('node')}' /usr/bin/node\nsudo groupadd --system --force bitcoin")
 
 
+def check_out():
+    """Puts this checkout where the page clones the repository, and like that it belongs to root."""
+    run(f"[[ -e /opt/zenon-btc-vault ]] || sudo cp -R '{ROOT}' /opt/zenon-btc-vault")
+
+
+def build(port, cookie):
+    node = " 8332 /var/lib/bitcoind/.cookie "
+    assert BUILD.count(node) == 1
+    check_out()
+    subprocess.run(["bash", "-euxo", "pipefail", "-c", BUILD.replace(node, f" {port} '{cookie}' ")], check=True)
+
+
 def step(name, *places):
     """One of the steps for a run on the devnet."""
     if name == "key":
         devnet, interface = places
         prepare()
+        check_out()
         # A devnet that runs keeps more there than the programs need.
-        run(f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\nsudo install -d /opt/spv-relayer\n"
+        run(f"sudo install -d /opt/spv-relayer\n"
             f"sudo cp -R '{devnet}'/{{package.json,node_modules,flows,src}} /opt/spv-relayer/\n"
             f"sudo install -m 0644 '{interface}' {RELAYER['vault']['interface']}")
         return {"address": address_of(run(SERVICE_KEY)), "relayer": RELAYER, "hook": HOOK}
@@ -165,7 +183,9 @@ def main():
 if __name__ == "__main__":
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("This installs a service on the machine, so it runs on a runner of CI only")
-    if sys.argv[1:]:
+    if sys.argv[1:2] == ["build"]:
+        build(*sys.argv[2:])
+    elif sys.argv[1:]:
         print(json.dumps(step(*sys.argv[1:])))
     else:
         main()
