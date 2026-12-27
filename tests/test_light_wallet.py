@@ -103,6 +103,36 @@ class PayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "no confirmed coin"):
             light_wallet._coin(wallet(gettxspendingprevout=[{}], listunspent=coins[:1]), "01")
 
+    def test_pays_with_no_output_of_a_deposit(self):
+        """Core counts them among the wallet's coins, but the wallet alone cannot sign for them."""
+        coins = [{"txid": "c1", "vout": 0, "label": "vault 7", "amount": Decimal("0.1"), "spendable": True},
+                 {"txid": "c2", "vout": 1, "label": "savings", "amount": Decimal("0.02"), "spendable": True},
+                 {"txid": "c3", "vout": 2, "amount": Decimal("0.03"), "spendable": True}]
+        locked = []
+
+        def lock(unlock, held, persistent):
+            self.assertEqual((unlock, persistent), (False, True))
+            locked.extend(coin["txid"] for coin in held)
+
+        def unspent(_):
+            return [coin for coin in coins if coin["txid"] not in locked]
+
+        paying = wallet(gettxspendingprevout=[{}], listunspent=unspent, lockunspent=lock)
+        self.assertEqual(light_wallet._coin(paying, "01")[0], {"txid": "c3", "vout": 2})
+        self.assertEqual(locked, ["c1"])
+
+        # Before the payment, and then what the payment itself has made.
+        def send(*_):
+            self.assertEqual(locked, ["c1"])
+            coins.append({"txid": "c4", "vout": 0, "label": "vault 8", "amount": Decimal("0.01"), "spendable": True})
+            return {"complete": True, "txid": "c4"}
+
+        locked.clear()
+        found = light_wallet.pay(
+            wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[], listunspent=unspent, lockunspent=lock,
+                   send=send), {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
+        self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
+
 
 if __name__ == "__main__":
     unittest.main()

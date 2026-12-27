@@ -18,6 +18,10 @@ them, and can hold the refund key in the same wallet.
   any wallet. Sent again with a higher rate it replaces that one, and nobody has to sign again;
 - `back` takes the bitcoin back with the refund key.
 
+A wallet that has joined counts the deposit's output among its own coins, but it cannot sign for that alone. Core would
+take it for another payment all the same, and that payment then fails. So `pay` and `send` lock the outputs of all
+deposits in the wallet, which keeps it from choosing them. What `sign` and `back` do needs no unlocking.
+
 The nonces lie in the node's memory only. After a restart between the two rounds the signers start again without a PSBT.
 `join` hands the wallet's own private key back to it in the output's descriptor, since the wallet takes none without.
 The wallet needs a new backup after that. An older one is enough together with everybody's keys, since `join` can be
@@ -69,6 +73,13 @@ class Wallet:
                 if found := ACCOUNT.fullmatch(shown["desc"]):
                     return (*found.groups(), key.get("xprv"))
         raise RegtestError("The wallet has no Taproot account of its own")
+
+    def keep(self):
+        """Locks the outputs of deposits for good, so that the wallet pays for nothing with them."""
+        held = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.call("listunspent", 0)
+                if coin.get("label", "").startswith(LABEL)]
+        if held:
+            self.call("lockunspent", False, held, True)
 
     def share(self, index):
         place, key, _ = self.account()
@@ -130,8 +141,11 @@ def pay(wallet, payment, feerate):
             coins = wallet.rpc.call("getrawtransaction", txid, 1)["vin"]
             options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
             options["add_inputs"], before = True, txid
+    wallet.keep()
     sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
     require(sent["complete"], "The wallet cannot sign the payment")
+    # The wallet may pay for something else before anybody calls this again.
+    wallet.keep()
     return {"txid": sent["txid"], "replaced": before}
 
 
@@ -183,6 +197,7 @@ def _coin(wallet, payout_txid):
                 coin = wallet.rpc.call("gettxout", spent["txid"], spent["vout"], False)
                 if coin is not None and wallet.call("getaddressinfo", coin["scriptPubKey"]["address"])["ismine"]:
                     return {"txid": spent["txid"], "vout": spent["vout"]}, coin["value"]
+    wallet.keep()
     coins = [coin for coin in wallet.call("listunspent", 1) if coin["spendable"]]
     require(coins, "The wallet has no confirmed coin that could pay the fee")
     coin = max(coins, key=lambda coin: coin["amount"])

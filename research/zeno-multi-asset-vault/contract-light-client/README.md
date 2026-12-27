@@ -447,7 +447,10 @@ be locked between the two rounds of a signature.
    pays it with `wallet pay payment.json --feerate 5`. With a higher rate the
    same command replaces the payment while no block has it. Another wallet can
    pay as well, since Core's `send` takes the `outputs` and `options` as they
-   are.
+   are. A wallet that has joined counts the deposits' outputs among its own
+   coins, although it cannot sign for them alone. `pay` and `send` lock them in
+   the wallet, so that it pays for nothing with them. Until then a payment from
+   the same wallet can fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints in a file. Then the first one signs, and the PSBT
    goes round until it is `complete`, which takes each of them twice:

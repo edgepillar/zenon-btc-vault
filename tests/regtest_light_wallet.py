@@ -62,6 +62,8 @@ class Deposit:
         outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]
         require(outputs[0]["scriptPubKey"]["address"] == found[0]["address"], "Expected the deposit's output first")
         self.txid, self.payment = second["txid"], payment_file
+        require(all("label" not in coin for coin in rpc.call("listunspent", 0, wallet=depositor.name)),
+                "The wallet would pay for something else with the deposit's output")
 
     def join(self, signer, keys, **options):
         return signer.call("join", self.index, "--csv-delay", core.CSV_DELAY, "--refund", self.refund, *keys, **options)
