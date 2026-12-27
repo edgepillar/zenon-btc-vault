@@ -142,9 +142,11 @@ domain's executor is down for four days, in which the relayer makes 159 calls.
 After the five weeks the client has to be level with the network within five
 days, and else within three hours. Its clock may not stand meanwhile, and in the
 end the vault has to take deposits. The operator hears of the pause, the outage
-and the budget of the days after the five weeks, and of nothing else. On 25
-December 2026 a shorter form of the test also held for the blocks from height
-959,144 on
+and the budget of the days after the five weeks, and of nothing else. In a
+second run the client is three weeks behind, in a vault with storage for 1,200
+blocks. None of the relayer's calls may fail there, and it is level after a day
+and an hour. On 25 December 2026 a shorter form of the test also held for the
+blocks from height 959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
