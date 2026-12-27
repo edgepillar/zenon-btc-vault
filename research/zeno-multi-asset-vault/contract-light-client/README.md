@@ -135,6 +135,14 @@ worlds the domain's executor is down now and then, for up to five hours. No
 block and no call of the owner may go twice because of that. CI plays 42 of
 these worlds with every change, and 2,500 others on request.
 
+Regtest's rules are small ones, with a refund after seven blocks and ten
+minutes. So the same worlds also run with mainnet's: the trial module takes [its
+depths, delays and room](harness/mainnet_sizes.py) on blocks that cost no work,
+and the programs take the configurations below. There a forger's branch has to
+grow for a day and lead for six hours. The miner has between half and six fifths
+of the public chain's hashrate, and pauses and outages last up to two days. CI
+plays 300 of these on request.
+
 Another [test](../../../tests/light_vault_history.py) plays ten weeks of
 mainnet's own blocks with the [configuration below](#running-a-relayer) and the
 least storage quota that the [next section](#before-a-deployment) asks for. The

@@ -21,10 +21,12 @@ import argparse
 from bisect import bisect_right
 from collections import Counter, deque
 from contextlib import redirect_stdout
+from dataclasses import asdict, dataclass
 from io import StringIO
 import json
 from pathlib import Path
 from random import Random
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -38,9 +40,30 @@ from vault_evidence.light_relayer import FILL, FINAL, HEAD, Action, Client, Miss
 from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
 
-# The contract's rules on regtest. A refund waits for so many blocks and for the delay.
-RULES = Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96)
-DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
+
+
+@dataclass(frozen=True)
+class Sizes:
+    """What the contract's module fixes, and a world that fits it."""
+    rules: Rules
+    # What a refund waits for.
+    refund: light_owner.Settled
+    # The miner's shares of the public chain's hashrate, for how many Momentums the miner tries, and for how many the
+    # owner waits after that without a pause.
+    shares: tuple
+    tries: int
+    waits: int
+    # The most gas that the relayer uses in a day.
+    gas: int
+    # How many times longer and rarer pauses and outages are than on regtest.
+    scale: int = 1
+
+
+# The fixture's, in contract-light-client/src/regtest.rs.
+REGTEST = Sizes(Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96), light_owner.REFUND,
+                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6)
+# Every how many blocks above its root the client keeps a hash once the root has passed.
+KEPT = 8
 # A block comes every ten minutes.
 BLOCK = 60
 INPUT_GAS = 2_000_000
@@ -51,11 +74,23 @@ RECEIPT = 60
 BITCOIN, UNKNOWN_PARENT, TOO_EARLY = 1, 2, 7
 
 
-FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client/fixture.txt"
+CONTRACT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client"
+FIXTURE, PAGE = CONTRACT / "fixture.txt", CONTRACT / "README.md"
 # What the vault takes with a deposit in ZNN, and where the contract's storage quota lies.
 FEE, QUOTA = 100_000_000, bytes([0, 5])
 # What the client's head, the root's hash and a deposit's record count besides the room for blocks.
 BESIDE = 344 + 96 + 260
+
+
+def documented():
+    """The sizes that the page gives for mainnet. A branch has to lead for a day there, so the miner is stronger."""
+    shown = [json.loads(text) for text in re.findall(r"```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)]
+    relayer = shown[0]
+    rules = [config.get("vault", {}).get("rules", {}) for config in shown]
+    settled = [rule["settled"] for rule in rules if "settled" in rule]
+    assert len(settled) == 2 and settled[0] == settled[1], settled
+    return Sizes(Rules(**relayer["vault"]["rules"], margin=relayer["margin"]), light_owner.Settled(**settled[0]),
+                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, 10)
 
 
 class LightVault(Vault):
@@ -264,10 +299,10 @@ class Program:
 class Owner(Program):
     """The depositor, whose programs hand the deposit over and get it back."""
 
-    def __init__(self, world, way, node, held):
+    def __init__(self, world, way, node, held, rules):
         super().__init__(world)
         # The decision that the program asks, the depositor's node, and what the decision takes besides the state.
-        self.way, self.node, self.held = way, node, held
+        self.way, self.node, self.held = way, node, {**held, "rules": rules}
         self.key = light_owner.vault_key(world.vault.txid, 0).hex()
         self.calls, self.last, self.paid = [], None, False
         # Where the client's root was when the program last decided.
@@ -346,11 +381,10 @@ class Relayer(Program):
     Settlement takes a call some Momentums after it went out, and the process hears what became of it once the proven
     state shows it."""
 
-    # What the contract's module fixes of its client.
-    rules = RULES
-
-    def __init__(self, world, account, interval, latency):
+    def __init__(self, world, account, interval, latency, rules):
         super().__init__(world)
+        # What the contract's module fixes of its client.
+        self.rules = rules
         self.account, self.interval, self.latency = account, interval, latency
         # How often it has raised each alert, and whether it knows that Settlement pauses.
         self.alerts, self.closed = Counter(), None
@@ -525,25 +559,25 @@ class OwnerNode(Node):
 
 
 class World(Domain):
-    def __init__(self, seed, program, directory):
-        self.random, self.fixture = Random(seed), Fixture(FIXTURE)
+    def __init__(self, seed, program, directory, sizes=REGTEST):
+        self.random, self.fixture, self.sizes, rules = Random(seed), Fixture(FIXTURE), sizes, sizes.rules
         # When the domain's executor is back, if it is down, and how often it was.
         self.executor, self.back, self.outages = Random(f"executor {seed}"), 0, 0
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
-        self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
+        self.share, late = self.random.choice(sizes.shares), self.random.choice([0, 0, 6, 40])
         # Whether the owner allows a payout. None comes, and the refund ends the authorization.
         self.authorizes = seed % 2 == 0
         # In a third of the worlds somebody has used up the storage quota before the first deposit, but for the room for
         # blocks to come. The operator buys a little more now and then.
         self.scarce = seed % 3 == 0
-        storage = RULES.most_room + BESIDE if self.scarce else 1 << 20
+        storage = rules.most_room + BESIDE if self.scarce else 1 << 20
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
         self.public, self.private = Branch(self.fixture.blocks[:]), None
-        self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2))
+        self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules)
         # The guarantee rests on the one relayer that is always up.
-        self.helper = Relayer(self, SECOND, 4, 1) if self.random.random() < 0.3 else None
+        self.helper = Relayer(self, SECOND, 4, 1, rules) if self.random.random() < 0.3 else None
         self.owner, self.pause, self.until, self.pauses, self.forged = None, 0, 0, 0, False
         # For how long the contract has been off the node's chain, by how, and what is enough for the relayer.
         self.off = {}
@@ -569,8 +603,8 @@ class World(Domain):
         return {"reason": "a pause", "until": self.until} if self.pause else None
 
     def register(self):
-        fixture, chain = self.fixture, self.public
-        while self.vault.leaf(HEAD) is None or self.vault.client().room < RULES.most_room:
+        fixture, chain, rules = self.fixture, self.public, self.sizes.rules
+        while self.vault.leaf(HEAD) is None or self.vault.client().room < rules.most_room:
             assert self.call(STRANGER, "fill")["status"] == "SUCCESS"
         first = Node(chain, 8)
         action = Action("follow", "", 0, chain.block(0).hash, tuple(map(first.header, range(1, 9))))
@@ -578,11 +612,11 @@ class World(Domain):
         node = OwnerNode(chain, 4, fixture.parts("admit")[1])
         self.owner = Owner(self, "deposit", lambda: node, {
             "terms": None, "deposit": {"txid": self.vault.txid[::-1].hex(), "authorize": self.authorizes},
-            "quiet": 2 * RULES.patience + self.late})
+            "quiet": 2 * rules.patience + self.late}, {"room": rules.room})
         self.owner.start()
         while self.owner.process is not None:
             self.vault.momentum += 1
-            if self.now % RULES.patience == 0:
+            if self.now % rules.patience == 0:
                 assert self.call(STRANGER, "tick")["status"] == "SUCCESS"
             self.owner.advance()
             assert self.now < 500, "The owner never registered"
@@ -594,7 +628,7 @@ class World(Domain):
         """The refund that a chain holds, proven as the contract asks for it now, if the contract follows that chain.
         With `spare` only while the contract does not pay it yet."""
         height, (_, witness, _) = chain.refund
-        client = self.vault.client()
+        client, waits = self.vault.client(), self.sizes.refund
         top = height
         if height < client.root.height:
             top = min(client.root.height, -(-height // KEPT) * KEPT)
@@ -604,8 +638,8 @@ class World(Domain):
         # The contract pays exactly when the client in its storage, read here, holds the block deep enough for long
         # enough.
         held, deep = self.read(lambda client: (client.hash_at(top) == chain.block(top).hash,
-                                               client.deep_for(height, REFUND_DEPTH)))
-        settled = deep == FINAL or deep is not None and deep >= DELAY
+                                               client.deep_for(height, waits.depth)))
+        settled = deep == FINAL or deep is not None and deep >= waits.delay
         if spare and held and settled:
             return None
         receipt = self.call(OWNER, "refund", self.vault.txid + bytes(4), proof)
@@ -644,11 +678,11 @@ class World(Domain):
         node = Node(branch, branch.tip)
         if branch.tip > client.tip.height and node.hash(client.root.height) == client.root.hash:
             place = self.read(lambda client: shared(client, node))
-            headers = tuple(map(node.header, range(place.height + 1, branch.tip + 1)))[:RULES.steps]
+            headers = tuple(map(node.header, range(place.height + 1, branch.tip + 1)))[:self.sizes.rules.steps]
             self.call(STRANGER, "relay", Action("follow", "", place.height, place.hash, headers).arguments)
         height = branch.refund[0]
-        client = self.vault.client()
-        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= height + REFUND_DEPTH - 1:
+        client, settled = self.vault.client(), height + self.sizes.refund.depth - 1
+        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled:
             receipt = self.refund(branch)
             if receipt and receipt["status"] == "SUCCESS":
                 self.forged = True
@@ -656,7 +690,7 @@ class World(Domain):
                 # do nothing about a lead that ends before.
                 needs = self.needed(client, branch.tip - height + 8)
                 late = [(client.clock - clock, clock - led) for clock, led in self.ahead
-                        if client.clock - clock < DELAY and clock - led > needs]
+                        if client.clock - clock < self.sizes.refund.delay and clock - led > needs]
                 self.note(f"the forger is paid at {client.clock}")
                 assert not late, (f"The public chain led {late[-1][0]} Momentums before, for {late[-1][1]}, and the "
                                   f"relayer needs {needs}")
@@ -692,8 +726,9 @@ class World(Domain):
         if self.outage:
             if self.now >= self.back:
                 self.resume()
-        elif self.shown is not None and self.executor.random() < 1 / 1_200:
-            self.back = self.now + self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
+        elif self.shown is not None and self.executor.random() < 1 / 1_200 / self.sizes.scale:
+            length = self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
+            self.back = self.now + self.sizes.scale * length
             self.outages += 1
             self.stop()
             for relayer in filter(None, (self.relayer, self.helper)):
@@ -708,9 +743,10 @@ class World(Domain):
         self.stand()
         if self.pause:
             self.pause -= 1
-        elif random.random() < 1 / 900:
+        elif random.random() < 1 / 900 / self.sizes.scale:
             # A long one leaves the relayer many pieces to hand over.
             self.pause = random.randint(20, 200) if random.random() < 0.7 else random.randint(600, 1_800)
+            self.pause *= self.sizes.scale
             self.pauses += 1
             # Settlement says when the pause ends at the latest. Its administrator can lift it before.
             self.until = self.now + self.pause + random.choice([0, 0, 50])
@@ -725,7 +761,7 @@ class World(Domain):
             self.led = None
         elif self.private is None or self.seen > self.private.tip:
             # The clock moves by the client's patience at most until the next input.
-            clock = client.clock + min(self.now - client.last, RULES.patience)
+            clock = client.clock + min(self.now - client.last, self.sizes.rules.patience)
             self.led = clock if self.led is None else self.led
             self.ahead.append((clock, self.led))
         else:
@@ -746,11 +782,12 @@ class World(Domain):
     def needed(self, client, blocks):
         """How many Momentums the relayer needs at most to hand over so many blocks."""
         relayer = self.relayer
-        look, piece = self.late + relayer.interval, relayer.latency + 1
+        # Where the fork lies deep, the relayer reads more values to find it.
+        look, piece = self.late + relayer.interval, relayer.latency + (1 if blocks < 40 else 2)
         if relayer.limit == INPUT_GAS:
-            return look + piece * (3 + blocks // RULES.steps)
+            return look + piece * (3 + blocks // relayer.rules.steps)
         # It has to hear of what did not fit, and then sends smaller pieces, and first the ticks that the root needs.
-        steps = max(0, client.tip.height - client.root.height - RULES.depth)
+        steps = max(0, client.tip.height - client.root.height - relayer.rules.depth)
         return 5 * look + piece * (8 + 2 * blocks + steps)
 
     def check(self):
@@ -762,7 +799,7 @@ class World(Domain):
         # Either way it takes the relayer one piece after another.
         for name, off in (("on a lighter chain", not self.public.holds(client.tip.hash, client.tip.height) and
                            self.seen > client.tip.height),
-                          ("behind", self.seen > client.tip.height + RULES.steps)):
+                          ("behind", self.seen > client.tip.height + self.sizes.rules.steps)):
             if not off:
                 self.off.pop(name, None)
                 continue
@@ -782,11 +819,13 @@ class World(Domain):
 
     def passing(self):
         """Whether the next input moves the client's root to the miner's branch."""
+        rules = self.sizes.rules
+
         def parts(client):
-            for height in range(client.root.height + 1, min(client.root.height + RULES.steps, client.tip.height) + 1):
+            for height in range(client.root.height + 1, min(client.root.height + rules.steps, client.tip.height) + 1):
                 if not self.public.holds(client.hash_at(height), height):
-                    deep = client.deep_for(height, RULES.depth)
-                    return deep is not None and deep + min(self.now - client.last, RULES.patience) >= RULES.delay
+                    deep = client.deep_for(height, rules.depth)
+                    return deep is not None and deep + min(self.now - client.last, rules.patience) >= rules.delay
             return False
         return self.read(parts)
 
@@ -798,8 +837,8 @@ class World(Domain):
     def watch(self, tip):
         """Somebody outside with the relayer's node sees another branch exactly when there is one, and no more than the
         relayer has just been allowed."""
-        node = Node(self.public, self.seen)
-        seen, findings = self.read(lambda client: survey(client, node, self.now, RULES.steps, RULES.patience))
+        node, rules = Node(self.public, self.seen), self.sizes.rules
+        seen, findings = self.read(lambda client: survey(client, node, self.now, rules.steps, rules.patience))
         assert ("disconnected" in findings) == self.lost(), (seen, findings)
         if self.lost():
             self.watched.update(list(findings))
@@ -833,10 +872,11 @@ class World(Domain):
         # The owner's node holds the refund once the public chain does. Its program is killed now and then.
         proof = height.to_bytes(4, "big") + witness
         self.owner = Owner(self, "refund", lambda: OwnerNode(self.public, height, proof, coinbase), {
-            "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}})
+            "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}},
+            {"settled": asdict(self.sizes.refund)})
         self.owner.start()
         # A long coinbase takes many calls, and none goes out in a pause.
-        while self.waited < 3_000:
+        while self.waited < self.sizes.waits:
             self.step(attack=False)
             self.waited += not self.pause and not self.outage
             if self.lost():
@@ -868,12 +908,15 @@ def main():
     parser.add_argument("contract", type=Path, help="the directory with the contract's artifacts")
     parser.add_argument("--worlds", type=int, default=4)
     parser.add_argument("--first", type=int, default=1, help="the number of the first world")
-    parser.add_argument("--momentums", type=int, default=6_000, help="how long the miner tries")
+    parser.add_argument("--momentums", type=int, help="how long the miner tries")
+    parser.add_argument("--mainnet-sizes", action="store_true",
+                        help="the contract has the depths, delays and room that the page gives for mainnet")
     args = parser.parse_args()
+    sizes = documented() if args.mainnet_sizes else REGTEST
     for seed in range(args.first, args.first + args.worlds):
-        world = World(seed, args.program, args.contract)
+        world = World(seed, args.program, args.contract, sizes)
         try:
-            world.play(args.momentums)
+            world.play(args.momentums or sizes.tries)
             lost = world.lost()
         except AssertionError as error:
             print("\n".join(world.story[-40:]))
@@ -889,11 +932,12 @@ def main():
         assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
-        # To somebody outside all is well most of the time, unless the miner's branch won.
+        # To somebody outside all is well most of the time, unless the miner's branch won. A deep one can lead for long.
         watched = world.watched
-        assert world.forged or 2 * watched["well"] >= watched.total() - 20, watched
+        if not (world.forged or sizes.scale > 1 and world.share >= 0.9):
+            assert 2 * watched["well"] >= watched.total() - 20, watched
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
-        assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"
+        assert sum(world.relayer.gas) < sizes.gas * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
               f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "

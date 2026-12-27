@@ -53,12 +53,13 @@ on:
         description: Play only random worlds of a vault and its programs, from this number on
         default: ''
       worlds_of:
-        description: The vault of these worlds
+        description: The vault of these worlds, or the one on a light client with mainnet's depths, delays and room
         type: choice
         default: spv
         options:
           - spv
           - light
+          - light-mainnet
 
 permissions:
   contents: read
@@ -499,9 +500,9 @@ jobs:
             python3 -B -m "$worlds" "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 25 --first FIRST
 
   light-worlds:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world && inputs.worlds_of == 'light'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world && startsWith(inputs.worlds_of, 'light')
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -523,17 +524,26 @@ jobs:
         env:
           FIRST_WORLD: ${{ inputs.first_world }}
           PART: ${{ matrix.part }}
+          WORLDS_OF: ${{ inputs.worlds_of }}
         run: |
           [[ "$FIRST_WORLD" =~ ^[1-9][0-9]{0,8}$ ]]
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/light-vault.XXXXXX")"
-          timeout 30m bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$work"
-          # Each world is a run of its own, so one that fails hides no other. Four need some fifteen seconds.
-          number=500 first=$((FIRST_WORLD + PART * 500))
-          seq "$first" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 10m \
+          light=research/zeno-multi-asset-vault/contract-light-client
+          timeout 30m bash "$light/check.sh" "$work"
+          # Each world is a run of its own, so one that fails hides no other. Four need some fifteen seconds, and with
+          # mainnet's sizes a few minutes.
+          number=500 sizes=()
+          if [[ "$WORLDS_OF" == light-mainnet ]]; then
+            number=60 sizes=(--mainnet-sizes)
+            python3 -B "$light/harness/mainnet_sizes.py" "$work/sdk/examples/btc_vault_light"
+            (cd "$work/sdk" && ZENO_EXEC="$work/zeno-exec-today" timeout 10m target/debug/cargo-zeno build)
+          fi
+          first=$((FIRST_WORLD + PART * number))
+          seq "$first" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 20m \
             python3 -B -m tests.light_vault_world \
-            "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first SEED
+            "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first SEED ${sizes[@]+"${sizes[@]}"}
 
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build
