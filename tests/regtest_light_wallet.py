@@ -180,10 +180,16 @@ def moved(rpc, miner, deposit):
     bump(100)
     miner(1)
     depositor.call("pay", deposit.payment, "--feerate", 300, fails="A block already has the payment")
-    miner(deposit.csv_delay - 1)
-    refund = depositor.call("back", deposit.txid, "--csv-delay", deposit.csv_delay, "--feerate", 3)
+    miner(deposit.csv_delay - 2)
+    options = ("back", deposit.txid, "--csv-delay", deposit.csv_delay, "--feerate", 3)
+    early = depositor.call(*options)
+    require(early == {"txid": None, "sent": False, "from": rpc.call("getblockcount") + 2},
+            "Expected the refund to wait for one block more")
+    miner(1)
+    refund = depositor.call(*options)
     require(refund["sent"], "Expected the refund to go out")
     miner(1)
+    rpc.call("getrawtransaction", refund["txid"], 0, rpc.call("getblockhash", early["from"]))
     print(f"PASS: the depositor's wallet took {refund['sats']} sats back from an output that `bumpfee` had moved",
           flush=True)
 

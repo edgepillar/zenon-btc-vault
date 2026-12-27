@@ -101,6 +101,7 @@ def back(rpc, txid):
     first = rpc.call("getblockcount") + 1 - rpc.call("gettxout", txid, 0)["confirmations"] + core.CSV_DELAY
     refund = depositor.call("back", txid, "--csv-delay", core.CSV_DELAY, "--feerate", FEERATE)
     while not refund["sent"]:
+        require(refund == {"txid": None, "sent": False, "from": first}, f"Expected block {first}, not {refund}")
         require(mine(rpc) < first, "Expected the refund in the first block that the delay allows")
         refund = depositor.call("back", txid, "--csv-delay", core.CSV_DELAY, "--feerate", FEERATE)
     height = mine(rpc, [refund["txid"]])

@@ -275,9 +275,12 @@ def back(wallet, txid, csv_delay, feerate):
     sent = checked["allowed"]
     require(sent or checked["reject-reason"] == "non-BIP68-final",
             f"The node refuses the refund: {checked.get('reject-reason')}")
-    if sent:
-        rpc.call("sendrawtransaction", signed)
-    return {"txid": checked["txid"], "sent": sent, "sats": sats - fee}
+    # The next try takes another address, so a refund that has not gone out has no txid to remember.
+    first = rpc.call("getblockcount") + 1 - held["confirmations"] + csv_delay
+    if not sent:
+        return {"txid": None, "sent": False, "from": first}
+    rpc.call("sendrawtransaction", signed)
+    return {"txid": checked["txid"], "sent": True, "sats": sats - fee}
 
 
 def main():
