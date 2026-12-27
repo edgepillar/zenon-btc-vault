@@ -217,6 +217,41 @@ CI does that on request.
    Once the client is level with the network, the relayer makes the room, in
    some 160 calls.
 
+## Installing the programs
+
+The relayer and the programs for a deposit are TypeScript, and import two
+packages at the commits that Zeno's devnet pins.
+[`check-relayer.sh`](../check-relayer.sh) fetches that devnet, puts the programs
+into its `flows` directory, installs the packages from GitHub and npm, and runs
+the type check and the programs' tests. It starts no devnet. What the programs
+decide is Python in a checkout of this repository, which each configuration
+names as its `repository` and which needs nothing but Python itself. CI runs all
+of it on Ubuntu 24.04 with Python 3.12 and Node.js 24.17:
+
+```sh
+sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
+bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
+sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
+```
+
+They start from there, each with a configuration of its own. The next sections
+show them all:
+
+```sh
+cd /opt/spv-relayer
+node --import tsx flows/light-relayer-service.ts --check relayer.json
+node --import tsx flows/light-deposit.ts deposit.json
+node --import tsx flows/light-refund.ts refund.json
+node --import tsx flows/light-release.ts release.json
+node --import tsx flows/light-status.ts status.json
+```
+
+`--check` reads the relayer's configuration and key and ends. Without it the
+relayer runs until it is stopped. The interface that the relayer's and the
+deposit's configurations name is in the module's `artifacts`, where
+[`check.sh`](check.sh) has built it. The wallets need [Bitcoin
+Core](#sharing-the-releases-key), and the tests use its version 32.1.
+
 ## Running a relayer
 
 [`light-relayer-service.ts`](../light-relayer-service.ts) is a program that
@@ -231,11 +266,11 @@ mainnet's rules a configuration looks like this:
   "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
-    "interface": "btc_vault_light_mainnet.interface.json",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
     "rules": { "depth": 576, "delay": 2160, "patience": 360, "steps": 4, "room": 2500 }
   },
   "key": {
-    "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,
+    "file": "/etc/spv-relayer/light/key.json", "passwordCredential": "relayer-password", "index": 0,
     "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
   },
   "repository": "/opt/zenon-btc-vault",
@@ -245,8 +280,10 @@ mainnet's rules a configuration looks like this:
   ],
   "intervalMs": 60000, "lagAlert": 3, "ageAlert": 180, "margin": 30, "plasmaLimit": "2000000",
   "storageAlert": 262144,
-  "budget": { "gasPerDay": 1000000000, "state": "budget.json" },
-  "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
+  "budget": { "gasPerDay": 1000000000, "state": "/var/lib/spv-relayer/light/budget.json" },
+  "alert": [
+    "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/light/webhook.json"
+  ]
 }
 ```
 
@@ -288,8 +325,12 @@ as much. An account with less does proof of work for each call.
 An executor of its own, the alert command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer). The same
 [systemd template](../spv-relayer@.service) runs it with a drop-in whose
-`ExecStart=` names `flows/light-relayer-service.ts`. Two relayers do not get in
-each other's way. A `relay` of blocks that the client has already is a `tick`.
+`ExecStart=` names `flows/light-relayer-service.ts`. The paths above are those
+of an instance `light`. It can write in its own directory below `/var/lib` only,
+so the budget has to lie there. It also has to read [each node's
+cookie](../spv-operating.md#the-relayer). Without systemd `passwordFile` names a
+file with the key's password. Two relayers do not get in each other's way. A
+`relay` of blocks that the client has already is a `tick`.
 
 An alert is posted once when it begins and once when it ends.
 

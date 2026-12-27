@@ -11,7 +11,8 @@
 # /etc/systemd/system/spv-relayer@.service.d/local.conf, that sets User=,
 # WorkingDirectory= (the checkout of the devnet tools with node_modules),
 # ExecStart= (empty first, to clear the one below; %i is the instance's
-# name) and ReadWritePaths= for anything the alert command writes.
+# name), SupplementaryGroups= (the group that can read the Bitcoin nodes'
+# cookies) and ReadWritePaths= for anything the alert command writes.
 #
 # The key's password is on disk only encrypted, as a systemd credential:
 #
