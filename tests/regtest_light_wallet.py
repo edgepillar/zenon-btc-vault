@@ -25,6 +25,7 @@ from tests import regtest_vault_spv_core as core
 from tests.light_records import record
 from tests.light_wallets import Party
 from vault_evidence.light_owner import AUTHORIZED, Node, agreed
+from vault_evidence.light_wallet import LABEL
 from vault_evidence.spv_deposit import payment
 
 DEPOSIT, SATS, BLOCKS = 700_000_000, 1_250_000, 2
@@ -62,7 +63,9 @@ class Deposit:
         outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]
         require(outputs[0]["scriptPubKey"]["address"] == found[0]["address"], "Expected the deposit's output first")
         self.txid, self.payment = second["txid"], payment_file
-        require(all("label" not in coin for coin in rpc.call("listunspent", 0, wallet=depositor.name)),
+        # Core labels the wallet's other coins as well, if with nothing.
+        coins = rpc.call("listunspent", 0, wallet=depositor.name)
+        require(not any(coin.get("label", "").startswith(LABEL) for coin in coins),
                 "The wallet would pay for something else with the deposit's output")
 
     def join(self, signer, keys, **options):
