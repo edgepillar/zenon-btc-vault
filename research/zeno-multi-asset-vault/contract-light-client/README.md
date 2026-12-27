@@ -371,6 +371,11 @@ every refund of it that the owner has signed:
 }
 ```
 
+The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
+plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a
+long coinbase. With less it does proof of work, which takes minutes for each
+call.
+
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
 of the payment or the refund until the vault has taken its proof. If it no
