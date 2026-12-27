@@ -96,11 +96,12 @@ depositor needs more quota: the deposit comes back even when none is left.
      `a_block_below_the_root_needs_the_headers_up_to_a_kept_one`.
 6. **No call needs more gas than an input has.** That holds over mainnet's
    blocks, after a fall of the difficulty and for a refund in as large a block
-   as a sample of mainnet has. A coinbase of any length that a block allows
-   comes in pieces, and one header always fits once the root has no more steps
-   to make.
+   as a sample of mainnet has, and also once the client lies weeks behind. A
+   coinbase of any length that a block allows comes in pieces, and one header
+   always fits once the root has no more steps to make.
    - Code: `relay`, `settle`, `since`, `coinbase`, `absorb`.
-   - Tests: `the_contract_follows_mainnet`, `what_each_call_costs`,
+   - Tests: `the_contract_follows_mainnet`,
+     `the_contract_catches_up_from_far_behind`, `what_each_call_costs`,
      `a_long_coinbase_comes_in_pieces`,
      `the_contract_runs_the_client_in_random_worlds`.
 7. **Pieces make one coinbase.** Each piece goes on where the last one ended,
@@ -132,14 +133,18 @@ worlds the domain's executor is down now and then, for up to five hours. No
 block and no call of the owner may go twice because of that. CI plays 39 of
 these worlds with every change, and 2,500 others on request.
 
-Another [test](../../../tests/light_vault_history.py) plays four weeks of
-mainnet's own blocks with the [configuration below](#running-a-relayer). The
-relayer comes when the client is four days behind, is down for two days, and
-finds Settlement closed for a week. Then the domain's executor is down for four
-days, in which the relayer makes 158 calls. Each time the client has to be level
-with the network within three hours. Its clock may not stand after that, and the
-operator hears of the pause and the outage, and of nothing else. On 25 December
-2026 that also held, without the outage, for the blocks from height 959,144 on
+Another [test](../../../tests/light_vault_history.py) plays nine weeks of
+mainnet's own blocks with the [configuration below](#running-a-relayer) and the
+least storage quota that the [next section](#before-a-deployment) asks for. The
+relayer comes when the client is four days behind. Then nobody relays for five
+weeks and later for two days, and Settlement is closed for a week. At last the
+domain's executor is down for four days, in which the relayer makes 159 calls.
+After the five weeks the client has to be level with the network within five
+days, and else within three hours. Its clock may not stand meanwhile, and in the
+end the vault has to take deposits. The operator hears of the pause, the outage
+and the budget of the days after the five weeks, and of nothing else. On 25
+December 2026 a shorter form of the test also held for the blocks from height
+959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
@@ -169,17 +174,19 @@ operator hears of the pause and the outage, and of nothing else. On 25 December
    [devnet workflow](../../../.github/workflows/light-devnet.yml) picks a root
    four days below the tip, builds the module with it and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
-   mainnet's tip and keeps it there for an hour.
-   [That took](../spv-devnet-runs.md#on-mainnets-own-blocks) 34 minutes and 75
-   million gas on 26 December 2026.
+   mainnet's tip, makes the room and keeps the client there for an hour. On 27
+   December 2026 it was [level after 35
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas, and
+   the vault could take a deposit after an hour and 113 million.
 5. Deploy it with the immutable policy. Its contract ID is part of every
    funding, so nothing moves to another deployment later.
 6. Buy storage quota for it: 390 KB for the room, up to 180 KB for the blocks
    above the root, some 630 KB for each year of kept hashes, and 260 bytes for
-   each deposit. Keep 210 KB more in reserve. So much room do the blocks take
-   that come at once after a week in which Settlement took no calls. The root
-   needs months to work them off, and until the room is filled again the vault
-   takes no deposit.
+   each deposit. With less than the first two the client may stand still until
+   somebody buys more. A reserve helps after a week in which Settlement took no
+   calls, since the blocks that come at once then take 210 KB of the room. With
+   as much in reserve the vault takes deposits again after two hours. Without it
+   the client's root has to make the room first, which takes 28 hours.
 7. Start [a relayer](#running-a-relayer) before the first deposit, and better
    two by different people. The first call puts the client into the contract.
    Once the client is level with the network, the relayer makes the room, in
@@ -200,7 +207,7 @@ mainnet's rules a configuration looks like this:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "depth": 576, "patience": 360, "steps": 4, "room": 1500 }
+    "rules": { "depth": 576, "delay": 2160, "patience": 360, "steps": 4, "room": 1500 }
   },
   "key": {
     "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,
@@ -224,17 +231,27 @@ executor was down for a week finds each block once, and has soon caught up.
 After a piece that needs more gas than an input has, it sends half as many
 blocks, and only after eight that fit twice as many again. A tick goes right
 before a single block that did not fit, since the root's steps come first in an
-input, and more ticks if that is not enough. The budget bounds what a day may
-cost, but never holds back an answer to a branch that the node does not follow.
-A usual day takes some 60 million gas, and the day after a week's pause of
-Settlement up to 430 million. Once a budget is spent, the client's clock stands
-for the rest of the day, so it should have room for that. Below `storageAlert`
-bytes of storage quota left it raises the `storage` alert. The client needs
-about 1.7 KB more a day, and 210 KB at once after a week's pause. They come out
-of the [room](#room-for-the-blocks-to-come), which the relayer fills again from
-the quota that is left. With none left the client still follows the network, but
-the room gets smaller, and below `room` blocks the vault takes no deposit.
-Anyone can buy the vault more.
+input, and more ticks if that is not enough.
+
+The budget bounds what a day may cost, but never holds back an answer to a
+branch that the node does not follow. A usual day takes some 60 million gas, and
+the day after a week's pause of Settlement up to 430 million. The last tenth of
+the budget is for the client's clock, which needs some 40 million a day, so
+other blocks wait then. More room waits once half of the budget is used. A
+relayer that comes after five weeks without one is level with the network after
+four days with this budget, and a day later the vault takes deposits again. A
+larger budget makes that faster.
+
+Below `storageAlert` bytes of storage quota left the relayer raises the
+`storage` alert. The client needs about 1.7 KB more a day, and 210 KB at once
+after a week's pause. They come out of the
+[room](#room-for-the-blocks-to-come), which the relayer fills again from the
+quota that is left. With none left it lets a root that lags behind pass more
+blocks, which makes room as well. If that is not enough, the client still
+follows the network, but the room gets smaller, and below `room` blocks the
+vault takes no deposit. Anyone can buy the vault more. Where there is storage
+for no more blocks at all, the relayer keeps them back until the root has made
+some.
 
 Each of its calls fits one send, so it costs no ZNN. The longest has about 400
 bytes, for which the account needs some 30 fused QSR at the lowest price of
@@ -254,11 +271,11 @@ An alert is posted once when it begins and once when it ends.
 | `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
 | `disconnected` | No node's chain holds the client's root | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
-| `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
+| `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
-| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has neither room nor storage quota left |
+| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's |
 | `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
@@ -537,7 +554,7 @@ also says what the vault holds for it.
   relayer needs less than three.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
-  long as a block allows takes 125 calls of 1.59 million gas each.
+  long as a block allows takes 125 calls of 1.58 million gas each.
 - A deposit comes with the proof of its funding, so the coinbase of the
   funding's block has to fit the call. Beyond 2,816 bytes the owner's program
   registers none, and the depositor takes the bitcoin back with the CSV refund.

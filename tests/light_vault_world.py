@@ -39,7 +39,7 @@ from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
 
 # The contract's rules on regtest. A refund waits for so many blocks and for the delay.
-RULES = Rules(depth=20, patience=10, steps=4, margin=3, room=96)
+RULES = Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96)
 DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
 BLOCK = 60
@@ -455,12 +455,13 @@ class Relayer(Program):
             world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
         return None
 
-    def decide(self, values, momentum, last, filling, sent=None, cap=None, spare=None):
+    def decide(self, values, momentum, last, filling, sent=None, cap=None, spare=None, hold=None):
         """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
         rules = self.rules
         arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", rules.depth,
-                     "--patience", rules.patience, "--steps", rules.steps, "--margin", rules.margin, "--last", last,
-                     "--room", rules.room, "--filling", filling]
+                     "--delay", rules.delay, "--patience", rules.patience, "--steps", rules.steps, "--margin",
+                     rules.margin, "--last", last, "--room", rules.room, "--filling", filling]
+        arguments += [] if hold is None else ["--hold", hold]
         arguments += [] if spare is None else ["--spare", spare]
         arguments += [] if sent is None else ["--sent", *sent]
         arguments += [] if cap is None else ["--cap", cap]

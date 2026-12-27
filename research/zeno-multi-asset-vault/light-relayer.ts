@@ -21,8 +21,13 @@
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
 // or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the vault runs out
 // of `storage`, Settlement has `paused` and takes no calls, the contract `refused` a call, no batch held one for long
-// (`unsettled`), or a round has `failed`. A spent budget withholds every call but an answer to a branch. While Settlement
-// takes no calls the loop sends none, and it goes on once the pause ends.
+// (`unsettled`), or a round has `failed`. While Settlement takes no calls the loop sends none, and it goes on once the pause
+// ends.
+//
+// Where the client lies far behind, the blocks alone could use up a day's budget within hours. Then its clock would stand for
+// the rest of the day, and its root with it. So the last tenth of the budget is for the clock: blocks go only when that needs
+// an input. And calls for more room take no more than the first half. A spent budget withholds every call but an answer to a
+// branch.
 import { reasonOf, RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
@@ -37,9 +42,13 @@ const UNCAPPED = 8
 const FITTING = 8
 // The most ticks that go before a single block.
 const MOST_TICKS = 8
+// The parts of the budget after which more room and blocks wait. The operator hears of the second, until the first holds again.
+const ROOM_WAITS = 0.5
+const BLOCKS_WAIT = 0.9
 
 export interface LightDecision {
-  // `behind` comes with a tick when the client's clock would stand.
+  // `behind` comes with a tick when the client's clock would stand. An `answer` or a `follow` without a call says that its
+  // blocks have to wait.
   kind: "answer" | "follow" | "fill" | "tick" | "wait" | "behind" | "disconnected"
   method: "relay" | "fill" | "tick" | null
   reason: string
@@ -81,13 +90,15 @@ export interface LightView {
 }
 
 // What a decision takes besides the state: when the last input went out and the last block in calls, the most blocks of a
-// piece, how many calls for more room no batch holds yet, and the vault's storage quota left.
+// piece, how many calls for more room no batch holds yet, the vault's storage quota left, and what has to wait for another
+// day's gas: more room, or blocks as well.
 export interface LightMemory {
   last: bigint
   sent: Sent | undefined
   cap: number | undefined
   filling: number
   spare: number | undefined
+  hold: "room" | "blocks" | undefined
 }
 
 export interface LightRound {
@@ -177,11 +188,15 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       refused = undefined
       // What fails from here on, the decision does not know yet.
       const heard = failures
-      const decision = await decided(io, view, { last, sent, cap, filling: fills.length, spare: storageLeft })
-      const blocks = decision.records.length / RECORD_DIGITS
       const spent = spentGas(budget, now())
+      const hold = spent >= BLOCKS_WAIT * budget.limit ? "blocks" : spent >= ROOM_WAITS * budget.limit ? "room" : undefined
+      const decision = await decided(io, view, { last, sent, cap, filling: fills.length, spare: storageLeft, hold })
+      const blocks = decision.records.length / RECORD_DIGITS
       const withheld = decision.method !== null && decision.kind !== "answer" && spent >= budget.limit
-      await set("budget", withheld ? `The relayer's calls have used ${spent} of ${budget.limit} gas` : undefined)
+      // As the first calls of a day pass out of the budget, new ones take their place. That is no news.
+      if (hold !== "room") {
+        await set("budget", hold === "blocks" ? `The relayer's calls have used ${spent} of ${budget.limit} gas` : undefined)
+      }
       for (const kind of ["behind", "disconnected"] as const) await set(kind, decision.kind === kind ? decision.reason : undefined)
       const nodes = new Map((decision.alerts ?? []).map(({ key, message }) => [key, message]))
       for (const key of [...raised.keys()]) if (key.startsWith("node-") && !nodes.has(key)) await set(key, undefined)

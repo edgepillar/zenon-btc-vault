@@ -87,6 +87,19 @@ chain goes through, and the root passes a few blocks in each input. Forty-eight
 blocks that let a branch of 624 lead take 5.3 million units, and eight steps of
 the root 1.5 million.
 
+Until 27 December 2026 one such case was left. A client to which nobody relays
+for weeks gets all the blocks at once, and its root then has to pass them. The
+client worked out where the missing work was reached as if all blocks had the
+tip's difficulty. With several changes of the difficulty on the way that was
+wrong, and it searched through all of them. With the blocks of five weeks from
+July 2021 on, four steps of the root read more than fifty values, and a `tick`
+of the vault below needed 2.86 million gas. No call fit an input any more, so
+the client would have stood still for good, with every deposit in it. Now each
+look goes by the work of the block that it looks at, and each step of the root
+starts where the last one ended. That takes nine values at most on mainnet's
+blocks, however far the root lies behind, and [the vault catches
+up](../../tests/light_vault_history.py) with no call above 1.7 million gas.
+
 - In SP1 an ordinary block, relayed by itself, takes 312,000 cycles and 466,000
   units with a depth of 576, in a state of 100,000 other values. Its input
   carries about 3.8 kB, most of it proofs. One input with 48 blocks takes 4.8
@@ -158,25 +171,25 @@ than the refund in a block with 14 levels.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 643,638 | 1,015,732 |
-| `relay` with four blocks, and four steps of the root | 1,004,855 | 1,531,301 |
-| `tick` | 457,163 | 820,557 |
-| `fill` | 577,060 | 984,276 |
-| `register` | 1,051,894 | 1,461,272 |
-| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,358,323 | 1,777,123 |
-| `authorize` | 462,863 | 826,915 |
-| `refund` | 1,058,806 | 1,469,450 |
-| `refund` from a block that the root has passed, with seven headers | 1,124,141 | 1,518,899 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,292,507 | 1,714,683 |
-| `coinbase` with a piece of 7,936 bytes | 1,195,435 | 1,589,495 |
-| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,096,591 | 1,506,857 |
+| `relay` with a block, and a step of the root | 638,796 | 1,004,510 |
+| `relay` with four blocks, and four steps of the root | 999,842 | 1,517,838 |
+| `tick` | 452,826 | 810,790 |
+| `fill` | 569,413 | 969,767 |
+| `register` | 1,046,742 | 1,450,132 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,353,171 | 1,765,983 |
+| `authorize` | 457,236 | 815,790 |
+| `refund` | 1,053,562 | 1,458,156 |
+| `refund` from a block that the root has passed, with seven headers | 1,117,217 | 1,505,609 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,287,263 | 1,703,389 |
+| `coinbase` with a piece of 7,936 bytes | 1,189,725 | 1,578,225 |
+| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,091,444 | 1,495,722 |
 
 One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
 blocks from height 689,300 on, some 145 days with eleven changes of the
 difficulty, among them the fall by 27.9 percent. The root waits for a depth of
 576 blocks and for six hours. The relayer sends an input for every four blocks
-and at least one an hour. With the new table the dearest of them takes 1,798,327
-gas, and all of them together 59 million a day. A relayer that starts four days
+and at least one an hour. With the new table the dearest of them takes 1,640,477
+gas, and all of them together 58 million a day. A relayer that starts four days
 behind needs 48 inputs. With today's table it is 39 million a day, where the
 checkpoint of `contract-spv` takes about 200 million at that depth.
 
@@ -204,15 +217,15 @@ which uses another interpreter.
 
 | Call | Gas | Units | Units for a further one | Units for each gas of it | Steps of it |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `tick` | 820,557 | 15.7 million | 1.5 million | 13 | 29,204 |
-| `fill` | 984,276 | 16.7 million | 2.4 million | 15 | 42,729 |
-| `authorize` | 826,915 | 16.3 million | 2.1 million | 18 | 48,845 |
-| `relay` with a block, and a step of the root | 1,015,732 | 18.0 million | 3.6 million | 13 | 82,488 |
-| `relay` with four blocks, and four steps of the root | 1,531,301 | 23.7 million | 9.3 million | 13 | 223,834 |
-| `register` | 1,461,272 | 24.5 million | 10.1 million | 14 | 320,644 |
-| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,777,123 | 28.6 million | 14.2 million | 14 | 473,170 |
-| `refund` | 1,469,450 | 24.4 million | 10.0 million | 13 | 318,204 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,714,683 | 27.6 million | 13.2 million | 13 | 436,427 |
+| `tick` | 810,790 | 15.5 million | 1.5 million | 13 | 29,986 |
+| `fill` | 969,767 | 16.4 million | 2.3 million | 15 | 41,528 |
+| `authorize` | 815,790 | 16.0 million | 2.1 million | 18 | 48,668 |
+| `relay` with a block, and a step of the root | 1,004,510 | 17.8 million | 3.6 million | 13 | 83,445 |
+| `relay` with four blocks, and four steps of the root | 1,517,838 | 23.5 million | 9.3 million | 13 | 225,219 |
+| `register` | 1,450,132 | 24.3 million | 10.1 million | 14 | 321,008 |
+| `register` in a block with 14 levels and a coinbase of 2,816 bytes | 1,765,983 | 28.3 million | 14.2 million | 14 | 473,534 |
+| `refund` | 1,458,156 | 24.1 million | 10.0 million | 13 | 318,516 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,703,389 | 27.4 million | 13.2 million | 13 | 436,739 |
 
 A unit is SP1's own measure of the work. The third column has the whole proof of
 one call. Of that, some 14 million go into the module: the interpreter checks
@@ -220,7 +233,7 @@ and translates its 70 KB, counters of gas included. A batch does that once for
 all of its calls, so the fourth column has what one more call in the same proof
 takes, and the fifth one divides that by the gas that is not for loading the
 module.
-[Run at `3eda71e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51999867586/job/160777319073)
+[Run at `700827d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52063310383/job/160981116048)
 
 The gas does not tell what a proof costs. The interpreter turns the module into
 operators of its own, and a step through one of them takes about 27 units,
@@ -342,7 +355,7 @@ What speaks for a client in the runtime all the same:
   of its block, and beyond some 4 KB it does not fit 2 million gas beside the
   rest. The depositor then sends the coinbase with `coinbase` first, in pieces
   of up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
-  A coinbase as long as a block allows takes 125 calls of 1.59 million gas each,
+  A coinbase as long as a block allows takes 125 calls of 1.58 million gas each,
   so a miner can no longer lock a deposit in custody. A deposit has no such way,
   since it comes with the proof of its funding. Beside a coinbase of more than
   2,816 bytes the owner's program registers none, and the depositor takes the

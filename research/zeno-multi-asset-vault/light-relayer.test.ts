@@ -30,7 +30,7 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
+    closed?: LightView["closed"][]; times?: number[]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
   const events: string[] = []
@@ -68,7 +68,8 @@ async function rounds(
     alert: async (alert) => { events.push(`${alert.state} ${alert.key}`) },
   }
   await relayLight(io, {
-    intervalMs: 30_000, storageAlert: 1_000, budget, stopped: () => decisions.length === 0, now: () => 5_000_000,
+    intervalMs: 30_000, storageAlert: 1_000, budget, stopped: () => decisions.length === 0,
+    now: () => options.times?.[known.length] ?? 5_000_000,
   })
   return { events, known, budget }
 }
@@ -158,8 +159,8 @@ test("after a piece that needed too much gas it sends less, and a tick before on
   })
   // It sends twice as many again once eight pieces have fitted.
   assert.deepEqual(known.map(({ cap }) => cap), [undefined, 2, 1, 0, ...Array(8).fill(1), 2, 2])
-  // None of that is a reason for an alert, and a spent budget does not hold back the tick of an answer.
-  assert.deepEqual(events.filter((event) => !event.startsWith("sleep") && !event.startsWith("answer")), ["tick"])
+  // The operator hears of the spent budget alone, which does not hold back the tick of an answer.
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep") && !event.startsWith("answer")), ["raised budget", "tick"])
 })
 
 test("what went out before it heard of a failure goes again without an alert", async () => {
@@ -253,8 +254,20 @@ test("a spent budget withholds all but an answer", async () => {
   const { events } = await rounds(
     [decision("tick"), piece("follow", 30, 34), decision("tick"), piece("answer", 30, 34), decision("wait")], { limit: 100 },
   )
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["tick", "raised budget", "answer from 30"])
+})
+
+test("the last tenth of the budget is for the client's clock", async () => {
+  const waits = decision("follow", { wakeAt: 160 })
+  // The budget goes by the calls of a day. The first one has passed out of it in the sixth round, and all in the last one.
+  const { events, known } = await rounds(
+    [piece("follow", 30, 34), piece("follow", 34, 38), waits, decision("tick"), waits, piece("follow", 38, 42), waits, waits],
+    { limit: 1_000, outcomes: [450, 450, 50, 300], times: [0, 10, 20, 30, 40, 1_000_015, 1_000_016, 3_000_000] },
+  )
+  assert.deepEqual(known.map(({ hold }) => hold),
+    [undefined, undefined, "blocks", "blocks", "blocks", "room", "room", undefined])
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
-    ["tick", "raised budget", "cleared budget", "answer from 30"])
+    ["follow from 30", "follow from 34", "raised budget", "tick", "follow from 38", "cleared budget"])
 })
 
 test("it tells the operator when the node is no help, and goes on after a failed round", async () => {
@@ -322,8 +335,10 @@ test("the service takes the configuration that its page shows, and refuses a wro
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
     { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
-    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9, room: 1_500 } } },
-    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4 } } },
+    { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 9, room: 1_500 } } },
+    { vault: { ...config.vault, rules: { depth: 576, delay: 360, patience: 360, steps: 4, room: 1_500 } } },
+    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4, room: 1_500 } } },
+    { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 4 } } },
   ]
   for (const change of wrong) {
     assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))

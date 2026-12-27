@@ -836,6 +836,11 @@ down: that vault on the devnet, 2,500 random worlds, and the SPV-checked vault
 with the same shared client.
 [2026-12-27 light vault outages manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-outages.json) ·
 [2026-12-27 light vault outages checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-outages)
+A seventy-seventh added the logs of three runs with a module whose client
+catches up from far behind: the vault on the devnet, on mainnet's own blocks
+after a fall of the difficulty, and what proving its calls costs.
+[2026-12-27 light vault far behind manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-far-behind.json) ·
+[2026-12-27 light vault far behind checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-far-behind)
 
 ## Multi-asset and payable evidence
 
