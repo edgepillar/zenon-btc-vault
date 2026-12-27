@@ -854,6 +854,10 @@ An eightieth added the log of a devnet run whose release asks whether its
 Bitcoin node has seen a block lately.
 [2026-12-27 light vault fresh nodes manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-fresh-nodes.json) ·
 [2026-12-27 light vault fresh nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-fresh-nodes)
+An eighty-first added the log of a run that proves transactions of whole mainnet
+blocks as the vault on a light client takes them.
+[2026-12-27 mainnet block proofs manifest](manifests/evidence-archive-manifest-2026-12-27-mainnet-block-proofs.json) ·
+[2026-12-27 mainnet block proofs checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-mainnet-block-proofs)
 
 ## Multi-asset and payable evidence
 

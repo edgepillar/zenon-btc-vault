@@ -159,6 +159,16 @@ and an hour. On 25 December 2026 a shorter form of the test also held for the
 blocks from height 959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
+An owner's payment or refund shares its block with thousands of transactions of
+others, and the program has to read all of them to prove one. A third
+[test](../../../tests/mainnet_blocks.py) takes whole blocks of mainnet's, makes
+the evidence for some transactions of each as the owner's programs do, and has
+the [contract's verifier](../vault-spv/examples/check_proofs.rs) check it. On 27
+December 2026 it took all 739 proofs from 18 blocks, among them one with a
+transaction of almost four megabytes and one with 11,295 transactions
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52129090468/job/161191462458)).
+CI does that on request.
+
 ## Before a deployment
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
