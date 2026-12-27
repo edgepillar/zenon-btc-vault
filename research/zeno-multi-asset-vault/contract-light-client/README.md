@@ -198,7 +198,9 @@ CI does that on request.
    the vault could take a deposit after 79 minutes and 142 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
-   later.
+   later. Publish that ID together with the module's hash, the commit of this
+   repository, `headers.bin` and `root.json`. Then anybody can build the module
+   again and compare, and knows which programs fit it.
 6. The same program buys storage quota for it: 650 KB for the room, up to 180 KB
    for the blocks above the root, some 630 KB for each year of kept hashes, and
    260 bytes for each deposit. With less than the first two the client may stand
@@ -255,6 +257,14 @@ bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOM
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
 ```
 
+The programs read the state of the module that their own commit builds, and
+another commit may keep it in another form. So whoever joins a vault that is
+deployed already takes the commit of that deployment, right after the clone:
+`sudo git -C /opt/zenon-btc-vault checkout "$commit"`. Another one fits only if
+it builds a module with the same hash. To change to it, remove
+`/opt/zenon-btc-vault` and `/opt/spv-relayer`, install both again and restart
+the relayer, whose key, configuration and budget lie elsewhere.
+
 The configurations name the module's interface, and the one for a deployment the
 module too. Both come from [the build](#building-the-module):
 
@@ -305,7 +315,9 @@ tests use its version 32.1.
 [`light-deploy.ts`](../light-deploy.ts) deploys the module and buys storage
 quota for it. `codeHash` is the module's hash, which several people should have
 got from builds of their own. `storage` is the quota that the contract has to
-have, in bytes. This one is for the first weeks, with a reserve:
+have, in bytes. This one is for the first weeks, with a reserve. Whoever runs
+the domain names its `gateway`, its `domainId` and its `network`, the name that
+its chain ID is made from. The program ends if the gateway has another one:
 
 ```json
 {
@@ -512,7 +524,12 @@ then registers the deposit. `rules.settled` is the module's `FUNDING`,
 deposit in this asset. With another delay the vault does not take the deposit,
 and the bitcoin comes back only after the delay that the owner has named.
 `amount` is the deposit in the asset's smallest unit, which comes back in full,
-and `sats` the bitcoin. The program attaches the fee to the deposit:
+and `sats` the bitcoin. The program attaches the fee to the deposit.
+
+The bitcoin can be paid out to a Taproot address only, one that starts with
+`bc1p`. `recipient` is that address as the `witness_program` that
+`bitcoin-cli validateaddress` prints for it, and not a public key from a wallet.
+The other two keys come from [the wallets](#sharing-the-releases-key):
 
 ```json
 {
@@ -688,9 +705,9 @@ between the two rounds of a signature.
    it pays for nothing with them. Until then a payment from the same wallet can
    fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
-   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Then the
-   first one signs, and the PSBT goes round until it is `complete`, which takes
-   each of them twice:
+   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Its
+   `address` has to be the recipient's. Then the first one signs, and the PSBT
+   goes round until it is `complete`, which takes each of them twice:
 
    ```sh
    wallet sign payout.json --blocks 144
