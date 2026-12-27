@@ -679,7 +679,7 @@ it report to a monitor elsewhere each time that all is well. This line in
 `crontab -e` does both:
 
 ```crontab
-*/5 * * * * cd /opt/spv-relayer && node --import tsx flows/light-status.ts "$HOME/status.json" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
+*/5 * * * * cd /opt/spv-relayer && timeout 4m node --import tsx flows/light-status.ts "$HOME/status.json" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
 ```
 
 Let the monitor alert you after a quarter of an hour without a report. It then
