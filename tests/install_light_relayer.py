@@ -4,6 +4,15 @@ The commands run as they stand, but for the checkout, which takes the place of t
 nobody is there to type. No Zenon node and no gateway answers here, so the service gets as far as asking for its node,
 and systemd has it wait for the next try. With a configuration that it cannot start with it stays down, and its
 failure unit tells the operator's webhook.
+
+A run on the devnet lets the same commands install its relayer, step by step, with light-service.ts:
+
+    python3 -m tests.install_light_relayer key DEVNET INTERFACE
+    python3 -m tests.install_light_relayer units
+    python3 -m tests.install_light_relayer start
+
+Before the first one DEVNET holds the programs, and INTERFACE is the module's. Before the second one relayer.json and
+webhook.json are in the home directory.
 """
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -13,13 +22,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "research/zeno-multi-asset-vault/contract-light-client/README.md").read_text(encoding="utf-8")
 UNIT = "spv-relayer@light.service"
-TOKEN = "token-of-this-run"
+TOKEN = os.environ.get("ALERT_TOKEN", "token-of-this-run")
 CLONE = "sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault\n"
 INTERFACE = {"interface_version": 1, "encoding": "zeno-v1", "code_hash": "00" * 32, "methods": [], "events": [],
              "errors": [], "storage": [], "on_deposit": None}
@@ -29,6 +39,10 @@ def shown(heading, language):
     """The page's blocks below a heading, up to the next one."""
     section = re.split(r"^##+ .*\n", PAGE.split(f"# {heading}\n")[1], maxsplit=1, flags=re.M)[0]
     return re.findall(rf"```{language}\n(.*?)```", section, re.S)
+
+
+SERVICE_KEY, UNITS, START = shown("As a service", "sh")
+RELAYER, HOOK = (json.loads(shown(heading, "json")[0]) for heading in ("Running a relayer", "As a service"))
 
 
 def run(commands):
@@ -43,7 +57,7 @@ def run(commands):
 
 
 def state():
-    asked = ["systemctl", "show", UNIT, "--property=ActiveState,SubState,Result,ExecMainStatus"]
+    asked = ["systemctl", "show", UNIT, "--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus"]
     return dict(line.split("=", 1) for line in run(" ".join(asked)).splitlines())
 
 
@@ -76,22 +90,42 @@ def webhook():
     return server.server_port, got
 
 
+def address_of(printed):
+    address = json.loads(re.search(r"^VAULT_KEY (.*)$", printed, re.M)[1])["address"]
+    assert re.fullmatch(r"z1[0-9a-z]{38}", address), address
+    return address
+
+
+def prepare():
+    """What the page takes for granted: Node.js where the template looks for it, and a node's group."""
+    run(f"sudo ln -sfn '{shutil.which('node')}' /usr/bin/node\nsudo groupadd --system --force bitcoin")
+
+
+def step(name, *places):
+    """One of the steps for a run on the devnet."""
+    if name == "key":
+        devnet, interface = places
+        prepare()
+        # A devnet that runs keeps more there than the programs need.
+        run(f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\nsudo install -d /opt/spv-relayer\n"
+            f"sudo cp -R '{devnet}'/{{package.json,node_modules,flows,src}} /opt/spv-relayer/\n"
+            f"sudo install -m 0644 '{interface}' {RELAYER['vault']['interface']}")
+        return {"address": address_of(run(SERVICE_KEY)), "relayer": RELAYER, "hook": HOOK}
+    printed = run({"units": UNITS, "start": START}[name])
+    assert name == "start" or "\nLIGHT_RELAYER_CHECKED {" in f"\n{printed}"
+    return {}
+
+
 def main():
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        raise SystemExit("This installs a service on the machine, so it runs on a runner of CI only")
-    # What the page takes for granted: Node.js where the template looks for it, and a node's group.
-    run(f"sudo ln -sfn {shutil.which('node')} /usr/bin/node\nsudo groupadd --system bitcoin")
+    prepare()
     install, owner_key, _ = shown("Installing the programs", "sh")
     assert install.startswith(CLONE)
     run(install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n"))
-    made = json.loads(re.search(r"^VAULT_KEY (.*)$", run(owner_key), re.M)[1])
-    assert re.fullmatch(r"z1[0-9a-z]{38}", made["address"])
+    address_of(run(owner_key))
 
-    service_key, units, start = shown("As a service", "sh")
-    relayer, = (json.loads(block) for block in shown("Running a relayer", "json"))
-    hook, = (json.loads(block) for block in shown("As a service", "json"))
+    relayer, hook = json.loads(json.dumps(RELAYER)), dict(HOOK)
     port, got = webhook()
-    address = json.loads(re.search(r"^VAULT_KEY (.*)$", run(service_key), re.M)[1])["address"]
+    address = address_of(run(SERVICE_KEY))
     relayer["key"]["address"] = address
     hook["url"] = f"http://127.0.0.1:{port}/hooks/relayer"
     home = Path.home()
@@ -101,20 +135,23 @@ def main():
     (home / "interface.json").write_text(json.dumps(INTERFACE))
     run(f"sudo install -m 0644 '{home}/interface.json' {relayer['vault']['interface']}")
     checked = {"caller": address, "contract": relayer["vault"]["contract"], "spent": 0}
-    assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(units)
+    assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(UNITS)
 
-    run(start)
+    run(START)
     failure = until("the relayer to miss its Zenon node", lambda: re.search(
         r"LIGHT_RELAYER_FAILED (.*)", run(f"sudo journalctl -u {UNIT} --no-pager -o cat")))
     print("The relayer says:", failure[1])
     until("systemd to try again later", lambda: state()["SubState"] == "auto-restart", 20)
+    run(f"sudo systemctl stop {UNIT}")
+    now = state()
+    assert (now["ActiveState"], now["ExecMainCode"], now["ExecMainStatus"]) == ("inactive", "1", "1"), now
     assert got == [], got
 
     # A configuration that it cannot start with. systemd does not try that again, and the operator hears of it.
     relayer["key"]["index"] = 1
     (home / "relayer.json").write_text(json.dumps(relayer))
-    run(f"sudo systemctl stop {UNIT}\n"
-        f"sudo install -o spv-relayer -m 0400 '{home}/relayer.json' /etc/spv-relayer/light/\nsudo systemctl start {UNIT}")
+    run(f"sudo install -o spv-relayer -m 0400 '{home}/relayer.json' /etc/spv-relayer/light/\n"
+        f"sudo systemctl start {UNIT}")
     until("the failure unit to tell the webhook", lambda: got)
     now = state()
     assert (now["ActiveState"], now["Result"], now["ExecMainStatus"]) == ("failed", "exit-code", "78"), now
@@ -125,4 +162,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise SystemExit("This installs a service on the machine, so it runs on a runner of CI only")
+    if sys.argv[1:]:
+        print(json.dumps(step(*sys.argv[1:])))
+    else:
+        main()

@@ -16,7 +16,7 @@ import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { waitFor } from "../src/devnet.js"
 import { flow, type Ctx } from "./lib.js"
-import { bitcoinRpc, openVault, saveReceipt, watchBlocks, type RunningRelayer } from "./light-flow.js"
+import { bitcoinRpc, openVault, saveReceipt, watchBlocks } from "./light-flow.js"
 import type { LightServiceConfig } from "./light-relayer-service.js"
 import type { LightStatusConfig } from "./light-status.js"
 import type { NodeConfig } from "./spv-client.js"
@@ -47,13 +47,12 @@ async function lightMainnet(ctx: Ctx) {
     relayer: { intervalMs, lagAlert, ageAlert, margin, storageAlert, gasPerDay, bitcoin: nodes },
     owner: { intervalMs, bitcoin: node },
   })
-  const { peek, roomFor, startRelayer, status } = vault
+  const { peek, roomFor, relayer, status } = vault
 
-  let running: RunningRelayer | undefined
   let watch: ReturnType<typeof watchBlocks> | undefined
   try {
     const start = Date.now()
-    running = startRelayer()
+    await relayer.start()
     const began = await waitFor("the relayer to put the client into the contract", 30 * 60_000, peek)
     const behind = await bitcoinRpc<number>(node, "getblockcount") - began.root
     assert.ok(behind >= rules.depth, `The root lies ${behind} blocks deep only`)
@@ -72,9 +71,8 @@ async function lightMainnet(ctx: Ctx) {
       assert.deepEqual(await status(`status-${look}.json`, limits), { ended: 0, deposit: null, findings: [] })
     }
     const blocks = await watch.end()
-    assert.deepEqual(await running.end("SIGTERM"), [0, null])
-    running = undefined
-    const alerts = (await vault.alerts()).map(({ state, key }) => `${state} ${key}`)
+    assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
+    const alerts = relayer.alerts.map(({ state, key }) => `${state} ${key}`)
     await saveReceipt(join(work, "light-vault-mainnet.json"), "LIGHT_VAULT_MAINNET", {
       schema: "zenon-btc-vault/light-vault-mainnet/v2", firstRoot: began.root, caughtUp, blocks, looks: LOOKS, alerts,
       ...await vault.receipt(),
@@ -85,7 +83,6 @@ async function lightMainnet(ctx: Ctx) {
     assert.deepEqual(alerts.filter((alert) => !alert.endsWith(" failed")), [])
   } finally {
     await watch?.end()
-    await running?.end("SIGKILL")
   }
 }
 
