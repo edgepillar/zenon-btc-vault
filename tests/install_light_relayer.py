@@ -118,7 +118,8 @@ def step(name, *places):
 
 def main():
     prepare()
-    install, owner_key, _ = shown("Installing the programs", "sh")
+    # Nobody has built the module here, so the second block has nothing to copy.
+    install, _, owner_key, _ = shown("Installing the programs", "sh")
     assert install.startswith(CLONE)
     run(install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n"))
     address_of(run(owner_key))
@@ -131,7 +132,7 @@ def main():
     home = Path.home()
     (home / "relayer.json").write_text(json.dumps(relayer))
     (home / "webhook.json").write_text(json.dumps(hook))
-    # Here nobody has built the module, whose interface the configuration names.
+    # The configuration names the module's interface.
     (home / "interface.json").write_text(json.dumps(INTERFACE))
     run(f"sudo install -m 0644 '{home}/interface.json' {relayer['vault']['interface']}")
     checked = {"caller": address, "contract": relayer["vault"]["contract"], "spent": 0}

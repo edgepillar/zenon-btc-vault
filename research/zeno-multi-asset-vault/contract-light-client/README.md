@@ -186,14 +186,8 @@ CI does that on request.
    for its storage. Set them at least at what 260 bytes of quota cost.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
-   [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches
-   the headers around it from public nodes and checks their work.
-   [`light_root.py`](../../../vault_evidence/light_root.py) reads the root's
-   constants from them and puts them into `mainnet.rs`.
-3. Build the module with [`check.sh`](check.sh), which also runs its tests. With
-   the headers and the first one's height it takes the block 1,844 above that
-   one as the root, and lets the module follow all the others up to today. Let
-   somebody else do the same and compare the hash of `btc_vault_light_mainnet`.
+3. [Build the module](#building-the-module) with that root, which also runs its
+   tests. Let somebody else do the same and compare the hashes.
 4. Rehearse it. With `network` set to `mainnet` the
    [devnet workflow](../../../.github/workflows/light-devnet.yml) picks a root
    four days below the tip, builds the module with it and deploys it on an
@@ -218,6 +212,32 @@ CI does that on request.
    Once the client is level with the network, the relayer makes the room, in
    some 160 calls.
 
+### Building the module
+
+[`check.sh`](check.sh) needs Go 1.27.5, Rust 1.99.1, a C compiler and `jq`. With
+this repository in `/opt/zenon-btc-vault`, where [the
+programs](#installing-the-programs) expect it too, `tests.header_node` picks a
+root some 590 blocks below the tip of your own node, saves the headers around it
+and prints the height of the `first` one. `check.sh` pins the block 1,844 above
+that one in [`mainnet.rs`](src/mainnet.rs), builds the module, and lets it
+follow all the other headers up to the tip:
+
+```sh
+rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
+cd /opt/zenon-btc-vault
+python3 -B -m tests.header_node root 8332 /var/lib/bitcoind/.cookie "$HOME/headers.bin" | tee "$HOME/root.json"
+bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$HOME/vault-build" "$HOME/headers.bin" \
+  "$(jq -r .first "$HOME/root.json")"
+cat "$HOME/vault-build/sdk/examples/btc_vault_light/artifacts/btc_vault_light_mainnet.hashes.json"
+```
+
+`code_hash` in the last file is the module's hash. Somebody else gets the same
+one from `headers.bin` and `root.json` with the last two commands, but on the
+same system only. Rust gives a module on macOS that is a few bytes shorter than
+the one on Linux. Take the one that is built on Linux, as CI does. Everybody
+checks the root with a node of their own: `bitcoin-cli getblockhash` and the
+root's height give the `hash` in `root.json`.
+
 ## Installing the programs
 
 The relayer and the programs for a deposit are TypeScript, and import two
@@ -235,8 +255,13 @@ bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOM
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
 ```
 
-The interface that every configuration names is in the module's `artifacts`,
-where [`check.sh`](check.sh) has built it. Copy it to `/opt/spv-relayer` too.
+The configurations name the module's interface, and the one for a deployment the
+module too. Both come from [the build](#building-the-module):
+
+```sh
+cd "$HOME/vault-build/sdk/examples/btc_vault_light/artifacts"
+sudo install -m 0644 btc_vault_light_mainnet.wasm btc_vault_light_mainnet.interface.json /opt/spv-relayer/
+```
 
 A program that calls the vault has an account of its own.
 [`vault-key.ts`](../vault-key.ts) makes a key file for it, encrypted with a
@@ -622,8 +647,9 @@ takes it back alone after the CSV delay. So the recipient can count on a payout
 only once it has confirmed, even after the authorization.
 
 ```sh
+bitcoin-cli createwallet vault
 wallet() {
-  python3 -B -m vault_evidence.light_wallet --rpc-port 8332 \
+  PYTHONPATH=/opt/zenon-btc-vault python3 -B -m vault_evidence.light_wallet --rpc-port 8332 \
     --cookie /var/lib/bitcoind/.cookie --wallet vault "$@"
 }
 ```
@@ -644,17 +670,19 @@ be locked between the two rounds of a signature.
    before anybody pays. The two keys go into the configurations above. The
    wallet needs a new backup now. Keep this command too: with an older backup,
    call it again before anything else.
-3. The depositor keeps the payment that `light-deposit.ts` prints in a file and
-   pays it with `wallet pay payment.json --feerate 5`. With a higher rate the
-   same command replaces the payment while no block has it. Another wallet can
-   pay as well, since Core's `send` takes the `outputs` and `options` as they
-   are. A wallet that has joined counts the deposits' outputs among its own
-   coins, although it cannot sign for them alone. `pay` and `send` lock them in
-   the wallet, so that it pays for nothing with them. Until then a payment from
-   the same wallet can fail, so give the vault a wallet of its own.
+3. The depositor keeps the payment that `light-deposit.ts` prints after
+   `LIGHT_DEPOSIT_PAYMENT` in a file and pays it with
+   `wallet pay payment.json --feerate 5`. With a higher rate the same command
+   replaces the payment while no block has it. Another wallet can pay as well,
+   since Core's `send` takes the `outputs` and `options` as they are. A wallet
+   that has joined counts the deposits' outputs among its own coins, although it
+   cannot sign for them alone. `pay` and `send` lock them in the wallet, so that
+   it pays for nothing with them. Until then a payment from the same wallet can
+   fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
-   the payout that it prints in a file. Then the first one signs, and the PSBT
-   goes round until it is `complete`, which takes each of them twice:
+   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Then the
+   first one signs, and the PSBT goes round until it is `complete`, which takes
+   each of them twice:
 
    ```sh
    wallet sign payout.json --blocks 144
@@ -663,8 +691,9 @@ be locked between the two rounds of a signature.
 
    `sign` takes no other transaction than that payout, none that comes too late,
    and none while the signer's node has seen no block for three hours, or for
-   the minutes that `--age` allows. The nonces of the first round lie in the node's memory. If a node
-   restarts before the second one, start again without a PSBT.
+   the minutes that `--age` allows. The nonces of the first round lie in the
+   node's memory. If a node restarts before the second one, start again without
+   a PSBT.
 5. Anybody with a confirmed coin sends the payout with `wallet send payout.json
    "$psbt" --feerate 5`. The recipient gets the whole deposit, and a second
    transaction pays for both. To raise the fee, send it again with a higher
