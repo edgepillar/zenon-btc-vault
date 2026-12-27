@@ -846,6 +846,10 @@ the bitcoin goes out, and at whether their nodes still see their networks: the
 vault on the devnet and on mainnet's own blocks.
 [2026-12-27 light vault looks first manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-looks-first.json) ·
 [2026-12-27 light vault looks first checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-looks-first)
+A seventy-ninth added the log of a run on mainnet's own blocks whose vault makes
+room for two weeks without Settlement.
+[2026-12-27 light vault two weeks manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-two-weeks.json) ·
+[2026-12-27 light vault two weeks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-two-weeks)
 
 ## Multi-asset and payable evidence
 

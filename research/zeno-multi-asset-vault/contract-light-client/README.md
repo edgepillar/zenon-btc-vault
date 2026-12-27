@@ -179,9 +179,9 @@ blocks from height 959,144 on
    four days below the tip, builds the module with it and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
    mainnet's tip, makes the room and keeps the client there for an hour. On 27
-   December 2026 it was [level after 35
+   December 2026 it was [level after 29
    minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas, and
-   the vault could take a deposit after an hour and 113 million.
+   the vault could take a deposit after 79 minutes and 142 million.
 5. Deploy it with the immutable policy. Its contract ID is part of every
    funding, so nothing moves to another deployment later.
 6. Buy storage quota for it: 650 KB for the room, up to 180 KB for the blocks
