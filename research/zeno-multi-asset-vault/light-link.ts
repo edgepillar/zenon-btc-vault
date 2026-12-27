@@ -8,24 +8,35 @@ import { setTimeout as sleep } from "node:timers/promises"
 export interface Link {
   // The node's address through this link.
   url: string
-  // Cuts every connection once the node has taken the next call and before its answer arrives. Nobody reaches the node
-  // for so long then. Resolves once the link is back.
+  // Cuts every connection once the node has taken the next call, and keeps its answer back. Nobody reaches the node for so
+  // long then. Resolves once the link is back.
   cutAtCall(ms: number): Promise<void>
   close(): void
 }
 
-// A frame of text from a client whose length takes two bytes and is at least that of an account block. Everything else
-// that the programs ask is shorter.
-export function isCall(chunk: Buffer): boolean {
-  return chunk.length >= 4 && chunk[0] === 0x81 && chunk[1] === 0xfe && chunk.readUInt16BE(2) >= 500
+// The number of the question by which a client publishes an account block, if one of the frames of text in a chunk asks
+// that. A client masks what it sends with the four bytes before it. A block is short enough to come in one piece.
+export function published(chunk: Buffer): number | undefined {
+  for (let at = 0; at + 6 <= chunk.length;) {
+    if (chunk[at] !== 0x81 || (chunk[at + 1] & 0x80) === 0) return undefined
+    const short = chunk[at + 1] & 0x7f
+    const start = at + (short < 126 ? 6 : short === 126 ? 8 : 14)
+    if (start > chunk.length) return undefined
+    const length = short < 126 ? short : short === 126 ? chunk.readUInt16BE(at + 2) : Number(chunk.readBigUInt64BE(at + 2))
+    const mask = chunk.subarray(start - 4, start)
+    const text = Buffer.from(chunk.subarray(start, start + length).map((byte, place) => byte ^ mask[place % 4])).toString("utf8")
+    if (text.includes('"ledger.publishRawTransaction"')) return Number(/"id":(\d+)/.exec(text)?.[1])
+    at = start + length
+  }
+  return undefined
 }
 
 export async function openLink(node: string): Promise<Link> {
   const { hostname, port } = new URL(node)
   const sockets = new Set<Socket>()
-  // Set while a cut waits for a call, and then for the node's next word.
+  // Set while a cut waits for a call, and which answer that is once the node has it.
   let armed: (() => void) | undefined
-  let taken = false
+  let call: { from: Socket; answer: RegExp } | undefined
   const server = createServer((program) => {
     const upstream = connect(Number(port), hostname)
     for (const [socket, other] of [[program, upstream], [upstream, program]]) {
@@ -38,11 +49,12 @@ export async function openLink(node: string): Promise<Link> {
       })
     }
     program.on("data", (chunk: Buffer) => {
-      taken ||= armed !== undefined && isCall(chunk)
+      const id = armed === undefined || call !== undefined ? undefined : published(chunk)
+      if (id !== undefined) call = { from: upstream, answer: new RegExp(`"id":${id}\\b`) }
       upstream.write(chunk)
     })
     upstream.on("data", (chunk: Buffer) => {
-      if (taken) armed?.()
+      if (call?.from === upstream && call.answer.test(chunk.toString("latin1"))) armed?.()
       else program.write(chunk)
     })
   })
@@ -57,8 +69,7 @@ export async function openLink(node: string): Promise<Link> {
     url: `ws://127.0.0.1:${at}`,
     cutAtCall: async (ms) => {
       await new Promise<void>((resolve) => { armed = resolve })
-      armed = undefined
-      taken = false
+      armed = call = undefined
       server.close()
       for (const socket of sockets) socket.destroy()
       await sleep(ms)

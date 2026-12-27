@@ -28,6 +28,7 @@ import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { settlement } from "znn-typescript-sdk"
 import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
@@ -74,6 +75,10 @@ interface Payment {
   outputKey: string
   tip: number
 }
+
+// What has to have begun by now ends within a minute, or never.
+const within = async (what: string, awaited: Promise<void>) =>
+  await Promise.race([awaited, sleep(60_000).then(() => assert.fail(`Timed out waiting for ${what}`))])
 
 async function freePort(): Promise<number> {
   const server = createServer()
@@ -156,7 +161,7 @@ async function lightVault(ctx: Ctx) {
     const handedOver = await runDeposit("deposit.json", first.terms)
     assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
     assert.deepEqual(handedOver.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"]])
-    await relayerCut
+    await within("the relayer to lose its node", relayerCut)
     const alone = (await vault.alerts()).find(({ key, message }) => key === "failed" && message.includes(CONNECTION_CLOSED))
     assert.ok(alone !== undefined, "The relayer never said that it had lost its node")
 
@@ -252,7 +257,7 @@ async function lightVault(ctx: Ctx) {
     const ownerCut = vault.links.owner.cutAtCall(CUT)
     await startExecutor(ctx.executor)
     const [found, handedOverToo] = [await again, await handingOver]
-    await ownerCut
+    await within("the depositor's program to lose its node", ownerCut)
     assert.ok(handedOverToo.steps.includes("failed"), "The program never lost its node")
     // A round can fail while the gateway and the node are some batches apart.
     const acted = (steps: string[]) => steps.filter((step) => step !== "failed")
