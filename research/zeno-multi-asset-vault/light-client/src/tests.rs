@@ -217,3 +217,36 @@ fn a_fall_of_the_difficulty_costs_an_input_few_values() {
         assert!(most <= 12, "depth {depth}: {most}");
     }
 }
+
+/// A client that nobody relayed to for long gets all the blocks at once, over
+/// several changes of the difficulty. The root then has to pass them in inputs that
+/// cost no more than usual, or it never would.
+#[test]
+fn a_root_far_behind_costs_an_input_few_values() {
+    let depth = 200;
+    let mut world = World::with(6, depth, 4);
+    let weights: Vec<u32> = [6, 4, 5, 3, 4, 6]
+        .iter()
+        .flat_map(|weight| vec![*weight; 700])
+        .collect();
+    let root = world.client.root().hash;
+    world.branch(root, &weights, 0);
+    let (mut momentum, mut most, mut last) = (0, 0, 0);
+    loop {
+        momentum += 100;
+        world.client.store.touched.take();
+        world.client.tick(Momentum {
+            height: momentum,
+            time: 0,
+        });
+        most = most.max(world.client.store.touched.borrow().len());
+        let root = world.client.root().height;
+        if root == last && momentum > 200 {
+            break;
+        }
+        last = root;
+    }
+    assert_eq!(last, weights.len() as u32 - depth + 1);
+    // The head, four heights that the root passes, and five or six above.
+    assert!(most <= 11, "{most}");
+}

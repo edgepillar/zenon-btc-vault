@@ -1,9 +1,9 @@
 """Mainnet's own blocks against the vault that holds a light client, with the configuration that its page gives.
 
 The relayer's own loop hands the contract each block when its header says. It finds the client four days behind. Later
-it is down for some time, then Settlement takes no calls for some time, and then the domain's executor is down. The
-contract runs in an executor, where no call gets more than 2 million gas, and the relayer's operator has to hear of what
-goes wrong and of nothing else.
+it is down for five weeks and for two days, then Settlement takes no calls for a week, and then the domain's executor is
+down. The contract runs in an executor, where no call gets more than 2 million gas, and has the storage quota that the
+page asks for. The relayer's operator has to hear of what goes wrong and of nothing else.
 
     python3 -B -m tests.light_vault_history <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light <headers> \\
         <first height> [--budget <gas for a day>]
@@ -22,6 +22,8 @@ from tests.spv_vault_world import MOMENTUM, RELAYER
 from vault_evidence.light_relayer import LEVEL, Rules
 
 DAY = 86_400 // MOMENTUM
+# For the room, for the blocks above the root, and for the kept hashes of two months.
+STORAGE = 390_000 + 180_000 + 105_000
 
 
 class MainnetVault(LightVault):
@@ -40,7 +42,7 @@ class Documented(Relayer):
     @property
     def options(self):
         config = self.config
-        return {"intervalMs": config["intervalMs"],
+        return {"intervalMs": config["intervalMs"], "storageAlert": 1,
                 "budget": {"limit": config["budget"]["gasPerDay"], "windowMs": 86_400_000, "spent": []}}
 
     def answer(self, op, **asked):
@@ -54,7 +56,7 @@ class History(Domain):
         root, self.public = chain.start, chain
         # The relayer comes when the root is as deep as it has to be.
         start = chain.time(root + config["vault"]["rules"]["depth"])
-        super().__init__(lambda: MainnetVault(program, directory, storage=1 << 22, start=start), 12)
+        super().__init__(lambda: MainnetVault(program, directory, storage=STORAGE, start=start), 12)
         self.random, self.pause, self.start = Random(1), 0, start
         self.relayer = Documented(self, config)
         self.used = deque()
@@ -81,10 +83,10 @@ class History(Domain):
         return self.read(lambda client: client)
 
 
-def play(world, blocks, name, alerts, up=True):
+def play(world, blocks, name, alerts, up=True, within=DAY // 8):
     """Goes on until the network has so many more blocks. With `up` the relayer runs and Settlement takes its calls.
-    Then the client has to be level with the network within hours, and its clock may not stand from then on. The
-    operator has to hear of `alerts` and of nothing else."""
+    Then the client has to be level with the network `within` so many Momentums, its clock may not stand meanwhile, and
+    in the end the vault has to take deposits. The operator has to hear of `alerts` and of nothing else."""
     relayer, public, end = world.relayer, world.public, world.public.tip + blocks
     assert end <= public.last, "Expected more headers"
     began, spent, calls, most, stood, level = world.now, sum(relayer.gas), len(relayer.gas), 0, 0, None
@@ -95,7 +97,7 @@ def play(world, blocks, name, alerts, up=True):
             client = world.client()
             if level is None and public.tip - client.tip.height <= 3:
                 level = world.now - began
-            if level is not None:
+            if world.now - began > relayer.rules.patience:
                 stood = max(stood, world.now - client.last)
     client, days = world.client(), (world.now - began) / DAY
     heard, relayer.heard = [f"{state} {key}" for _, state, key in relayer.heard], []
@@ -103,7 +105,7 @@ def play(world, blocks, name, alerts, up=True):
     print(f"LIGHT history, {name}: {days:.1f} days, {calls} calls with "
           f"{(sum(relayer.gas) - spent) / 1e6 / days:.0f} M gas a day and "
           f"{most / 1e6:.0f} M in one at most, {public.tip - client.tip.height} blocks behind at the end, "
-          + (f"level after {'ever' if level is None else level} Momentums and then {stood} without an input at most, "
+          + (f"level after {'ever' if level is None else level} Momentums, {stood} without an input at most, "
              if up else "") +
           f"the root {client.tip.height - client.root.height} blocks deep, "
           f"{int.from_bytes(world.vault.leaf(0x00, 0x05)[8:], 'big') / 1e3:.0f} KB of storage with room for "
@@ -113,7 +115,7 @@ def play(world, blocks, name, alerts, up=True):
     # The clock needs a call an hour. What waits for an executor holds each block once.
     assert not world.outage or calls <= blocks / relayer.rules.steps + 24 * days, "The relayer sends blocks again"
     if up:
-        assert level is not None and level < DAY / 8, "The client is not level with the network within three hours"
+        assert level is not None and level < within, f"The client is not level with the network after {within}"
         assert stood <= relayer.rules.patience, "The client's clock has stood"
         assert client.room >= LEVEL * relayer.rules.room, "The vault would take no deposit"
 
@@ -130,7 +132,7 @@ def main():
     if args.budget is not None:
         config["budget"]["gasPerDay"] = args.budget
     root = args.first + 1_844
-    chain = Recorded(args.headers.read_bytes(), args.first, root, 5_000)
+    chain = Recorded(args.headers.read_bytes(), args.first, root, 11_000)
     chain.tip = root + config["vault"]["rules"]["depth"]
     world = History(args.program, args.contract, chain, config)
     relayer = world.relayer
@@ -138,6 +140,11 @@ def main():
     try:
         relayer.start()
         play(world, 600, "from four days behind", [])
+        relayer.stop()
+        play(world, 5_000, "five weeks without the relayer", [], up=False)
+        relayer.start()
+        # A day's gas is good for some 1,200 blocks, and then the root has to make room.
+        play(world, 1_000, "after it is back", ["raised budget", "cleared budget"], within=5 * DAY)
         relayer.stop()
         play(world, 300, "two days without the relayer", [], up=False)
         relayer.start()

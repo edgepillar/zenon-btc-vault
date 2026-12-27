@@ -30,7 +30,7 @@ delete process.env.LANE_A_SIGNET_FUNDING
 const pays = process.env.LIGHT_SIGNET_WAY === "payout"
 
 const RULES = {
-  relayer: { depth: 9, patience: 120, steps: 4, room: 200 },
+  relayer: { depth: 9, delay: 180, patience: 120, steps: 4, room: 200 },
   deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 12, room: 200, fee: 100_000_000 },
   refund: { kept: KEPT, settled: { depth: 4, delay: 60 } },
   release: { depth: 2, csvDelay: 12 },

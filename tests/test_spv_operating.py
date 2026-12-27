@@ -124,7 +124,7 @@ class OperatingTests(unittest.TestCase):
         self.assertIn("pub const REFUND: Settled = FUNDING;", source)
         csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
         self.assertEqual(LIGHT_RELAYER["vault"]["rules"],
-                         {**{name: rules[name] for name in ("depth", "patience", "steps")}, "room": room})
+                         {**{name: rules[name] for name in ("depth", "delay", "patience", "steps")}, "room": room})
         settled = {"kept": rules["kept"], "settled": funding}
         self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"],
                          {**settled, "csvDelay": csv_delay, "room": room, "fee": fee})
@@ -144,7 +144,7 @@ class OperatingTests(unittest.TestCase):
         csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
         shown = lambda fields: ", ".join(f"{name}: {value}" for name, value in fields.items())  # noqa: E731
         run = (VAULT / "light-signet.ts").read_text(encoding="utf-8")
-        relayer = {**{name: rules[name] for name in ("depth", "patience", "steps")}, "room": room}
+        relayer = {**{name: rules[name] for name in ("depth", "delay", "patience", "steps")}, "room": room}
         for line in (
                 f"relayer: {{ {shown(relayer)} }},",
                 f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay}, room: {room}, "

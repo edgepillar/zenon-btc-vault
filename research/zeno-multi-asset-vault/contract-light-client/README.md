@@ -200,7 +200,7 @@ mainnet's rules a configuration looks like this:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "depth": 576, "patience": 360, "steps": 4, "room": 1500 }
+    "rules": { "depth": 576, "delay": 2160, "patience": 360, "steps": 4, "room": 1500 }
   },
   "key": {
     "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,

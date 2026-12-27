@@ -1231,3 +1231,51 @@ fn the_contract_follows_mainnet() {
     // fallen.
     assert!((rules.depth..rules.depth * 3 / 2).contains(&behind));
 }
+
+/// Nobody relayed to the contract for five weeks, in which mainnet's difficulty
+/// fell twice. A relayer hands over all the blocks at once. The root is then far
+/// behind, and every input has to fit all the same until it is level.
+#[test]
+#[ignore = "needs mainnet's headers in MAINNET_HEADERS"]
+fn the_contract_catches_up_from_far_behind() {
+    let path = std::env::var("MAINNET_HEADERS").expect("a file of headers");
+    let file = std::fs::read(path).expect("the headers");
+    let rules = mainnet::RULES;
+    let root = ChainPoint::from_bytes(&mainnet::ROOT);
+    let first = std::env::var("MAINNET_FIRST");
+    let first = first.map_or(FIRST, |first| first.parse().expect("a height"));
+    let headers = &file.as_chunks::<80>().0[root.height as usize + 1 - first..];
+    let blocks = headers.len().min(5_000);
+
+    let mut domain = Domain::with("btc_vault_light_mainnet", 1 << 22);
+    let time = headers[blocks - 1][68..72].try_into().expect("4 bytes");
+    domain.clock = u32::from_le_bytes(time).into();
+    domain.pass(1);
+    let mut beside = Beside::new(&mut domain, rules, mainnet::ROOT, mainnet::ROOT_TIMES);
+    let mut dearest = 0;
+    for (piece, headers) in headers[..blocks].chunks(4).enumerate() {
+        let receipt = beside.relay(&mut domain, root.height + 4 * piece as u32, headers);
+        receipt.assert_success();
+        dearest = receipt.gas_used.max(dearest);
+    }
+    let (mut inputs, mut last) = (0, root.height);
+    loop {
+        domain.pass(rules.patience);
+        let receipt = beside.tick(&mut domain);
+        receipt.assert_success();
+        dearest = receipt.gas_used.max(dearest);
+        inputs += 1;
+        let height = domain.root();
+        if height == last && height > root.height {
+            break;
+        }
+        last = height;
+    }
+    beside.compare(&mut domain);
+    let behind = root.height + blocks as u32 - last;
+    println!(
+        "GAS mainnet: from {blocks} blocks behind, {inputs} ticks of the root, {dearest} at most"
+    );
+    // The root's own depth counts it.
+    assert!((rules.depth - 1..rules.depth * 3 / 2).contains(&behind));
+}

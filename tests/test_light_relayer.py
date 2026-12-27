@@ -20,7 +20,7 @@ RAW = [bytes.fromhex(line.split(" ", 1)[1]) for line in CORE_CHAIN.read_text(enc
        if line.startswith("main ")]
 
 EASY, HARD = 0x207fffff, 0x203fffff
-RULES = Rules(depth=20, patience=10, steps=4)
+RULES = Rules(depth=20, delay=60, patience=10, steps=4)
 
 
 def block(parent, bits=EASY, salt=0):
@@ -91,12 +91,12 @@ def learned(best, other, fork, clock, room=0):
     return {b"head": head, **values}
 
 
-def asked(values, node, rules=RULES, momentum=0, sent=None):
+def asked(values, node, rules=RULES, momentum=0, sent=None, **more):
     """The decision of a caller who fetches one value after another, and how many it needed besides the head."""
     given = {b"head": values[b"head"]}
     while True:
         try:
-            return decide(Client(given), node, rules, momentum, sent), len(given) - 1
+            return decide(Client(given), node, rules, momentum, sent, **more), len(given) - 1
         except Missing as missing:
             assert missing.key not in given
             given[missing.key] = values.get(missing.key)
@@ -104,7 +104,7 @@ def asked(values, node, rules=RULES, momentum=0, sent=None):
 
 class RoomTests(unittest.TestCase):
     def test_it_makes_room_for_blocks_to_come_while_none_waits(self):
-        rules, chain = Rules(depth=20, patience=10, steps=4, room=96), grow(GENESIS, 30)
+        rules, chain = Rules(depth=20, delay=60, patience=10, steps=4, room=96), grow(GENESIS, 30)
         most = 208 * 96 * 5 // 4
 
         def kind(room, node=chain, momentum=5, **more):
@@ -120,8 +120,88 @@ class RoomTests(unittest.TestCase):
         self.assertEqual([kind(0, spare=2 * FILL + 512, filling=calls) for calls in (1, 2)], ["fill", "wait"])
         action = decide(Client(storage(chain)), chain, rules, 5)
         self.assertEqual((action.method, action.arguments), ("fill", b""))
+        # Without quota it lets a root that lags behind pass blocks, as many as one input can, and waits for each call
+        # to show. Block 23 came at 230 and makes the fourth one deep enough.
+        for clock, more, expected in ((290, {}, "tick"), (289, {}, "wait"), (285, {"momentum": 5}, "tick"),
+                                      (290, {"last": 1}, "wait"), (290, {"hold": "room"}, "wait"),
+                                      (290, {"spare": FILL + 512}, "fill")):
+            client = Client(learned(chain, GENESIS, 0, clock))
+            action = decide(client, chain, rules, **{"momentum": 0, "spare": 0, **more})
+            self.assertEqual((action.kind, action.method), (expected, None if expected == "wait" else expected))
         # A vault without such a rule asks for none.
         self.assertEqual(decide(Client(storage(chain)), chain, RULES, 5).kind, "wait")
+
+
+class ShortageTests(unittest.TestCase):
+    """A client that lies far behind, in a vault that has too little storage left for all the blocks at once."""
+
+    def setUp(self):
+        self.chain = grow(GENESIS, 60)
+        self.node = grow(self.chain, 40)
+
+    def decide(self, clock=None, momentum=5, room=0, **more):
+        """At the clock's time `clock` the client has learned of block `h` at `10·h`. Without one all came at 0."""
+        values = (storage(self.chain, room=room) if clock is None else
+                  learned(self.chain, GENESIS, 0, clock, room=room))
+        action = decide(Client(values), self.node, RULES, momentum, **more)
+        return action.kind, action.method, len(action.headers), action.wake_at
+
+    def test_blocks_wait_for_storage(self):
+        # Each takes 208 bytes, and a call up to 256 more. Room and storage quota left count alike. The root stays where
+        # it is for now.
+        for blocks, sizes in ((4, (1_088, 5_000)), (2, (672, 1_087)), (1, (464, 671))):
+            for size in sizes:
+                for room in (0, 200, size):
+                    self.assertEqual(self.decide(room=room, spare=size - room), ("follow", "relay", blocks, None))
+        self.assertEqual(self.decide(spare=463), ("follow", None, 0, 10))
+        # The clock has to run on all the same.
+        self.assertEqual(self.decide(spare=463, momentum=10), ("follow", "tick", 0, 10))
+        # Blocks that the client does not show yet need theirs first.
+        sent = 64, self.node.hash(64)
+        self.assertEqual(self.decide(spare=1_919, sent=sent), ("follow", "relay", 2, None))
+        self.assertEqual(self.decide(spare=1_920, sent=sent), ("follow", "relay", 4, None))
+
+    def test_the_root_makes_room_once_it_moves(self):
+        # Block 20 came at 200 and makes the first one deep enough. A block that the root passes leaves 196 bytes.
+        self.assertEqual(self.decide(249, momentum=0, spare=100), ("follow", None, 0, 10))
+        # The next input's clock counts.
+        self.assertEqual(self.decide(251, momentum=8, spare=100), ("follow", None, 0, 10))
+        self.assertEqual(self.decide(251, momentum=9, spare=100), ("follow", "tick", 0, 10))
+        # The last tick has to show before another one goes out for the room alone.
+        self.assertEqual(self.decide(260, momentum=9, spare=100, last=8), ("follow", None, 0, 18))
+        # A call that moves the root by four blocks can bring four.
+        self.assertEqual(self.decide(289, momentum=0, spare=304), ("follow", "relay", 2, None))
+        self.assertEqual(self.decide(290, momentum=0, spare=304), ("follow", "relay", 4, None))
+
+    def test_an_answer_waits_for_storage_as_well(self):
+        private = grow(self.chain, 5, salt=1, at=57)
+        values, given = storage(private, Node(self.node.blocks[:58]), room=300), {}
+        # Up to the client's tip a block shares its height, and takes 144 bytes.
+        for spare, *expected in ((532, "answer", "relay", 4), (531, "answer", "relay", 2), (99, "answer", None, 0)):
+            while True:
+                try:
+                    action = decide(Client({b"head": values[b"head"], **given}), self.node, RULES, 5, spare=spare)
+                    break
+                except Missing as missing:
+                    given[missing.key] = values.get(missing.key)
+            self.assertEqual([action.kind, action.method, len(action.headers)], expected)
+
+    def test_the_last_of_the_gas_keeps_the_clock_running(self):
+        more = {"spare": 1 << 20, "hold": "blocks"}
+        self.assertEqual(self.decide(**more), ("follow", None, 0, 10))
+        self.assertEqual(self.decide(cap=1, **more), ("follow", None, 0, 10))
+        # An input for the clock can take blocks along.
+        self.assertEqual(self.decide(momentum=10, **more), ("follow", "relay", 4, None))
+        # An answer to a branch does not wait, but more room does.
+        self.node = grow(self.chain, 30, salt=1, at=50)
+        values = storage(self.chain)
+        self.assertEqual(asked(values, self.node, hold="blocks")[0].method, "relay")
+        rules = Rules(depth=20, delay=60, patience=10, steps=4, room=96)
+        for hold, kind in ((None, "fill"), ("room", "wait"), ("blocks", "wait")):
+            self.assertEqual(decide(Client(values), self.chain, rules, 5, hold=hold).kind, kind)
+        # More room waits before any block does.
+        self.node = grow(self.chain, 40)
+        self.assertEqual(self.decide(spare=1 << 20, hold="room"), ("follow", "relay", 4, None))
 
 
 class DecisionTests(unittest.TestCase):
@@ -137,7 +217,7 @@ class DecisionTests(unittest.TestCase):
                 records = b"".join(compact(header) for header in action.headers)
                 self.assertEqual(action.arguments, pack(">I", 30) + client.hash(30) + pack(">I", 176) + records)
         # Somebody else may keep the clock running, and then a block need not wait for others.
-        alone = Rules(depth=20, patience=10, steps=4, least=1)
+        alone = Rules(depth=20, delay=60, patience=10, steps=4, least=1)
         self.assertEqual(asked(storage(client), grow(client, 1), alone)[0].kind, "follow")
         # Before the root has its depth an input takes more.
         young = grow(GENESIS, 19)
@@ -146,7 +226,7 @@ class DecisionTests(unittest.TestCase):
     def test_it_keeps_the_clock_running(self):
         client = grow(GENESIS, 30)
         values = storage(client, last=100)
-        rules = Rules(depth=20, patience=10, steps=4, margin=2)
+        rules = Rules(depth=20, delay=60, patience=10, steps=4, margin=2)
         action, _ = asked(values, client, rules, 107)
         self.assertEqual((action.kind, action.wake_at), ("wait", 108))
         self.assertEqual(asked(values, client, rules, 108)[0].kind, "tick")
@@ -265,7 +345,7 @@ class DecisionTests(unittest.TestCase):
         given = {b"head": values[b"head"]}
         # The first of the two nodes does not answer.
         arguments = ["light_relayer", "--rpc-port", "1", "--cookie", "none", "--rpc-port", "2", "--cookie", "none",
-                     "decide", "--depth", "20", "--patience", "10", "--steps", "4"]
+                     "decide", "--depth", "20", "--delay", "60", "--patience", "10", "--steps", "4"]
         while True:
             asked = {"momentum": 5, "values": {key.hex(): value and value.hex() for key, value in given.items()}}
             printed = StringIO()
@@ -343,14 +423,41 @@ class DecisionTests(unittest.TestCase):
                          (400 - 240, 400 - 330, 400 - 330))
 
     def test_a_block_that_is_missing_makes_nothing_deep(self):
-        values = learned(grow(GENESIS, 30), GENESIS, 0, 400)
-        self.assertIsNotNone(Client(values).deep_for(5, 4))
-        # The search from the eighth block to the tip looks at the 19th first and ends at the eighth. The root has passed
-        # one of them since the head was read, which left a hash or nothing there.
-        for height in (8, 19):
-            for left in (None, bytes(32)):
-                moved = Client({**values, level_key(height): left})
-                self.assertIsNone(moved.deep_for(5, 4))
+        # Blocks 5 to 8 bring the work of four, and of half as hard ones it takes those up to block 12. The root has
+        # passed one that the search looks at since the head was read, which left a hash or nothing there.
+        hard = grow(Node([block(bytes(32), HARD)]), 30)
+        for chain, heights in ((grow(GENESIS, 30), (8,)), (hard, (8, 12))):
+            values = learned(chain, Node(chain.blocks[:1]), 0, 400)
+            self.assertIsNotNone(Client(values).deep_for(5, 4))
+            for height in heights:
+                for left in (None, bytes(32)):
+                    moved = Client({**values, level_key(height): left})
+                    self.assertIsNone(moved.deep_for(5, 4))
+
+    def test_it_finds_how_deep_a_block_is_in_few_looks(self):
+        """However the difficulty changes on the way, it finds what a walk from the bottom finds."""
+        random = Random(1)
+        most = 0
+        for _ in range(60):
+            chain = Node([block(bytes(32), random.choice((EASY, HARD)))])
+            for _ in range(6):
+                chain = grow(chain, random.randrange(1, 40), bits=random.choice((EASY, HARD)))
+            values = learned(chain, Node(chain.blocks[:1]), 0, 10 * chain.height)
+            each = 2 if chain.header(0)[72:76] == pack("<I", EASY) else 4
+            for height in random.sample(range(1, chain.height + 1), min(chain.height, 8)):
+                depth = random.randrange(1, chain.height + 1)
+                goal, given = work(chain, height - 1) + depth * each, {b"head": values[b"head"]}
+                walk = (10 * (chain.height - above) for above in range(height + depth - 1, chain.height + 1)
+                        if work(chain, above) >= goal)
+                while True:
+                    try:
+                        found = Client(given).deep_for(height, depth)
+                        break
+                    except Missing as missing:
+                        given[missing.key] = values.get(missing.key)
+                self.assertEqual(found, next(walk, None))
+                most = max(most, len(given) - 2)
+        self.assertLessEqual(most, 5)
 
     def test_it_follows_the_heaviest_node_that_holds_the_root(self):
         def rpc(node, height=None):

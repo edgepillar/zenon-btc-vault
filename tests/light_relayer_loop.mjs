@@ -22,8 +22,9 @@ await relayLight({
     const { momentum, inputs, closed, storageLeft } = await ask("open")
     return { momentum: BigInt(momentum), inputs: BigInt(inputs), read: (key) => ask("read", { key }), storageLeft, ...domain(closed) }
   },
-  decide: (values, momentum, { last, sent, cap, filling, spare }) => ask("decide", {
+  decide: (values, momentum, { last, sent, cap, filling, spare, hold }) => ask("decide", {
     values, momentum: Number(momentum), last: Number(last), sent: sent && [sent.height, sent.hash], cap, filling, spare,
+    hold,
   }),
   submit: async ({ method, height, parent, records }) => {
     const { id, inputs } = await ask("submit", { method, height, parent, records })

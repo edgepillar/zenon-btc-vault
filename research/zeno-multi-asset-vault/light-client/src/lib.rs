@@ -36,7 +36,7 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 mod state;
 
@@ -55,6 +55,9 @@ pub type Hash = [u8; 32];
 /// The least version of a header since BIP 65, which mainnet follows from block
 /// 388,381 on. Every root lies above that.
 const MIN_VERSION: i32 = 4;
+/// How many looks a search takes by the blocks' own work before it halves what
+/// is left. On mainnet the difficulty changes every 2,016 blocks, so a few do.
+const GUESSES: u32 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
@@ -103,6 +106,8 @@ pub struct LightClient<S> {
     /// The work of a block by its bits, which takes a long division. It is no part
     /// of the state.
     works: RefCell<Vec<(u32, U256)>>,
+    /// Where the last search for a block that brings the work ended.
+    near: Cell<u32>,
 }
 
 /// For how long the best chain has had the blocks that make one so deep.
@@ -157,6 +162,7 @@ impl<S: Store> LightClient<S> {
             head,
             store,
             works,
+            near: Cell::new(0),
         })
     }
 
@@ -368,47 +374,45 @@ impl<S: Store> LightClient<S> {
     /// Since when the best chain has had the lowest block, from `top` on, that
     /// brings it to the work `goal`, which the tip has. That is the block at `top`
     /// itself, unless the difficulty has fallen.
+    ///
+    /// Each block that this looks at costs a proof. A block's own work tells how
+    /// many of its kind lie between it and the goal, so a look within the right
+    /// stretch of one difficulty leads to the block at once. The root's next step
+    /// starts where the last one ended.
     fn since(&self, goal: U256, top: u32) -> Option<u64> {
-        let look = |height: u32| {
-            let (block, since) = self.best(height)?;
-            Some((block.place.point.chain_work, since))
-        };
-        let (work, since) = look(top)?;
-        let Some(mut missing) = goal.checked_sub(work).filter(|work| !work.is_zero()) else {
-            return Some(since);
-        };
-        // Each block that this looks at costs a proof, so it first looks where the
-        // block lies if all of them have the tip's difficulty: as many above `top`
-        // as make up for the missing work.
-        let mut parts = vec![self.work(self.tip().bits)?];
-        while let Some(twice) = double(parts[parts.len() - 1]).filter(|part| *part <= missing) {
-            parts.push(twice);
+        let (mut low, mut high) = (top, self.tip().height);
+        let mut at = self.near.get().clamp(low, high);
+        let mut guesses = 0..GUESSES;
+        loop {
+            let (block, since) = self.best(at)?;
+            let ChainPoint {
+                bits, chain_work, ..
+            } = block.place.point;
+            let own = self.work(bits)?;
+            let guess = match goal.checked_sub(chain_work).filter(|work| !work.is_zero()) {
+                Some(missing) => {
+                    low = at + 1;
+                    let (blocks, rest) = times(missing, own);
+                    let blocks = blocks.saturating_add(u32::from(rest));
+                    at.saturating_add(blocks)
+                }
+                None => {
+                    let (blocks, _) = times(chain_work.checked_sub(goal)?, own);
+                    // The block below has less, or does not count.
+                    if at == low || blocks == 0 {
+                        self.near.set(at);
+                        return Some(since);
+                    }
+                    high = at - 1;
+                    at.saturating_sub(blocks)
+                }
+            };
+            // Work only grows along the chain, so halves always find it.
+            at = match guesses.next() {
+                Some(_) => guess.clamp(low, high),
+                None => low + (high - low) / 2,
+            };
         }
-        let mut blocks = 0u32;
-        for part in parts.iter().rev() {
-            blocks = blocks.saturating_mul(2);
-            if let Some(rest) = missing.checked_sub(*part) {
-                (blocks, missing) = (blocks.saturating_add(1), rest);
-            }
-        }
-        let rest = u32::from(!missing.is_zero());
-        let guess = top.saturating_add(blocks).saturating_add(rest);
-        // Work only grows along the chain.
-        let (mut low, mut high) = (top + 1, self.tip().height);
-        let mut first = [guess, guess - 1].into_iter();
-        let mut found = None;
-        while low < high {
-            let held = first.find(|height| (low..high).contains(height));
-            let middle = held.unwrap_or(low + (high - low) / 2);
-            let (work, since) = look(middle)?;
-            if work < goal {
-                low = middle + 1;
-            } else {
-                (high, found) = (middle, Some(since));
-            }
-        }
-        // Nothing below the tip was enough.
-        found.or_else(|| Some(look(high)?.1))
     }
 
     /// A transaction in a block of the best chain, however long ago. The whole
@@ -558,6 +562,22 @@ impl<S: Store> LightClient<S> {
         let below = self.head.parts.iter().filter(|part| part.from <= height);
         self.head.parts.drain(..below.count() - 1);
     }
+}
+
+/// How many times `part` fits into `work`, and whether something is left.
+fn times(mut work: U256, part: U256) -> (u32, bool) {
+    let mut parts = vec![part];
+    while let Some(twice) = double(parts[parts.len() - 1]).filter(|part| *part <= work) {
+        parts.push(twice);
+    }
+    let mut times = 0u32;
+    for part in parts.iter().rev() {
+        times = times.saturating_mul(2);
+        if let Some(rest) = work.checked_sub(*part) {
+            (times, work) = (times.saturating_add(1), rest);
+        }
+    }
+    (times, !work.is_zero())
 }
 
 fn double(work: U256) -> Option<U256> {
