@@ -343,8 +343,11 @@ and `sats` the bitcoin. The program attaches the fee to the deposit:
 Once the owner has taken the bitcoin back,
 [`light-refund.ts`](../light-refund.ts) waits until the client has settled the
 refund's block, sends a long coinbase ahead in pieces, and gets the deposit
-back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
-`refunds` every refund of it that the owner has signed:
+back. Once the vault has paid, the domain's executor sends the deposit on to the
+owner's account after the domain's withdrawal delay, and the owner receives it
+there with any wallet. A deposit that the vault refuses comes back in the same
+way. `rules.settled` is the module's `REFUND`, `txid` the payment, and `refunds`
+every refund of it that the owner has signed:
 
 ```json
 {
