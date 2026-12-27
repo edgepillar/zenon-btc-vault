@@ -119,7 +119,10 @@ export function checkPlace({ zenon, vault, repository }: PlaceConfig, fail: (mes
 // The same with the key of a program that calls the vault.
 export function checkCommon(config: PlaceConfig & { key: KeyConfig }, fail: (message: string) => never): void {
   checkPlace(config, fail)
-  const { key } = config
+  checkKey(config.key, fail)
+}
+
+export function checkKey(key: KeyConfig, fail: (message: string) => never): void {
   if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
     fail("needs the key file, an account index and its address")
   }
@@ -244,7 +247,7 @@ export async function awaited<T>(
 
 // Once published, a block is waited for even when the program is told to stop,
 // so a call's record is complete, and also while the node starts anew.
-const settle = async <T>(what: string, poll: () => Promise<T | undefined>) => await awaited(what, poll, { silentMs: SILENT_MS })
+export const settle = async <T>(what: string, poll: () => Promise<T | undefined>) => await awaited(what, poll, { silentMs: SILENT_MS })
 
 // The height of a node's newest Momentum. A node that has lost its network goes
 // on to answer, and its Momentum stands. A program would then wait for one that
