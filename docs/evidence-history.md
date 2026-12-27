@@ -858,6 +858,11 @@ An eighty-first added the log of a run that proves transactions of whole mainnet
 blocks as the vault on a light client takes them.
 [2026-12-27 mainnet block proofs manifest](manifests/evidence-archive-manifest-2026-12-27-mainnet-block-proofs.json) ·
 [2026-12-27 mainnet block proofs checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-mainnet-block-proofs)
+An eighty-second added the logs of two runs that break the light vault's
+connection to its Zenon node right after a call. The first is the failed attempt
+before the other.
+[2026-12-27 light vault lost connection manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-lost-connection.json) ·
+[2026-12-27 light vault lost connection checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-lost-connection)
 
 ## Multi-asset and payable evidence
 
