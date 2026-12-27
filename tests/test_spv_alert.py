@@ -125,7 +125,10 @@ class TokenTest(unittest.TestCase):
 
 class AlertTest(unittest.TestCase):
     def test_reads_one_alert(self):
-        self.assertEqual(spv_alert.parse_alert(json.dumps(ALERT) + "\n"), ALERT)
+        # Node.js writes a text's own ends of a line as they are, but for those that JSON escapes.
+        for alert in (ALERT, {**ALERT, "message": "one\u2028two\u0085three\nfour"}):
+            for end in ("\n", ""):
+                self.assertEqual(spv_alert.parse_alert(json.dumps(alert, ensure_ascii=False) + end), alert)
         for text in ("", json.dumps(ALERT) + "\n" + json.dumps(ALERT), json.dumps({**ALERT, "extra": 1}),
                      json.dumps({**ALERT, "state": "unknown"}), json.dumps({**ALERT, "key": ""}), "[1]"):
             with self.subTest(text=text), self.assertRaises(spv_alert.ConfigError):

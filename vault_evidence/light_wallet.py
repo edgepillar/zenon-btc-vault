@@ -138,12 +138,13 @@ def pay(wallet, payment, feerate):
             require("fee" in known or not waits, f"Another wallet has made the payment {txid}, which waits for a block")
             # With less than none a block has spent its coins for something else.
             if "fee" in known and known["confirmations"] == 0:
-                versions.append((waits, txid, known["hex"]))
+                versions.append((waits, -known["fee"], txid, known["hex"]))
     options, before = {**payment["options"], "add_to_wallet": False}, None
     if versions:
-        # Of several that have replaced each other the mempool holds the last one. It drops that too once it asks for a
-        # higher fee, but others may still have it. So the new payment spends the same coins, and only one can confirm.
-        _, before, raw = max(versions, key=lambda version: version[0])
+        # Of several that have replaced each other the mempool holds the last one, which pays most. It drops that too
+        # once it asks for a higher fee, but others may still have it. So the new payment spends the same coins, and
+        # only one of them all can confirm.
+        *_, before, raw = max(versions)
         coins = wallet.rpc.call("decoderawtransaction", raw)["vin"]
         options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
         options["add_inputs"] = True
