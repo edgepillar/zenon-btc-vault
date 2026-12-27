@@ -112,6 +112,9 @@ configuration for the vault above:
 - **Its Bitcoin nodes.** Use at least two that find their peers in different
   ways. The relayer follows the heaviest chain that holds the vault's checkpoint
   and says which node differs. It reads headers alone, so they may be pruned.
+  Bitcoin Core writes its cookie for its own user alone. With
+  `-rpccookieperms=group` the node's group can read it too. Name that group with
+  `SupplementaryGroups=` in the drop-in, and let it into the node's directory.
 - **An executor of your own** is optional. With one the relayer sees calls while
   nobody settles the domain, and answers in time. Its configuration has to name
   a pillar that does not settle this domain, or it halts at the first batch that

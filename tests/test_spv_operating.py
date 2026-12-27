@@ -105,6 +105,21 @@ class OperatingTests(unittest.TestCase):
             for txid in (refund["deposit"]["txid"], *refund["deposit"].get("refunds", refund.get("refunds"))):
                 self.assertRegex(txid, r"^[0-9a-f]{64}$")
 
+    def test_the_relayers_files_lie_where_the_systemd_template_has_them(self):
+        template = (VAULT / "spv-relayer@.service").read_text(encoding="utf-8")
+        # An instance can write nowhere else.
+        for line in ("ProtectSystem=strict", "StateDirectory=spv-relayer/%i",
+                     "LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/%i/password.cred"):
+            self.assertIn(f"\n{line}\n", template)
+        work = re.search(r"^WorkingDirectory=(.*)$", template, re.M)[1]
+        for config, name in ((RELAYER, "first"), (LIGHT_RELAYER, "light")):
+            self.assertEqual(config["budget"]["state"], f"/var/lib/spv-relayer/{name}/budget.json")
+            self.assertEqual(config["key"]["file"], f"/etc/spv-relayer/{name}/key.json")
+            self.assertEqual(config["key"]["passwordCredential"], "relayer-password")
+            self.assertEqual(config["alert"][-1], f"/etc/spv-relayer/{name}/webhook.json")
+            self.assertRegex(config["vault"]["interface"], rf"^{work}/\w+\.interface\.json$")
+            self.assertTrue(all(node["cookie"].startswith("/") for node in config["bitcoin"]))
+
     @unittest.skipUnless(shutil.which("node") or os.environ.get("CI"), "Node.js runs the programs")
     def test_the_programs_take_the_configurations(self):
         asked = [(program, check, config) for config, program, check, *_ in SHOWN]
