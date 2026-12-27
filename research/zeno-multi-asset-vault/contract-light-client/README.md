@@ -275,11 +275,18 @@ node --import tsx flows/vault-key.ts "$HOME/owner.key.json" < "$HOME/owner.passw
 ```
 
 Keep a copy of both files elsewhere, since the deposit comes back to this
-account. The programs start from `/opt/spv-relayer`, each with a configuration
-of its own, in which every path is absolute. The next sections show them all:
+account. What somebody sends to an account counts only once the account has
+received it. [`vault-receive.ts`](../vault-receive.ts) takes the ZNN and QSR
+that wait for it, and leaves payments below a hundredth of a coin alone. It
+works with the configuration of each program that has a key. Run it while no
+other program of the same account sends something.
+
+The programs start from `/opt/spv-relayer`, each with a configuration of its
+own, in which every path is absolute. The next sections show them all:
 
 ```sh
 cd /opt/spv-relayer
+node --import tsx flows/vault-receive.ts "$HOME/deploy.json"
 node --import tsx flows/light-deploy.ts --costs "$HOME/deploy.json"
 node --import tsx flows/light-relayer-service.ts --check "$HOME/relayer.json"
 node --import tsx flows/light-deposit.ts "$HOME/deposit.json"
@@ -538,9 +545,9 @@ Once the owner has taken the bitcoin back,
 refund's block, sends a long coinbase ahead in pieces, and gets the deposit
 back. Once the vault has paid, the domain's executor sends the deposit on to the
 owner's account after the domain's withdrawal delay, and the owner receives it
-there with any wallet. A deposit that the vault refuses comes back in the same
-way. `rules.settled` is the module's `REFUND`, `txid` the payment, and `refunds`
-every refund of it that the owner has signed:
+there with `vault-receive.ts` or any wallet. A deposit that the vault refuses
+comes back in the same way. `rules.settled` is the module's `REFUND`, `txid` the
+payment, and `refunds` every refund of it that the owner has signed:
 
 ```json
 {

@@ -1,7 +1,7 @@
 // What the runs of the vault on a light client on an isolated devnet share: the contract and its calls, the client's
-// values as Settlement's batches prove them, the relayer as the service that the contract's page installs, the depositor's
-// programs, each as a process of its own, and the way of a deposit that comes back. light-devnet.ts mines its own Bitcoin
-// blocks, and light-signet.ts follows the public Signet.
+// values as Settlement's batches prove them, the relayer as the service that the contract's page installs, the programs of
+// whoever deploys the vault and of the depositor, each as a process of its own, and the way of a deposit that comes back.
+// light-devnet.ts mines its own Bitcoin blocks, and light-signet.ts follows the public Signet.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -13,10 +13,10 @@ import { promisify } from "node:util"
 import { parseInterface, prepareCall, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Address, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
-  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, keyPair, sendAndWait, waitFor,
+  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, keyPair, publishBlock, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
-  ZNN_ASSET, expectStatus, relay, release, send, track, user, verified, type Ctx, type Tracked,
+  ONE_ZNN, ZNN_ASSET, expectStatus, relay, release, send, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
 import type { LightDeployConfig } from "./light-deploy.js"
 import type { LightDepositConfig } from "./light-deposit.js"
@@ -28,12 +28,16 @@ import type { LightStatusConfig } from "./light-status.js"
 import type { LightRound } from "./light-relayer.js"
 import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
 import { installRelayer, python } from "./light-service.js"
-import { retried, type CallRecord as ProgramCall, type NodeConfig } from "./spv-client.js"
+import { retried, type CallRecord as ProgramCall, type KeyConfig, type NodeConfig } from "./spv-client.js"
 
 export { python }
 
 // What an input gets on a domain with validity proofs.
 export const INPUT_GAS = 2_000_000n
+// What the account that deploys the vault gets, enough for the module and the storage of every run, and how many payments
+// of dust beside it, more than the node lists on a page.
+const FUNDS = 20n * ONE_ZNN
+const DUST = 60
 // Of the blocks below its root the client keeps the hash of every eighth.
 export const KEPT = 8
 
@@ -62,6 +66,15 @@ interface CallRecord {
   globalInputIndex: number
   batchId: number
   sendHash: string
+}
+
+// A payment that vault-receive.ts has taken.
+interface Received {
+  token: string
+  amount: string
+  from: string
+  sendHash: string
+  receiveHash: string
 }
 
 const run = promisify(execFile)
@@ -120,6 +133,21 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     await writeFile(path, content, { flag: "wx", mode: 0o600 })
     return path
   }
+  // Runs a program that ends by itself and prints what it says. `said` gives what follows each of its markers.
+  const tool = async (name: string, args: string[], input = "") => {
+    const running = run(process.execPath, ["--import", "tsx", `flows/${name}.ts`, ...args])
+    running.child.stdin?.end(input)
+    const { stdout } = await running
+    console.log(stdout.trim())
+    return <Said>(marker: string) => stdout.split("\n").filter((line) => line.startsWith(`${marker} `))
+      .map((line) => JSON.parse(line.slice(marker.length)) as Said)
+  }
+  // Takes the ZNN that waits for the account of a program's configuration.
+  const receive = async (configuration: string) => {
+    const said = await tool("vault-receive", [configuration])
+    const [holds] = said<{ address: string; ZNN: string; QSR: string; left: number }>("VAULT_HOLDS")
+    return { holds, received: said<Received>("VAULT_RECEIVED") }
+  }
   const password = randomBytes(24).toString("hex")
   const key = {
     file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
@@ -132,24 +160,41 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
   const codeHash = hex(sha3(wasm))
-  // The program deploys the module, and brings the contract's storage quota up to `bytes`, or does only that.
-  const runDeploy = async (name: string, bytes: bigint, contract?: string) => {
-    const { stdout } = await run(process.execPath, ["--import", "tsx", "flows/light-deploy.ts", await file(name, JSON.stringify({
-      zenon, key, network: "devnet", plasmaLimit: INPUT_GAS.toString(), storage: Number(bytes),
-      vault: { module: `${artifact}.wasm`, interface: `${artifact}.interface.json`, codeHash, ...(contract !== undefined && { contract }) },
-    } satisfies LightDeployConfig))])
-    console.log(stdout.trim())
-    const said = (what: string) => {
-      const line = stdout.split("\n").find((each) => each.startsWith(`LIGHT_DEPLOY_${what} `))
-      return line === undefined ? undefined : JSON.parse(line.slice(line.indexOf(" "))) as { contract: string; purchased?: number }
-    }
-    const deployed = said("CONTRACT")
-    assert.deepEqual([deployed === undefined, said("STORAGE")?.purchased], [contract !== undefined, Number(bytes)])
-    return deployed?.contract ?? contract ?? ""
+  // Whoever deploys the vault has a new account, as the page has it. Somebody fuses QSR for it and sends it ZNN, which it
+  // has to receive. Many other payments are too small to be worth a block.
+  const deployer: KeyConfig = {
+    file: join(files, "deployer.key.json"), passwordFile: await file("deployer.password", password), index: 0, address: "",
   }
-  // Half of the storage comes with the deployment, and somebody adds the rest.
-  const contract = await runDeploy("deploy.json", storage / 2n)
-  await runDeploy("storage.json", storage, contract)
+  const [made] = (await tool("vault-key", [deployer.file], password))<{ address: string }>("VAULT_KEY")
+  deployer.address = made?.address ?? ""
+  const newcomer = Address.parse(deployer.address)
+  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(newcomer, FUSE_QSR))
+  for (const amount of [FUNDS, ...Array<bigint>(DUST).fill(1n)]) {
+    await publishBlock(user, AccountBlockTemplate.send(newcomer, ZNN_ZTS, amount))
+  }
+  await waitFor("all payments to wait for the new account", 180_000, async () =>
+    (await ctx.zenon.ledger.getUnreceivedBlocksByAddress(newcomer)).count > DUST ? true : undefined)
+
+  // The program deploys the module, and brings the contract's storage quota up to `bytes`, or does only that.
+  const deployment = async (name: string, owner: KeyConfig, bytes: bigint, contract?: string) => await file(name, JSON.stringify({
+    zenon, key: owner, network: "devnet", plasmaLimit: INPUT_GAS.toString(), storage: Number(bytes),
+    vault: { module: `${artifact}.wasm`, interface: `${artifact}.interface.json`, codeHash, ...(contract !== undefined && { contract }) },
+  } satisfies LightDeployConfig))
+  const runDeploy = async (configuration: string) => {
+    const said = await tool("light-deploy", [configuration])
+    const [deployed] = said<{ contract: string }>("LIGHT_DEPLOY_CONTRACT")
+    const [stored] = said<{ purchased: number }>("LIGHT_DEPLOY_STORAGE")
+    return { deployed: deployed?.contract, purchased: stored?.purchased }
+  }
+  // Half of the storage comes with the deployment, and somebody else adds the rest.
+  const first = await deployment("deploy.json", deployer, storage / 2n)
+  const { holds, received } = await receive(first)
+  assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: DUST })
+  assert.deepEqual(received.map(({ token, amount, from }) => [token, amount, from]), [["ZNN", FUNDS.toString(), user.address.toString()]])
+  const { deployed: contract, purchased } = await runDeploy(first)
+  assert.ok(contract !== undefined && purchased === Number(storage / 2n))
+  const topped = await runDeploy(await deployment("storage.json", key, storage, contract))
+  assert.deepEqual(topped, { deployed: undefined, purchased: Number(storage) })
   const vault = Hash.parse(contract)
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
@@ -322,11 +367,12 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       assert.ok(matches.length <= 1, "Multiple L1 sends matched the refund")
       return matches[0]
     })
-    const received = await ctx.zenon.prepareBlock(AccountBlockTemplate.receive(returned.hash), user)
-    await ctx.zenon.ledger.publishRawTransaction(received)
-    await waitFor("the confirmed L1 refund receive", 180_000, async () =>
-      (await ctx.zenon.ledger.getAccountBlockByHash(received.hash))?.confirmationDetail ?? undefined)
-    return { sendHash: returned.hash.toString(), receiveHash: received.hash.toString() }
+    const { received } = await receive(join(files, "refund.json"))
+    const taken = received.find((each) => each.sendHash === returned.hash.toString())
+    assert.deepEqual([taken?.token, taken?.amount, taken?.from], ["ZNN", amount.toString(), from])
+    const block = await ctx.zenon.ledger.getAccountBlockByHash(Hash.parse(taken?.receiveHash ?? ""))
+    assert.ok(block?.confirmationDetail !== undefined, "No Momentum holds the refund's receive")
+    return { sendHash: taken?.sendHash, receiveHash: taken?.receiveHash }
   }
 
   // What every run's receipt has.
