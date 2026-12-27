@@ -89,7 +89,8 @@ def play(world, blocks, name, alerts, up=True, within=DAY // 8):
     in the end the vault has to take deposits. The operator has to hear of `alerts` and of nothing else."""
     relayer, public, end = world.relayer, world.public, world.public.tip + blocks
     assert end <= public.last, "Expected more headers"
-    began, spent, calls, most, stood, level = world.now, sum(relayer.gas), len(relayer.gas), 0, 0, None
+    began, spent, calls, most, stood = world.now, sum(relayer.gas), len(relayer.gas), 0, 0
+    level = opens = None
     while public.tip < end:
         world.step()
         most = max(most, sum(gas for _, gas in world.used))
@@ -97,6 +98,8 @@ def play(world, blocks, name, alerts, up=True, within=DAY // 8):
             client = world.client()
             if level is None and public.tip - client.tip.height <= 3:
                 level = world.now - began
+            if opens is None and level is not None and client.room >= LEVEL * relayer.rules.room:
+                opens = world.now - began
             if world.now - began > relayer.rules.patience:
                 stood = max(stood, world.now - client.last)
     client, days = world.client(), (world.now - began) / DAY
@@ -105,12 +108,12 @@ def play(world, blocks, name, alerts, up=True, within=DAY // 8):
     print(f"LIGHT history, {name}: {days:.1f} days, {calls} calls with "
           f"{(sum(relayer.gas) - spent) / 1e6 / days:.0f} M gas a day and "
           f"{most / 1e6:.0f} M in one at most, {public.tip - client.tip.height} blocks behind at the end, "
-          + (f"level after {'ever' if level is None else level} Momentums, {stood} without an input at most, "
+          + (f"level after {level} Momentums and open for deposits after {opens}, {stood} without an input at most, "
              if up else "") +
           f"the root {client.tip.height - client.root.height} blocks deep, "
           f"{int.from_bytes(world.vault.leaf(0x00, 0x05)[8:], 'big') / 1e3:.0f} KB of storage with room for "
           f"{client.room // LEVEL} more blocks, "
-          f"alerts: {', '.join(heard) or 'none'}", flush=True)
+          f"alerts: {', '.join(heard) or 'none'}, at most {max(relayer.gas) / 1e6:.2f} M gas a call", flush=True)
     assert heard == alerts, (heard, alerts)
     # The clock needs a call an hour. What waits for an executor holds each block once.
     assert not world.outage or calls <= blocks / relayer.rules.steps + 24 * days, "The relayer sends blocks again"

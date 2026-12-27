@@ -189,7 +189,7 @@ Somebody outside looked five times, a quarter of an hour apart, and found
 nothing wrong. The relayer raised no alert. The 604 blocks above the root took
 126 KB of the vault's storage quota. The root itself did not move, since a block
 has to lie 576 deep for six hours before it can. A
-[test](../../tests/light_vault_history.py) plays that part with four weeks of
+[test](../../tests/light_vault_history.py) plays that part with nine weeks of
 older blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
 [Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51863068228/job/160342338666)

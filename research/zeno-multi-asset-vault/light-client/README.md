@@ -83,13 +83,16 @@ with a private branch has to win.
 6. **No input works for a whole branch.** A domain bounds what an input may
    cost, and each value that one touches costs a proof more than ten times as
    much as a header. An ordinary block touches five values at any depth, and up
-   to twelve until the root has passed a fall of the difficulty. Another branch
+   to ten until the root has passed a fall of the difficulty. Another branch
    takes the lead by a change in the head, and the root moves by a few blocks in
-   each input.
+   each input. A client to which nobody has relayed for weeks can catch up, since
+   its root's steps cost no more then.
    - Code: `lead`, `leave`, `settle`, `since`.
    - Tests: `no_input_works_for_a_whole_branch`,
      `an_ordinary_block_touches_five_values_at_any_depth`,
-     `a_fall_of_the_difficulty_costs_an_input_few_values`.
+     `a_fall_of_the_difficulty_costs_an_input_few_values`,
+     `a_root_far_behind_costs_an_input_few_values`,
+     `the_search_ends_soon_whatever_the_blocks_weigh`.
 
 ## Known limits
 

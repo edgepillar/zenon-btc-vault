@@ -198,6 +198,49 @@ fn the_search_finds_what_a_walk_finds() {
     }
 }
 
+/// No chain changes its difficulty with every block, where a block's own work says
+/// little about the others. Halves then find the block, in not many looks more.
+#[test]
+fn the_search_ends_soon_whatever_the_blocks_weigh() {
+    let mut random = 1u32;
+    let mut most = 0;
+    for start in 4..=6 {
+        let mut world = World::with(start, 10_000, 1);
+        let mut weights = vec![start];
+        weights.extend((0..1_500).map(|_| {
+            random = random.wrapping_mul(69_069).wrapping_add(1);
+            [1, 1, 1, 9][(random >> 16) as usize % 4]
+        }));
+        let root = world.client.root().hash;
+        world.branch(root, &weights[1..], 0);
+        // All of them came at once, so the work tells which block it is.
+        let sums: Vec<u64> = weights
+            .iter()
+            .scan(0, |sum, weight| {
+                *sum += work(*weight);
+                Some(*sum)
+            })
+            .collect();
+        for depth in (100..1_500).step_by(7) {
+            let goal = depth as u64 * work(start);
+            let found = (depth..=1_500).find(|above| sums[*above] - sums[0] >= goal);
+            world.client.store.touched.take();
+            let deep = world.client.deep_for(1, depth as u32);
+            assert_eq!(deep, found.map(|_| Depth::For(0)), "{start}, {depth}");
+            let touched = world.client.store.touched.take();
+            if let Some(found) = found {
+                let key = [&b"level/"[..], &(found as u32).to_be_bytes()].concat();
+                assert!(touched.contains(&key), "{start}, {depth}");
+            }
+            most = most.max(touched.len());
+        }
+    }
+    assert!(
+        (GUESSES as usize + 1..=GUESSES as usize + 11).contains(&most),
+        "{most}"
+    );
+}
+
 #[test]
 fn a_fall_of_the_difficulty_costs_an_input_few_values() {
     for depth in [50, 200, 800] {
@@ -214,7 +257,7 @@ fn a_fall_of_the_difficulty_costs_an_input_few_values() {
         }
         // Two for the new block, and for up to two steps of the root the heights
         // that they pass and three or four where the work is reached.
-        assert!(most <= 12, "depth {depth}: {most}");
+        assert!(most <= 10, "depth {depth}: {most}");
     }
 }
 
@@ -248,5 +291,5 @@ fn a_root_far_behind_costs_an_input_few_values() {
     }
     assert_eq!(last, weights.len() as u32 - depth + 1);
     // The head, four heights that the root passes, and five or six above.
-    assert!(most <= 11, "{most}");
+    assert!(most <= 10, "{most}");
 }

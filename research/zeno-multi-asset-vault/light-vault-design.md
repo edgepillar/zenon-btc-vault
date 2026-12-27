@@ -87,6 +87,19 @@ chain goes through, and the root passes a few blocks in each input. Forty-eight
 blocks that let a branch of 624 lead take 5.3 million units, and eight steps of
 the root 1.5 million.
 
+Until 27 December 2026 one such case was left. A client to which nobody relays
+for weeks gets all the blocks at once, and its root then has to pass them. The
+client worked out where the missing work was reached as if all blocks had the
+tip's difficulty. With several changes of the difficulty on the way that was
+wrong, and it searched through all of them. With the blocks of five weeks from
+July 2021 on, four steps of the root read more than fifty values, and a `tick`
+of the vault below needed 2.86 million gas. No call fit an input any more, so
+the client would have stood still for good, with every deposit in it. Now each
+look goes by the work of the block that it looks at, and each step of the root
+starts where the last one ended. That takes nine values at most on mainnet's
+blocks, however far the root lies behind, and [the vault catches
+up](../../tests/light_vault_history.py) with no call above 1.7 million gas.
+
 - In SP1 an ordinary block, relayed by itself, takes 312,000 cycles and 466,000
   units with a depth of 576, in a state of 100,000 other values. Its input
   carries about 3.8 kB, most of it proofs. One input with 48 blocks takes 4.8
