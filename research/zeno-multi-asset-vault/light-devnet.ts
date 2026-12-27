@@ -42,6 +42,8 @@ const BLOCK_NOT_IN_CHAIN = "06"
 // How many blocks after the funding the depositor can take the bitcoin back, and how many the payout has for itself.
 const CSV_DELAY = 6
 const PAYOUT_BLOCKS = 2
+// The run's blocks have times right after regtest's genesis block. In minutes, a century.
+const AGE = 100 * 366 * 24 * 60
 // What a watcher from outside puts up with. The relayer here lets the client's clock stand for some Momentums.
 const LIMITS = { behind: 4, silent: 90, waiting: 90, storage: 16_384, room: 96 }
 // The storage of some 120 blocks and of the room for more, and the vaults' records.
@@ -205,7 +207,7 @@ async function lightVault(ctx: Ctx) {
     const other = await pay(2, "other-payment.json")
     const second = await pay(1, "second-payment.json")
     // Whoever signs the payout watches from the start, and lets nothing out before the authorization.
-    const releasing = runRelease("release.json", second.terms, PAYOUT_BLOCKS)
+    const releasing = runRelease("release.json", second.terms, PAYOUT_BLOCKS, AGE)
     // Settlement takes the call for the other deposit while nothing runs it and nobody shows the state.
     const domainGateway = await serviceContainer("gateway")
     const earlier = await newestBlock(ctx)

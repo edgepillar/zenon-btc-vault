@@ -13,7 +13,7 @@ them, and can hold the refund key in the same wallet.
   vault does not take the deposit;
 - `sign` adds the wallet's part to a payout that `light_release.py` has released. Each signer calls it twice: first for
   a nonce, and once everybody's is there for a signature. It signs nothing but that payout, and looks again whether the
-  payout still has the next blocks for itself;
+  payout still has the next blocks for itself, on a node that has seen one lately;
 - `send` sends the signed payout. The recipient gets the whole deposit, since a second transaction pays the fee, from
   any wallet. Sent again with a higher rate it replaces that one, and nobody has to sign again;
 - `back` takes the bitcoin back with the refund key.
@@ -38,6 +38,7 @@ import re
 
 from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require
 from vault_evidence import taproot
+from vault_evidence.light_release import AGE, silence
 from vault_evidence.spv_deposit import DUST
 
 # A wallet's first Taproot account: its place below the wallet's master key, and its public key.
@@ -163,19 +164,21 @@ def same(rpc, psbt, payout):
     return first is not None and first["txid"] == second["txid"]
 
 
-def check(rpc, payout, blocks):
+def check(rpc, payout, blocks, age=AGE):
     """Whether what `light_release.py` has said of the payment still holds."""
     held = rpc.call("gettxout", payout["txid"], payout["vout"], True)
     require(held is not None, "Something has spent the output, or waits in the mempool to do so")
-    tip = rpc.call("getblockheader", held["bestblock"])["height"]
+    newest = rpc.call("getblockheader", held["bestblock"])
+    tip, silent = newest["height"], silence(newest, age)
     require(tip - held["confirmations"] + 1 == payout["height"], "The payment lies in another block now. Ask again")
     left = payout["before"] - tip - 1
     require(left >= blocks, f"The payout has {max(left, 0)} blocks for itself, and it needs {blocks}")
+    require(silent is None, silent)
 
 
-def sign(wallet, payout, blocks, psbt=None):
+def sign(wallet, payout, blocks, psbt=None, age=AGE):
     rpc = wallet.rpc
-    check(rpc, payout, blocks)
+    check(rpc, payout, blocks, age)
     require(psbt is None or same(rpc, psbt, payout), "The PSBT holds another transaction than the payout")
     # The node adds the output that the payout spends. A wallet that joined later than the payment does not know it.
     psbt = psbt or rpc.call("utxoupdatepsbt", unsigned(rpc, payout))
@@ -284,6 +287,8 @@ def main():
     each["sign"].add_argument("--psbt", help="what the others have signed so far")
     each["sign"].add_argument("--blocks", type=int, required=True,
                               help="how many of the next blocks the payout has to have for itself")
+    each["sign"].add_argument("--age", type=int, default=AGE,
+                              help="for how many minutes the node may have seen no block")
     each["send"].add_argument("psbt", help="the payout with all signatures")
     each["back"].add_argument("txid", help="the payment")
     for name in ("join", "back"):
@@ -299,7 +304,7 @@ def main():
             "share": lambda: wallet.share(args.index),
             "join": lambda: join(wallet, args.index, args.keys, args.refund, args.csv_delay),
             "pay": lambda: pay(wallet, payment, args.feerate),
-            "sign": lambda: sign(wallet, payout, args.blocks, args.psbt),
+            "sign": lambda: sign(wallet, payout, args.blocks, args.psbt, args.age),
             "send": lambda: send(wallet, payout, args.psbt, args.feerate),
             "back": lambda: back(wallet, args.txid, args.csv_delay, args.feerate),
         }[args.command]()

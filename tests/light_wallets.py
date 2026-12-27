@@ -25,6 +25,8 @@ FEERATE = 5
 MATURE = 101
 # The blocks on top of a refund, and how many more its heavier branch has than the chain before.
 ABOVE, HEAVIER = 6, 6
+# The run's blocks have times right after regtest's genesis block, so that every run is alike. In minutes, a century.
+AGE = 100 * 366 * 24 * 60
 
 
 class Party:
@@ -126,7 +128,7 @@ def payout(rpc, file, blocks):
     """Lets both sign, sends the payout and mines it."""
     parties, given = [Party(name, rpc) for name in NAMES], ()
     for party in parties * 2:
-        signed = party.call("sign", file, "--blocks", blocks, *given)
+        signed = party.call("sign", file, "--blocks", blocks, "--age", AGE, *given)
         given = "--psbt", signed["psbt"]
     require(signed["complete"] and signed["signers"] == len(parties), "Expected the payout with all signatures")
     sent = parties[-1].call("send", file, signed["psbt"], "--feerate", FEERATE)

@@ -5,6 +5,7 @@ from dataclasses import replace
 import io
 import json
 import sys
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -27,8 +28,9 @@ HEIGHT = 100
 class Node:
     """A node at a height, with the payment in block 100 unless it is not `there`."""
 
-    def __init__(self, height, transaction=PAID, there=True, unspent=True):
+    def __init__(self, height, transaction=PAID, there=True, unspent=True, minutes=10):
         self.height, self.transaction, self.there, self.left, self.low = height, transaction, there, unspent, 0
+        self.minutes = minutes
         self.rpc = SimpleNamespace(call=lambda method, script: {"address": f"address of {script}"})
 
     def find(self, txids):
@@ -37,6 +39,9 @@ class Node:
 
     def waiting(self, txid):
         return None
+
+    def newest(self):
+        return {"height": self.height, "time": int(time.time()) - 60 * self.minutes}
 
     def unspent(self, txid, vout):
         assert (txid, vout) == (FUNDING_TX, 0)
@@ -68,6 +73,19 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(reason, found.reason)
         # No authorization that comes so late can help any more.
         self.assertEqual(step(Node(104), None).step, "late")
+
+    def test_waits_while_the_node_may_have_lost_its_network(self):
+        # A refund may fit the network's next block although the node still counts four blocks before one.
+        self.assertEqual(step(Node(101, minutes=179)).step, "release")
+        # A miner's clock can be ahead.
+        self.assertEqual(step(Node(101, minutes=-90)).step, "release")
+        for minutes in (181, 9_000):
+            found = step(Node(101, minutes=minutes))
+            self.assertEqual(found.step, "wait")
+            self.assertIn(f"no block for {minutes} minutes", found.reason)
+        # What such a node has seen still counts.
+        self.assertEqual(step(Node(104, minutes=9_000)).step, "late")
+        self.assertEqual(step(Node(101, unspent=False, minutes=9_000)).step, "over")
 
     def test_refuses_what_the_parties_have_not_agreed_on(self):
         wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])

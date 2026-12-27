@@ -47,6 +47,9 @@ export interface LightReleaseConfig extends PlaceConfig {
   }
   // How many blocks the payout has to have for itself. It should confirm within them even while fees are high.
   blocks: number
+  // For how many minutes the node may have seen no block, 180 by default. One that has lost its network counts too many
+  // blocks left.
+  age?: number
   // The height from which the node looks for the payment.
   from?: number
   intervalMs: number
@@ -77,7 +80,7 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkPlace(config, fail)
   checkNode(config.bitcoin, fail)
-  const { vault: { codeHash, rules }, deposit, blocks } = config
+  const { vault: { codeHash, rules }, deposit, blocks, age } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
   if (rules !== undefined && !(isInteger(rules.depth, 1) && isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff)) {
     fail("needs the depth of a payment and the CSV delay as the module has them")
@@ -91,6 +94,7 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
     fail("needs the payout's recipient, both keys and the payment's txid")
   }
   if (!isInteger(blocks, 1)) fail("needs how many blocks the payout has to have for itself")
+  if (age !== undefined && !isInteger(age, 1)) fail("needs for how many minutes the node may see no block, or no such limit")
   if (config.from !== undefined && !isInteger(config.from, 0)) fail("needs the height from which to look as a whole number")
   if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
   return config
@@ -120,6 +124,7 @@ async function main(configPath: string): Promise<void> {
       "vault_evidence.light_release", "--rpc-port", String(rpcPort), "--cookie", cookie,
     ], JSON.stringify({
       record, terms, txid, blocks: config.blocks, from: config.from ?? 0, ...(rules === undefined ? {} : { rules }),
+      ...(config.age === undefined ? {} : { age: config.age }),
     })),
     // It calls nothing.
     pays: () => false,

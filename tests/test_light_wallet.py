@@ -1,6 +1,7 @@
 """Checks which keys a wallet takes for a deposit's output, and which payouts it signs."""
 
 from decimal import Decimal
+import time
 from types import SimpleNamespace
 import unittest
 
@@ -59,8 +60,9 @@ class KeyTests(unittest.TestCase):
 
 class PayoutTests(unittest.TestCase):
     def test_looks_again_whether_the_payout_has_the_next_blocks(self):
-        def at(tip, height=100):
-            return node(gettxout={"bestblock": "bb", "confirmations": tip - height + 1}, getblockheader={"height": tip})
+        def at(tip, height=100, minutes=10):
+            return node(gettxout={"bestblock": "bb", "confirmations": tip - height + 1},
+                        getblockheader={"height": tip, "time": int(time.time()) - 60 * minutes})
 
         # The next block is 104, and 104 and 105 are left.
         check(at(103), PAYOUT, 2)
@@ -72,6 +74,9 @@ class PayoutTests(unittest.TestCase):
                 check(at(103, height), PAYOUT, 2)
         with self.assertRaisesRegex(RegtestError, "has spent the output"):
             check(node(gettxout=None), PAYOUT, 2)
+        # The network may be further on than a node that has lost it.
+        with self.assertRaisesRegex(RegtestError, "no block for 181 minutes"):
+            check(at(103, minutes=181), PAYOUT, 2)
 
     def test_tells_the_payout_from_any_other_transaction(self):
         made = {}
