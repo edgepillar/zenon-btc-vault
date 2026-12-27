@@ -351,9 +351,9 @@ class Relayer(Program):
         # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
         # after one.
         self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_400_000]), 0
-        # When the process started, how many pieces have failed since it did not know what the one before had sent, and of
-        # how many failures it has never heard, since the executor was down for too long. What it sent after such a piece
-        # fails as well, and that is what it hears of first.
+        # When the process started, how many pieces have failed since it did not know what the one before had sent, and
+        # of how many failures it has never heard, since the executor was down for too long. What it sent after such a
+        # piece fails as well, and that is what it hears of first.
         self.began, self.blind, self.unheard = 0, 0, 0
 
     @property
