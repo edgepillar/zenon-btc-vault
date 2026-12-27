@@ -481,8 +481,8 @@ it, and it never leaves the machine. A
 Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
 and once with a third signer who never signs. In the
 [devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets
-share the keys of two deposits this way. They sign the payout of one, and the
-depositor's wallet takes the bitcoin of the other back, for which the vault pays
+share the keys of three deposits this way. They sign the payout of one, and the
+depositor's wallet takes the bitcoin of another back, for which the vault pays
 the deposit back.
 
 ## Watching from outside
