@@ -351,8 +351,10 @@ class Relayer(Program):
         # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
         # after one.
         self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_400_000]), 0
-        # When the process started, and how many pieces have failed since it did not know what the one before had sent.
-        self.began, self.blind = 0, 0
+        # When the process started, how many pieces have failed since it did not know what the one before had sent, and of
+        # how many failures it has never heard, since the executor was down for too long. What it sent after such a piece
+        # fails as well, and that is what it hears of first.
+        self.began, self.blind, self.unheard = 0, 0, 0
 
     @property
     def options(self):
@@ -407,6 +409,7 @@ class Relayer(Program):
             if made > world.edge:
                 if world.now < made + world.late + RECEIPT:
                     break
+                self.unheard += end["status"] != "SUCCESS"
                 end = {**end, "status": None}
             elif end["status"] != "SUCCESS":
                 self.given.clear()
@@ -855,7 +858,7 @@ def main():
         alerts = world.relayer.alerts
         assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused"}, alerts
         assert alerts["unsettled"] <= world.outages + world.relayer.starts, alerts
-        assert alerts["refused"] <= world.relayer.blind, alerts
+        assert alerts["refused"] <= world.relayer.blind + world.relayer.unheard, alerts
         assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
