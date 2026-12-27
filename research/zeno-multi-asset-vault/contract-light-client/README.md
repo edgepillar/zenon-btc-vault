@@ -434,15 +434,17 @@ and needs none:
     "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222",
     "txid": "3333333333333333333333333333333333333333333333333333333333333333"
   },
-  "blocks": 144, "from": 979000, "intervalMs": 60000
+  "blocks": 144, "age": 180, "from": 979000, "intervalMs": 60000
 }
 ```
 
 `blocks` says how many of the coming blocks the payout has to have for itself,
 here a day of them. With fewer left the program ends with status 1, and the
-depositor takes the bitcoin back. The answer holds for the moment, so sign and
-send at once, or ask again. A payout that waits for its block after the CSV
-delay can still lose to a refund, so raise its fee in time.
+depositor takes the bitcoin back. A node that has lost its network would count
+too many blocks left. So no payout goes out once the node has seen no block for
+`age` minutes. The answer holds for the moment, so sign and send at once, or ask
+again. A payout that waits for its block after the CSV delay can still lose to a
+refund, so raise its fee in time.
 [`light_release.py`](../../../vault_evidence/light_release.py) decides.
 
 ## Sharing the release's key
@@ -496,8 +498,9 @@ be locked between the two rounds of a signature.
    wallet sign payout.json --blocks 144 --psbt "$psbt"
    ```
 
-   `sign` takes no other transaction than that payout, and none that comes too
-   late. The nonces of the first round lie in the node's memory. If a node
+   `sign` takes no other transaction than that payout, none that comes too late,
+   and none while the signer's node has seen no block for three hours, or for
+   the minutes that `--age` allows. The nonces of the first round lie in the node's memory. If a node
    restarts before the second one, start again without a PSBT.
 5. Anybody with a confirmed coin sends the payout with `wallet send payout.json
    "$psbt" --feerate 5`. The recipient gets the whole deposit, and a second

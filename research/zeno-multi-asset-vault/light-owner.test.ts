@@ -101,7 +101,8 @@ test("a release names what the parties have agreed on, and needs no key", () => 
   }
   assert.deepEqual(parseReleaseConfig(JSON.stringify(config)), config)
   for (const change of [
-    { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { from: -1 }, { intervalMs: 0 },
+    { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { age: 0 },
+    { from: -1 }, { intervalMs: 0 },
     ...[{ codeHash: "01" }, { rules: { depth: 0, csvDelay: 1_008 } }, { rules: { depth: 144, csvDelay: 65_536 } }]
       .map((part) => ({ vault: { ...config.vault, ...part } })),
     ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { recipient: "42" }, { txid: undefined }]

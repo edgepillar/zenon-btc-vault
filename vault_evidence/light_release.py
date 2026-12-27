@@ -10,7 +10,8 @@ node. The vault's client may follow another chain than that node, and then the n
 
 - `release`: the payout may be signed and sent now. The caller learns the output, the recipient, and `before`, the
   height of the first block that can hold a refund instead;
-- `wait`: with the reason;
+- `wait`: with the reason. A node that has seen no block for hours may have lost its network and may count too many
+  blocks left, so nothing goes out on its word;
 - `refused`: the payment or the vault's record is not what the parties have agreed on;
 - `late`: fewer than `blocks` blocks are left in which only the payout fits. The depositor takes the bitcoin back;
 - `over`: something has spent the output, or is about to, or the vault has paid the deposit back.
@@ -25,10 +26,15 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import sys
+import time
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.light_owner import CSV_DELAY, FUNDING, REFUNDED, REGISTERED, Node, Vault, agreed, missing_payment
 from vault_evidence.spv_owner import Wait, hash_of, known
+
+
+# For how many minutes a node may have seen no block. By chance three hours pass without one once in years.
+AGE = 180
 
 
 @dataclass(frozen=True)
@@ -39,10 +45,19 @@ class Step:
     before: int | None = None
 
 
-def decide(record, node, terms, txid, depth, blocks):
+def silence(newest, age):
+    """Why no payout may go out on the word of a node whose newest block has this header, as Core shows it, or None.
+    The network may be further on, and then the payout has fewer blocks left than the node knows."""
+    minutes = int(time.time() - newest["time"]) // 60
+    return None if minutes < age else (f"The node has seen no block for {minutes} minutes, so it may have lost its "
+                                          "network. See whether it has peers")
+
+
+def decide(record, node, terms, txid, depth, blocks, age=AGE):
     """Whether the payout may go out. `record` is the vault's record for the output, `txid` the payment's in the
     contract's byte order, and `depth` the depth that the module asks of the payment's block. `blocks` is how many of
-    the coming blocks have to be left to the payout alone."""
+    the coming blocks have to be left to the payout alone, and `age` for how many minutes the node may have seen no
+    block."""
     if record is not None and record.state == REFUNDED:
         return Step("over", "The vault has paid the deposit back")
     try:
@@ -71,6 +86,9 @@ def decide(record, node, terms, txid, depth, blocks):
             return Step("refused", "The vault's record differs from what the parties have agreed on")
         if record.state == REGISTERED:
             raise Wait("The depositor has not authorized the payout")
+        silent = silence(node.newest(), age)
+        if silent is not None:
+            raise Wait(silent)
         return Step("release", f"The payout is authorized, and only it fits the next {left} blocks", before)
     except Wait as wait:
         return Step("wait", str(wait))
@@ -92,12 +110,13 @@ def main():
     asked = json.load(sys.stdin)
     rules = asked.get("rules", {})
     terms, txid = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY)), hash_of(asked["txid"])[::-1]
-    depth, blocks = rules.get("depth", FUNDING.depth), asked["blocks"]
+    depth, blocks, age = rules.get("depth", FUNDING.depth), asked["blocks"], asked.get("age", AGE)
     require(blocks > 0 and depth + blocks < terms.csv_delay, "The CSV delay leaves no time for such a payout")
+    require(age > 0, "Expected for how many minutes the node may have seen no block")
     try:
         node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0))
         record = known(asked["record"], lambda value: Vault.read(bytes.fromhex(value)))
-        step = decide(record, node, terms, txid, depth, blocks)
+        step = decide(record, node, terms, txid, depth, blocks, age)
         found = None if step.step != "release" else payout(node.rpc, terms, txid, step.before - terms.csv_delay)
         answer = {"step": step.step, "reason": step.reason, "method": None, "evidence": None, "wakeAt": None,
                   "before": step.before, "payout": found}

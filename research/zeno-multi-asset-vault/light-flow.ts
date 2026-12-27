@@ -279,11 +279,11 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
   })
   // The release's program has a node and no key.
-  const runRelease = async (name: string, deposit: Omit<LightReleaseConfig["deposit"], "owner">, blocks: number) =>
+  const runRelease = async (name: string, deposit: Omit<LightReleaseConfig["deposit"], "owner">, blocks: number, age?: number) =>
     await runOwner("release", name, {
       zenon: common.zenon, vault: { ...common.vault, codeHash, ...ruled(rules?.release) }, network: "devnet", repository: repo,
       bitcoin: owner.bitcoin, from: owner.from ?? 0, intervalMs: owner.intervalMs,
-      deposit: { ...deposit, owner: user.address.toString() }, blocks,
+      deposit: { ...deposit, owner: user.address.toString() }, blocks, ...(age === undefined ? {} : { age }),
     })
 
   // How the vault stands for somebody outside who has a node and no key.

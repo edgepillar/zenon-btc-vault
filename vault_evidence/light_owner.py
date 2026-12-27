@@ -285,6 +285,10 @@ class Node:
     def hash(self, height):
         return bytes.fromhex(self.rpc.call("getblockhash", height))[::-1]
 
+    def newest(self):
+        """The header of its newest block, as Core shows it."""
+        return self.rpc.call("getblockheader", self.hash(self.height)[::-1].hex())
+
     def find(self, txids, spends=None):
         """The one of these transactions that the chain holds, by its txid, the height of its block, the transaction,
         and the block's coinbase without its witness, or None. `spends` is the output that each of them spends."""

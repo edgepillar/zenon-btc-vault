@@ -33,12 +33,13 @@ class Signer:
             "asset": core.ZNN.hex(), "amount": 700_000_000, "sats": core.VAULT_SATS,
             "recipient": core.RECIPIENT.hex(), "refundKey": refund_key, "cooperativeKey": cooperative_key}
 
-    def decides(self, expected, txid, state, blocks=2):
+    def decides(self, expected, txid, state, blocks=2, age=light_wallets.AGE):
         kept = None if state is None else record(agreed(self.terms, core.CSV_DELAY), state).hex()
         answer = json.loads(subprocess.run(
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
-            input=json.dumps({"record": kept, "terms": self.terms, "txid": txid, "blocks": blocks})).stdout)
+            input=json.dumps({"record": kept, "terms": self.terms, "txid": txid, "blocks": blocks,
+                              "age": age})).stdout)
         require(answer["step"] == expected, f"Expected {expected}, not {answer['step']}: {answer['reason']}")
         return answer
 
@@ -53,6 +54,9 @@ def run(rpc, files):
 
     signer, paid = pay(0)
     signer.decides("release", paid["fundingTxidRpc"], AUTHORIZED)
+    # The chain's newest block is years old, so the node seems to have lost its network.
+    require("no block for" in signer.decides("wait", paid["fundingTxidRpc"], AUTHORIZED, age=180)["reason"],
+            "Expected the decision to wait for a node with a new block")
     back = light_wallets.back(rpc, paid["fundingTxidRpc"])
     signer.decides("over", paid["fundingTxidRpc"], AUTHORIZED)
     fork = light_wallets.fork(rpc, back["refundTxidRpc"], back["refundHeight"])
