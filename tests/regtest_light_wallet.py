@@ -142,7 +142,9 @@ def first(rpc, miner, deposit, restart):
         deposit.sign(operator, other, fails="another transaction than the payout")
         operator.call("send", deposit.file, other, "--feerate", 2, fails="another transaction than the payout")
 
+    operator.call("send", deposit.file, whole["psbt"], "--feerate", 0.01, fails="The node refuses the payout: ")
     slow = operator.call("send", deposit.file, whole["psbt"], "--feerate", 2)
+    operator.call("send", deposit.file, whole["psbt"], "--feerate", 2, fails="waits for a block with the fee of")
     fast = operator.call("send", deposit.file, whole["psbt"], "--feerate", 20)
     require(slow["txid"] == fast["txid"] and slow["feeTxid"] != fast["feeTxid"] and fast["fee"] == 10 * slow["fee"],
             "Expected the same payout with a higher fee")
