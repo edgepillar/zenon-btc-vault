@@ -13,13 +13,14 @@ import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
-  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
   IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, relay, release, send, stageChunked, track, user, verified, type Ctx,
   type Tracked,
 } from "./lib.js"
 import type { LightDepositConfig } from "./light-deposit.js"
+import { openLink } from "./light-link.js"
 import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
 import type { LightRefundConfig } from "./light-refund.js"
 import type { LightReleaseConfig, ReleaseRules } from "./light-release.js"
@@ -202,14 +203,16 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
     passwordFile: await file("password", password),
   }
+  // The programs reach the node by WebSocket, as the vault's page shows it, and over links that a run can cut.
+  const links = { relayer: await openLink(NODE_WS_URL), owner: await openLink(NODE_WS_URL) }
   const common = {
-    zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+    zenon: { node: links.owner.url, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
     vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
   }
   const ruled = <Rules>(chosen: Rules | undefined) => chosen === undefined ? {} : { rules: chosen }
   const { gasPerDay, ...watched } = watch
   const config = await file("relayer.json", JSON.stringify({
-    ...common, vault: { ...common.vault, ...ruled(rules?.relayer) },
+    ...common, zenon: { ...common.zenon, node: links.relayer.url }, vault: { ...common.vault, ...ruled(rules?.relayer) },
     key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...watched,
     budget: { gasPerDay, state: join(files, "budget.json") },
     alert: ["sh", "-c", 'cat >> "$1"', "sh", raised],
@@ -349,7 +352,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   return {
     contract, chainId, call, open, peek, head, roomFor, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack,
-    receipt,
+    receipt, links,
   }
 }
 
