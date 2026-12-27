@@ -47,7 +47,10 @@ async function main(configPath: string): Promise<void> {
     submit: async (step) => {
       const evidence = Buffer.from(step.evidence ?? "", "hex")
       const args = step.step === "coinbase" ? [...outpoint, BigInt(step.at ?? 0), evidence] : [...outpoint, evidence]
-      await client.call(step.method ?? "", args, evidence.length, (record) => console.log("LIGHT_REFUND_CALL", JSON.stringify(record)))
+      await client.call(step.method ?? "", args, evidence.length, (record) => {
+        io.own.made(record)
+        console.log("LIGHT_REFUND_CALL", JSON.stringify(record))
+      })
     },
     log: ({ step, reason }) => console.log("LIGHT_REFUND_STEP", JSON.stringify({ step, reason })),
   }, config.intervalMs)

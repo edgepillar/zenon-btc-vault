@@ -2,8 +2,10 @@
 // without a devnet or Bitcoin Core.
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
+import { awaited } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
-import { ONE_SEND_EVIDENCE, RevertedCall, type DomainView } from "./spv-relayer.js"
+import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
 const state = (momentum: number, revision = "1"): OwnerState => ({
   vault: { checkpoint: 48, checkpointHash: null, bestHash: null, bestWork: null, momentum: String(momentum), firstCheckpoint: 0 },
@@ -15,7 +17,7 @@ const step = (name: string, more: Partial<OwnerStep> = {}): OwnerStep => ({
 
 // Plays the rounds of one run. A round gives what the program reads, what it
 // decides, and the error of its call, if it fails.
-async function play(rounds: { state?: OwnerState; domain?: DomainView; step?: OwnerStep; fails?: Error }[]) {
+async function play(rounds: { state?: OwnerState; domain?: DomainView; step?: OwnerStep; lacks?: string; fails?: Error }[]) {
   const events: string[] = []
   let round = -1
   const last = await follow({
@@ -27,6 +29,7 @@ async function play(rounds: { state?: OwnerState; domain?: DomainView; step?: Ow
     },
     decide: async () => rounds[round].step ?? step("delivered"),
     pays: ({ step: name }) => name === "register",
+    lacks: async () => rounds[round].lacks,
     submit: async ({ method }) => {
       events.push(`call ${method}`)
       const { fails } = rounds[round]
@@ -66,6 +69,18 @@ test("waits while Settlement does not take its call", async () => {
   ])
 })
 
+test("makes no call from a state that may lack its last one", async () => {
+  const lacks = "the last call is not there"
+  assert.deepEqual(await play([
+    { state: state(300), step: step("register"), fails: new Error("the gateway is down") }, {},
+    { state: state(300), step: step("register"), lacks }, { state: state(300), step: step("register"), lacks },
+    { state: state(310, "2"), step: step("authorize") }, { state: state(312) },
+  ]), [
+    "register: register it", "call register", "failed: the gateway is down", "sleep 5", "sleep 5",
+    "wait: the last call is not there", "sleep 5", "sleep 5", "authorize: authorize it", "call authorize", "delivered: delivered it",
+  ])
+})
+
 test("goes on after a failed round, and sends a refused call again only once something has changed", async () => {
   const reverted = new RevertedCall("approve", "REVERT", 31, 500_000)
   assert.deepEqual(await play([
@@ -77,5 +92,35 @@ test("goes on after a failed round, and sends a refused call again only once som
     "approve: approve it", "call approve", "failed: approve ended with REVERT, abort code 31", "sleep 5", "sleep 5",
     "approve: approve it", "call approve", "failed: the node is down", "sleep 5",
     "approve: approve it", "call approve", "delivered: delivered it",
+  ])
+})
+
+test("waits for a call that is out while nobody answers, but not after a check that failed", async () => {
+  const down = new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 127.0.0.1:35999") })
+  // Polls that end one after the other, and then with the last one again.
+  const polled = (...ends: (Error | string | undefined)[]) => async () => {
+    const end = ends.length > 1 ? ends.shift() : ends[0]
+    if (end instanceof Error) throw end
+    return end
+  }
+  const quick = { timeoutMs: 60, pollMs: 1 }
+  const early = [new NotFoundError("no receipt", -32004), new StaleAnswerError("receipt", "a batch behind")]
+  assert.equal(await awaited("it", polled(down, undefined, ...early, down, "there"), quick), "there")
+  await assert.rejects(awaited("it", polled(undefined), quick), /^Error: Timed out waiting for it$/)
+  await assert.rejects(awaited("it", polled(undefined, down), quick), /for it: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:35999$/)
+  // A host that stays silent ends it before the time is over, but not one that answers in between.
+  const patient = { timeoutMs: Number.POSITIVE_INFINITY, silentMs: 40, pollMs: 1 }
+  await assert.rejects(awaited("it", polled(down), patient), /for it: fetch failed/)
+  assert.equal(await awaited("it", polled(...Array(60).fill([down, undefined]).flat(), "there"), patient), "there")
+  await assert.rejects(awaited("it", polled(new GatewayVerificationError("read", "receipt root"), "there"), quick), /receipt root failed/)
+})
+
+test("tells an error with its cause", () => {
+  const both = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" })
+  assert.deepEqual([
+    new Error("no quota"), new TypeError("fetch failed", { cause: new Error("other side closed") }),
+    new TypeError("fetch failed", { cause: both }), new Error("it is down: no", { cause: new Error("down") }), "a word",
+  ].map(reasonOf), [
+    "no quota", "fetch failed: other side closed", "fetch failed: ECONNREFUSED", "it is down: no", "a word",
   ])
 })

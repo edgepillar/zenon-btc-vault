@@ -7,19 +7,23 @@ import { readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import {
-  GatewayClient, interfaceEncoderFor, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface, StaleAnswerError,
-  zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
+  GatewayClient, GatewayVerificationError, interfaceEncoderFor, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface,
+  StaleAnswerError, zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import {
-  Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair, type SettlementDomainInfo,
-  type SettlementPauseState, type TokenStandard,
+  Hash, KeyFile, settlement, SETTLEMENT_ADDRESS, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  type SettlementDomainInfo, type SettlementPauseState, type TokenStandard,
 } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher, type AccountNode } from "./spv-account.js"
-import { RevertedCall, type DomainView } from "./spv-relayer.js"
+import { reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
 export const run = promisify(execFile)
 export const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// For how long a node may not answer while Settlement takes a call.
+export const SILENT_MS = 60_000
+// Among how many of the account's last blocks its newest call is looked for.
+const RECENT_BLOCKS = 50
 // How often a read is tried while the gateway and the node are a batch
 // apart, which passes.
 const READ_ATTEMPTS = 5
@@ -83,7 +87,7 @@ export interface CallRecord {
 export const isInteger = (value: unknown, least: number): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= least
 export const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0
-export const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+export const message = reasonOf
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 // Where a program finds the vault, and what decides its steps.
@@ -97,6 +101,9 @@ export interface PlaceConfig {
 export function checkPlace({ zenon, vault, repository }: PlaceConfig, fail: (message: string) => never): void {
   if (!zenon || !isText(zenon.node) || !isText(zenon.gateway)) fail("needs the Zenon node and gateway URLs")
   if (zenon.executor !== undefined && !isText(zenon.executor)) fail("needs the URL of the gateway beside its own executor")
+  if (![zenon.gateway, zenon.executor ?? zenon.gateway].every((url) => /^https?:/i.test(url))) {
+    fail("needs a gateway's URL with http or https, since a WebSocket to one never opens again once it has closed")
+  }
   if (!isInteger(zenon.chainId, 1) || !isInteger(zenon.domainId, 0)) fail("needs a chain ID and a domain ID")
   if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
     fail("needs the vault's contract ID in hex and its interface file")
@@ -203,6 +210,33 @@ export async function retried<T>(read: () => Promise<T>): Promise<T> {
       if (attempt === READ_ATTEMPTS || !passes(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, POLL_MS))
     }
+  }
+}
+
+// Tries `poll` again until it gives a value, or throws after a while. It is for
+// a call that is already out: a node or a gateway that does not answer says
+// nothing about it, so that ends the wait only after `silentMs`. A check that
+// fails ends it at once.
+export async function awaited<T>(
+  what: string, poll: () => Promise<T | undefined>, options: { timeoutMs?: number; silentMs?: number; pollMs?: number } = {},
+): Promise<T> {
+  const { timeoutMs = RECEIPT_TIMEOUT_MS, silentMs = timeoutMs, pollMs = POLL_MS } = options
+  const start = Date.now()
+  let silent: { since: number; error: unknown } | undefined
+  for (;;) {
+    try {
+      const value = await poll()
+      if (value !== undefined) return value
+      silent = undefined
+    } catch (error) {
+      if (error instanceof GatewayVerificationError && !passes(error)) throw error
+      silent = { since: silent?.since ?? Date.now(), error }
+    }
+    const now = Date.now()
+    if (now - start >= timeoutMs || silent !== undefined && now - silent.since >= silentMs) {
+      throw new Error(`Timed out waiting for ${what}${silent === undefined ? "" : `: ${message(silent.error)}`}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
   }
 }
 
@@ -416,6 +450,21 @@ export class VaultClient {
     }
   }
 
+  // The account's newest call to Settlement, if one of its last blocks is one,
+  // and whether Settlement has received it. A block that no Momentum holds yet
+  // lands first.
+  async newest(): Promise<{ hash: string; received: boolean } | undefined> {
+    const { key, publisher } = this.caller
+    const { ledger } = this.zenon
+    await publisher.finish()
+    // The node lists the newest block first.
+    const { list } = await ledger.getAccountBlocksByPage(key.address, 0, RECENT_BLOCKS)
+    const call = list.find(({ toAddress }) => toAddress.toString() === SETTLEMENT_ADDRESS.toString())
+    if (call === undefined) return undefined
+    const receive = call.pairedAccountBlock && await ledger.getAccountBlockByHash(call.pairedAccountBlock.hash)
+    return { hash: call.hash.toString(), received: Boolean(receive?.confirmationDetail) }
+  }
+
   // Publishes a block of the program's account and returns its hash once a
   // Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
@@ -483,12 +532,12 @@ export class VaultClient {
     const { ledger } = this.zenon
     const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
     const hash = await this.publishCall(data, attached)
-    const receive = await this.settle(`the receive of ${hash}`, async () =>
-      (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined)
-    const confirmed = await this.settle(`the confirmation of ${receive.hash}`, async () => {
+    const receive = await awaited(`the receive of ${hash}`, async () =>
+      (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined, { silentMs: SILENT_MS })
+    const confirmed = await awaited(`the confirmation of ${receive.hash}`, async () => {
       const block = await ledger.getAccountBlockByHash(receive.hash)
       return block?.confirmationDetail ? block : undefined
-    })
+    }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const accepted = Buffer.from(confirmed.data)
     if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
@@ -517,7 +566,7 @@ export class VaultClient {
   // Otherwise the client checks the receipt against the batch that Settlement
   // holds, and says so once it holds one.
   private async receipt(hash: Hash): Promise<ReceiptResult> {
-    return await this.settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
+    return await awaited(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
       const own = this.beside
         ? await this.source("pending").then(({ gateway }) => gateway.getReceipt(hash.toString())).catch(() => undefined)
         : undefined

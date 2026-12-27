@@ -72,6 +72,10 @@ export interface OwnerIO<State extends Followed, Step extends OwnerStep> {
   decide(state: State): Promise<Step>
   // Whether the step's call carries a deposit.
   pays(step: Step): boolean
+  // Why the state that `read` returned last may lack a call that the program
+  // or a run before it has made already. A step from such a state could make
+  // that call again.
+  lacks?(): Promise<string | undefined>
   // Throws a RevertedCall for a call that the vault reverted.
   submit(step: Step): Promise<void>
   // Resolves once the Momentum reaches `at`, if there is one, or after `ms`.
@@ -125,6 +129,11 @@ export async function follow<State extends Followed, Step extends OwnerStep>(
       }
       if (refused !== undefined && refused.method === step.method && same(refused.state, state)) {
         await io.wait(intervalMs)
+        continue
+      }
+      const lacking = await io.lacks?.()
+      if (lacking !== undefined) {
+        await wait("wait", lacking)
         continue
       }
       io.log(step)

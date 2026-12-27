@@ -4,7 +4,8 @@ The contract runs in an executor, where no call gets more than 2 million gas. `v
 from a node that lags now and then, and from a proven state that can lie some minutes behind. The loop around it is the
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
-deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. The forger may be paid
+deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. Where the state lies
+behind, the domain's executor is down now and then, and Settlement alone takes the calls. The forger may be paid
 only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
 the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
 with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
@@ -17,6 +18,7 @@ The deposit and the owner's refund go out from the loop of the owner's programs,
 """
 
 import argparse
+from bisect import bisect_right
 from collections import Counter, deque
 from contextlib import redirect_stdout
 from io import StringIO
@@ -42,11 +44,11 @@ DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
 BLOCK = 60
 INPUT_GAS = 2_000_000
-# After so many Momentums beside the state's delay a block that the client does not show counts as not sent.
-LOST = 60
-# The contract's errors for evidence from another chain, for headers on a block that it does not know, for a block that
-# is not deep enough, for a vault that has paid, and for a piece of a coinbase that does not go on from the last one.
-BITCOIN, UNKNOWN_PARENT, TOO_EARLY, CLOSED, MISSING_PIECE = 1, 2, 7, 13, 14
+# After so many Momentums without a receipt a program gives up on it.
+RECEIPT = 60
+# The contract's errors for evidence from another chain, for headers on a block that it does not know, and for a block
+# that is not deep enough.
+BITCOIN, UNKNOWN_PARENT, TOO_EARLY = 1, 2, 7
 
 
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client/fixture.txt"
@@ -102,12 +104,18 @@ class Shown:
 
     def __init__(self, vault, late):
         self.vault, self.late, self.waiting = vault, late, deque()
+        # Since when the domain's executor is down. Settlement goes on to take calls.
+        self.down = None
+
+    def edge(self, now):
+        """The Momentum up to which the state holds the calls."""
+        return (now if self.down is None else self.down) - self.late
 
     def call(self, momentum, *call):
         self.waiting.append((momentum, call))
 
     def leaf(self, key, now):
-        while self.waiting and self.waiting[0][0] <= now - self.late:
+        while self.waiting and self.waiting[0][0] <= self.edge(now):
             self.vault.momentum, (sender, method, arguments, proof, more) = self.waiting.popleft()
             self.vault.call(sender, method, arguments, proof, **more)
         return self.vault.leaf(key)
@@ -120,16 +128,42 @@ class Domain:
     def __init__(self, vault, late):
         self.vault, self.late, self.story = vault(), late, []
         self.shown = Shown(vault(), late) if late else None
+        # The Momentum of each call that Settlement has taken, and each account's last one, counted from 1.
+        self.taken, self.newest = [], {}
+        # Whether the domain's executor is down.
+        self.outage = 0
 
     @property
     def now(self):
         return self.vault.momentum
+
+    def stop(self):
+        """The domain's executor goes down. Settlement goes on to take calls, but nobody sees what became of them until
+        it is back."""
+        self.shown.down, self.outage = self.now, 1
+        self.note("the executor is down")
+
+    def resume(self):
+        self.shown.down, self.outage = None, 0
+        self.note("the executor is back")
+
+    @property
+    def edge(self):
+        """The Momentum up to which the proven state holds the calls."""
+        return self.now if self.shown is None else self.shown.edge(self.now)
+
+    @property
+    def inputs(self):
+        """How many calls the proven state holds."""
+        return bisect_right(self.taken, self.edge)
 
     def note(self, text):
         self.story.append(f"{self.now}: {text}")
 
     def call(self, sender, method, arguments=b"", proof=None, **more):
         receipt = self.vault.call(sender, method, arguments, proof, **more)
+        self.taken.append(self.now)
+        self.newest[sender] = len(self.taken)
         if self.shown is not None:
             self.shown.call(self.now, sender, method, arguments, proof, more)
         self.note(f"{method} {receipt['status']} {receipt['abortCode']} with {receipt['gasUsed']} gas")
@@ -244,7 +278,13 @@ class Owner(Program):
         if op == "open":
             yield 2
             closed = {"closed": world.closed and {**world.closed, "short": False}}
-            return {"momentum": world.now, "head": self.proven(HEAD.hex()), "record": self.proven(self.key), **closed}
+            return {"momentum": world.now, "inputs": world.inputs, "head": self.proven(HEAD.hex()),
+                    "record": self.proven(self.key), **closed}
+        if op == "newest":
+            made = world.newest.get(OWNER)
+            return made and {"hash": str(made), "received": True}
+        if op == "received":
+            return len(world.taken)
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -273,21 +313,24 @@ class Owner(Program):
         else:
             arguments = txid + (step["at"].to_bytes(4, "big") if step["method"] == "coinbase" else b"")
         proof = None if step["evidence"] is None else bytes.fromhex(step["evidence"])
-        receipt = world.call(OWNER, step["method"], arguments, proof, **more)
+        receipt, made = world.call(OWNER, step["method"], arguments, proof, **more), world.now
+        number = world.newest[OWNER]
         self.calls.append((step["method"], receipt["status"], receipt["abortCode"]))
         if receipt["status"] != "SUCCESS":
             # The state that it has read lies behind. The client follows another chain now, or its root has passed the
-            # proven block on the way, or a process that has been killed has already made the call.
-            again = (CLOSED, MISSING_PIECE) if self.starts > 1 else ()
+            # proven block on the way. A process that has been killed may have made a call, which none makes again.
             moved = world.vault.client().root.height != self.root
             assert world.late or moved and receipt["abortCode"] == BITCOIN, receipt
-            assert receipt["abortCode"] in (BITCOIN, TOO_EARLY, *again), receipt
+            assert receipt["abortCode"] in (BITCOIN, TOO_EARLY), receipt
         elif step["method"] == "refund":
             assert len(receipt["outbox"]) == 1, receipt
             self.paid = True
-        # The program goes on once the proven state holds the call.
-        yield MOMENTUM * world.late
-        return {key: receipt[key] for key in ("status", "abortCode", "gasUsed")}
+        # The program goes on once the proven state holds the call, or once it has waited for that too long.
+        while world.edge < made:
+            if world.now >= made + world.late + RECEIPT:
+                raise RegtestError("Timed out waiting for the receipt")
+            yield MOMENTUM
+        return {"input": number, **{key: receipt[key] for key in ("status", "abortCode", "gasUsed")}}
 
 
 class Relayer(Program):
@@ -308,15 +351,20 @@ class Relayer(Program):
         # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
         # after one.
         self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_400_000]), 0
+        # When the process started, how many pieces have failed since it did not know what the one before had sent, and
+        # of how many failures it has never heard, since the executor was down for too long. What it sent after such a
+        # piece fails as well, and that is what it hears of first.
+        self.began, self.blind, self.unheard = 0, 0, 0
 
     @property
     def options(self):
-        return {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
+        return {"intervalMs": 1_000 * MOMENTUM * self.interval,
                 "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
 
     def start(self):
-        # What this process has sent, and what it has not heard of yet.
-        self.own, self.untold = set(), deque()
+        # What this process has sent, and what it has not heard of yet. While the executor is down: the blocks on which
+        # it has sent more since it has last heard of a failure.
+        self.own, self.untold, self.given, self.began = set(), deque(), set(), self.world.now
         self.begin("relayer", self.options)
 
     def look(self):
@@ -329,7 +377,7 @@ class Relayer(Program):
         """One Momentum."""
         world, now = self.world, self.world.now
         while self.flying and self.flying[0][0] <= now and not world.pause:
-            _, number, method, arguments = self.flying.popleft()
+            _, number, method, arguments, blind = self.flying.popleft()
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
             if receipt["status"] != "SUCCESS":
@@ -338,9 +386,11 @@ class Relayer(Program):
                     assert world.helper is not None, receipt
                     self.answered(number, receipt)
                     continue
-                # A piece that needs too much gas, or one after it, whose parent the client then does not know.
+                # A piece that needs too much gas, or one after it, whose parent the client then does not know. Or the
+                # root has passed the parent in calls of the process before, which the state did not hold yet.
                 self.lost += 1
-                assert self.limit < INPUT_GAS, receipt
+                self.blind += blind
+                assert self.limit < INPUT_GAS or blind, receipt
                 assert receipt["status"] == "OUT_OF_GAS" or receipt["abortCode"] == UNKNOWN_PARENT, receipt
             self.answered(number, receipt)
         self.advance()
@@ -348,14 +398,23 @@ class Relayer(Program):
     def answered(self, number, receipt):
         """The process hears of its own calls alone, and not of those of the one before it."""
         if number in self.own:
-            self.untold.append((self.world.now + self.world.late, {"id": number, **{key: receipt[key] for key in (
+            self.untold.append((self.world.now, {"id": number, **{key: receipt[key] for key in (
                 "status", "abortCode", "gasUsed")}}))
 
     def shown(self, op):
         """What has become of its calls. The process first has to know the number of one."""
-        told = []
-        while op != "submit" and self.untold and self.untold[0][0] <= self.world.now:
-            told.append(self.untold.popleft()[1])
+        told, world = [], self.world
+        while op != "submit" and self.untold:
+            made, end = self.untold[0]
+            if made > world.edge:
+                if world.now < made + world.late + RECEIPT:
+                    break
+                self.unheard += end["status"] != "SUCCESS"
+                end = {**end, "status": None}
+            elif end["status"] != "SUCCESS":
+                self.given.clear()
+            self.untold.popleft()
+            told.append(end)
         return told
 
     def answer(self, op, **asked):
@@ -365,7 +424,7 @@ class Relayer(Program):
             self.closed = world.closed
             quota = world.leaf(QUOTA, proven=True)
             bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
-            return {"momentum": world.now, "closed": self.closed, "storageLeft": bought - used}
+            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": bought - used}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -379,13 +438,15 @@ class Relayer(Program):
             if asked["method"] == "relay":
                 parent, records = bytes.fromhex(asked["parent"]), bytes.fromhex(asked["records"])
                 arguments = asked["height"].to_bytes(4, "big") + parent + len(records).to_bytes(4, "big") + records
+                assert not world.outage or parent not in self.given, f"Block {asked['height'] + 1} goes twice"
+                self.given.add(parent)
             self.sent += 1
             number = self.sent
             self.own.add(number)
-            self.flying.append((world.now + self.latency, number, asked["method"], arguments))
+            self.flying.append((world.now + self.latency, number, asked["method"], arguments, world.edge < self.began))
             while any(call[1] == number for call in self.flying):
                 yield MOMENTUM
-            return number
+            return {"id": number, "inputs": len(world.taken)}
         if op == "sleep":
             yield asked["ms"] / 1_000
         else:
@@ -456,6 +517,8 @@ class OwnerNode(Node):
 class World(Domain):
     def __init__(self, seed, program, directory):
         self.random, self.fixture = Random(seed), Fixture(FIXTURE)
+        # When the domain's executor is back, if it is down, and how often it was.
+        self.executor, self.back, self.outages = Random(f"executor {seed}"), 0, 0
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
         self.share, late = self.random.choice([0.2, 0.35, 0.5, 0.9]), self.random.choice([0, 0, 6, 40])
@@ -614,11 +677,25 @@ class World(Domain):
             arguments = arguments[:-20] + random.randbytes(20)
         self.call(STRANGER, "relay", arguments)
 
+    def stand(self):
+        """The domain's executor goes down now and then, where the state lies behind anyway."""
+        if self.outage:
+            if self.now >= self.back:
+                self.resume()
+        elif self.shown is not None and self.executor.random() < 1 / 1_200:
+            self.back = self.now + self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
+            self.outages += 1
+            self.stop()
+            for relayer in filter(None, (self.relayer, self.helper)):
+                if relayer.process is not None:
+                    relayer.given.clear()
+
     def step(self, attack=True):
         """One Momentum."""
         random = self.random
         self.vault.momentum += 1
         self.blocks()
+        self.stand()
         if self.pause:
             self.pause -= 1
         elif random.random() < 1 / 900:
@@ -632,8 +709,9 @@ class World(Domain):
             self.note("the operator buys storage quota")
             self.buy(2 * FILL)
         client = self.vault.client()
-        if self.pause:
-            # Nobody can hand over the blocks that come now, so a lead counts from the end of the pause on.
+        if self.pause or self.outage:
+            # Nobody can hand over the blocks that come in a pause, and while the executor is down the relayer does not
+            # see what the miner shows. So a lead counts from the end on.
             self.led = None
         elif self.private is None or self.seen > self.private.tip:
             # The clock moves by the client's patience at most until the next input.
@@ -650,7 +728,10 @@ class World(Domain):
             if random.random() < 0.02:
                 self.stranger()
             self.attack()
-        self.check()
+        if self.outage:
+            self.off.clear()
+        else:
+            self.check()
 
     def needed(self, client, blocks):
         """How many Momentums the relayer needs at most to hand over so many blocks."""
@@ -731,7 +812,7 @@ class World(Domain):
         # A long coinbase takes many calls, and none goes out in a pause.
         while self.waited < 3_000:
             self.step(attack=False)
-            self.waited += not self.pause
+            self.waited += not self.pause and not self.outage
             if self.lost():
                 # The pauses have left the branch so long that its refund lies below the client's root.
                 self.attack()
@@ -775,7 +856,9 @@ def main():
         # Nothing else than a pause or a private branch asks for its operator. A call can still fail when a pause has
         # just begun.
         alerts = world.relayer.alerts
-        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected"}, alerts
+        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused"}, alerts
+        assert alerts["unsettled"] <= world.outages + world.relayer.starts, alerts
+        assert alerts["refused"] <= world.relayer.blind + world.relayer.unheard, alerts
         assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
@@ -786,7 +869,7 @@ def main():
         assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
-              f"{world.pauses} pauses, {world.public.tip} blocks, "
+              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "

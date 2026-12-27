@@ -39,7 +39,7 @@ const RULES = {
 const PAYOUT_BLOCKS = 3
 // Sats for a virtual byte, more than for the payment, since the payout has to confirm before a refund could.
 const PAYOUT_FEERATE = "0.4"
-const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, lost: 180, storageAlert: 16_384, gasPerDay: 500_000_000 }
+const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, storageAlert: 16_384, gasPerDay: 500_000_000 }
 const STORAGE = 196_608n
 // Seven ZNN for whatever bitcoin the pilot's coins can spare.
 const DEPOSIT = 700_000_000

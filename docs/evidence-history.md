@@ -831,6 +831,11 @@ the interpreter: what proving its calls costs then, the devnet, and 2,500 random
 worlds.
 [2026-12-26 light vault cheaper manifest](manifests/evidence-archive-manifest-2026-12-26-light-vault-cheaper.json) ·
 [2026-12-26 light vault cheaper checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-26-light-vault-cheaper)
+A seventy-sixth added the logs of three runs in which the domain's executor is
+down: that vault on the devnet, 2,500 random worlds, and the SPV-checked vault
+with the same shared client.
+[2026-12-27 light vault outages manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-outages.json) ·
+[2026-12-27 light vault outages checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-outages)
 
 ## Multi-asset and payable evidence
 

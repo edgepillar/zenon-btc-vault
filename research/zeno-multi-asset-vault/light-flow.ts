@@ -45,7 +45,7 @@ export interface FlowConfig {
   repo: string
   // The contract's storage quota in bytes.
   storage: bigint
-  relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "lost" | "storageAlert"> & { gasPerDay: number }
+  relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "storageAlert"> & { gasPerDay: number }
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
   // The module's rules, if they are not regtest's, for the programs that a run starts.
   rules?: { relayer: ClientRules; deposit?: LightRules; refund?: LightRules; release?: ReleaseRules }
@@ -238,8 +238,10 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
 
   // Runs one of the depositor's programs, or that of whoever releases the bitcoin, until it ends.
   const owned: ProgramCall[] = []
+  // `seen` hears of each step, and can kill the program.
   const runOwner = async (
     program: "deposit" | "refund" | "release", name: string, own: LightDepositConfig | LightRefundConfig | LightReleaseConfig,
+    seen?: Seen,
   ) => {
     const child = spawn(process.execPath, ["--import", "tsx", `flows/light-${program}.ts`, await file(name, JSON.stringify(own))], {
       stdio: ["ignore", "pipe", "inherit"],
@@ -256,7 +258,11 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       console.log(line)
       const { groups } = /^LIGHT_(?:DEPOSIT|REFUND|RELEASE)_(?<kind>CALL|STEP|PAYMENT|PAYOUT) (?<body>.*)$/.exec(line) ?? {}
       if (groups?.kind === "CALL") made.push(JSON.parse(groups.body) as ProgramCall)
-      if (groups?.kind === "STEP") steps.push((JSON.parse(groups.body) as { step: string }).step)
+      if (groups?.kind === "STEP") {
+        const told = JSON.parse(groups.body) as Told
+        steps.push(told.step)
+        seen?.(told, () => { child.kill("SIGKILL") })
+      }
       if (groups?.kind === "PAYMENT") payment = JSON.parse(groups.body) as typeof payment
       if (groups?.kind === "PAYOUT") payout = JSON.parse(groups.body) as typeof payout
     }
@@ -266,9 +272,9 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   const own = { ...common, key: { ...keys, index: ACCOUNTS.user, address: user.address.toString() }, ...owner }
   const codeHash = hex(sha3(wasm))
-  const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"]) => await runOwner("deposit", name, {
+  const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"], seen?: Seen) => await runOwner("deposit", name, {
     ...own, vault: { ...own.vault, codeHash, ...ruled(rules?.deposit) }, network: "devnet", deposit,
-  })
+  }, seen)
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
     ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
   })
@@ -347,6 +353,15 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
 }
 
+// The depositor's newest block, and whether the account that it went to has received it.
+export async function newestBlock(ctx: Ctx) {
+  const { ledger } = ctx.zenon
+  const { list: [block] } = await ledger.getAccountBlocksByPage(user.address, 0, 1)
+  assert.ok(block !== undefined, "The depositor's account has no block")
+  const receive = block.pairedAccountBlock && await ledger.getAccountBlockByHash(block.pairedAccountBlock.hash)
+  return { height: Number(block.height), hash: block.hash.toString(), received: Boolean(receive?.confirmationDetail) }
+}
+
 const LOOK_MS = 15_000
 
 // Follows the client beside a node on a public network, until `end` tells how many blocks came meanwhile, and how many
@@ -383,6 +398,13 @@ export function watchBlocks(title: string, node: NodeConfig, peek: Vault["peek"]
     },
   }
 }
+
+// A step as an owner's program prints it, and who hears of each.
+interface Told {
+  step: string
+  reason: string
+}
+type Seen = (told: Told, kill: () => void) => void
 
 type Receipt = Awaited<ReturnType<Vault["receipt"]>>
 

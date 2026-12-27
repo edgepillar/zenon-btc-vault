@@ -127,16 +127,19 @@ up the storage quota, but for the room. The forger is paid only where, during
 the contract's whole delay, the public chain never led for longer than the
 relayer needs to answer. That time counts from the end of the last pause, since
 nobody can hand over the blocks that come in one. The owner's calls go out when
-the decision says so, and the contract has to take them then. CI plays 38 of
+the decision says so, and the contract has to take them then. In half of the
+worlds the domain's executor is down now and then, for up to five hours. No
+block and no call of the owner may go twice because of that. CI plays 39 of
 these worlds with every change, and 2,500 others on request.
 
-Another [test](../../../tests/light_vault_history.py) plays three weeks of
+Another [test](../../../tests/light_vault_history.py) plays four weeks of
 mainnet's own blocks with the [configuration below](#running-a-relayer). The
 relayer comes when the client is four days behind, is down for two days, and
-finds Settlement closed for a week. Each time the client has to be level with
-the network within three hours. Its clock may not stand after that, and the
-operator hears of the pause and of nothing else. On 25 December 2026 that also
-held for the blocks from height 959,144 on
+finds Settlement closed for a week. Then the domain's executor is down for four
+days, in which the relayer makes 158 calls. Each time the client has to be level
+with the network within three hours. Its clock may not stand after that, and the
+operator hears of the pause and the outage, and of nothing else. On 25 December
+2026 that also held, without the outage, for the blocks from height 959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
@@ -208,14 +211,16 @@ mainnet's rules a configuration looks like this:
     { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
-  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000", "storageAlert": 262144,
+  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "plasmaLimit": "2000000", "storageAlert": 262144,
   "budget": { "gasPerDay": 500000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
 ```
 
-`margin` says how many Momentums before the clock would stand it sends an input,
-and `lost` after how many it sends a block again that the client does not show.
+`margin` says how many Momentums before the clock would stand it sends an input.
+Each block goes once. It goes again only if its call has failed, or if the
+vault's state holds the call and does not show the block. So a domain whose
+executor was down for a week finds each block once, and has soon caught up.
 After a piece that needs more gas than an input has, it sends half as many
 blocks, and only after eight that fit twice as many again. A tick goes right
 before a single block that did not fit, since the root's steps come first in an
@@ -252,9 +257,9 @@ An alert is posted once when it begins and once when it ends.
 | `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
-| `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer sends the blocks again after `lost` Momentums |
+| `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has neither room nor storage quota left |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
@@ -262,7 +267,10 @@ An alert is posted once when it begins and once when it ends.
 Two programs take the owner's steps, and
 [`light_owner.py`](../../../vault_evidence/light_owner.py) decides each from the
 vault's proven state and the owner's Bitcoin node. They keep no state, so they
-can be stopped at any time and started again.
+can be stopped at any time and started again. Before each call they make sure
+that the state holds the account's last one. So a program that has lost sight of
+its call, or was started again right after it, does not hand a deposit over
+twice.
 
 With mainnet's rules the owner has to plan for these times, at ten minutes a
 block. A pause of Settlement adds its own length to each wait of the vault.
@@ -439,7 +447,10 @@ be locked between the two rounds of a signature.
    pays it with `wallet pay payment.json --feerate 5`. With a higher rate the
    same command replaces the payment while no block has it. Another wallet can
    pay as well, since Core's `send` takes the `outputs` and `options` as they
-   are.
+   are. A wallet that has joined counts the deposits' outputs among its own
+   coins, although it cannot sign for them alone. `pay` and `send` lock them in
+   the wallet, so that it pays for nothing with them. Until then a payment from
+   the same wallet can fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints in a file. Then the first one signs, and the PSBT
    goes round until it is `complete`, which takes each of them twice:
@@ -470,8 +481,8 @@ it, and it never leaves the machine. A
 Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
 and once with a third signer who never signs. In the
 [devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets
-share the keys of two deposits this way. They sign the payout of one, and the
-depositor's wallet takes the bitcoin of the other back, for which the vault pays
+share the keys of three deposits this way. They sign the payout of one, and the
+depositor's wallet takes the bitcoin of another back, for which the vault pays
 the deposit back.
 
 ## Watching from outside

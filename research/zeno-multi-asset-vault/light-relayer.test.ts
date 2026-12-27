@@ -24,12 +24,13 @@ function piece(kind: "answer" | "follow", from: number, to: number): LightDecisi
 }
 
 // Runs as many rounds as there are decisions. Each round's Momentum lies ten after the last one's. A call ends with what
-// `outcomes` holds for it.
+// `outcomes` holds for it. The state holds none of the calls, or all but the last ones if `behind` says how many for each
+// round.
 async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
-    limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>
+    limit?: number; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
+    closed?: LightView["closed"][]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
   const events: string[] = []
@@ -43,7 +44,8 @@ async function rounds(
       const storageLeft = options.storage?.shift()
       const closed = options.closed?.shift()
       return {
-        momentum, read: async () => "", ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
+        momentum, inputs: BigInt(options.behind === undefined ? 0 : calls - (options.behind.shift() ?? 0)), read: async () => "",
+        ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
       }
     },
     decide: async (_values, _momentum, memory) => {
@@ -59,14 +61,14 @@ async function rounds(
       const outcome = options.outcomes?.shift() ?? 100
       calls += 1
       await options.submitting?.(calls)
-      return { gas: outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome) }
+      return { inputs: BigInt(calls), gas: outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome) }
     },
     sleep: async (ms) => { events.push(`sleep ${ms}`) },
-    log: () => undefined,
+    log: options.log ?? (() => undefined),
     alert: async (alert) => { events.push(`${alert.state} ${alert.key}`) },
   }
   await relayLight(io, {
-    intervalMs: 30_000, lost: options.lost ?? 60, storageAlert: 1_000, budget, stopped: () => decisions.length === 0, now: () => 5_000_000,
+    intervalMs: 30_000, storageAlert: 1_000, budget, stopped: () => decisions.length === 0, now: () => 5_000_000,
   })
   return { events, known, budget }
 }
@@ -74,13 +76,11 @@ async function rounds(
 test("it goes on as soon as Settlement has taken a call", async () => {
   const { events, known, budget } = await rounds([
     piece("answer", 25, 29), piece("answer", 29, 33), decision("tick"), decision("wait", { wakeAt: 143 }), decision("wait"),
-  ])
+  ], { behind: [0, 1, 2, 2, 1] })
   assert.deepEqual(events, ["answer from 25", "sleep 1000", "answer from 29", "sleep 1000", "tick", "sleep 1000", "sleep 30000"])
-  // It tells the decision what it has sent, and when.
-  assert.deepEqual(known.map(({ last, sent }) => ({ last, sent })), [
-    { last: 0n, sent: undefined }, { last: 110n, sent: { height: 29, hash: hash(29), at: 110n } },
-    { last: 120n, sent: { height: 33, hash: hash(33), at: 120n } }, { last: 130n, sent: { height: 33, hash: hash(33), at: 120n } },
-    { last: 130n, sent: { height: 33, hash: hash(33), at: 120n } },
+  // It tells the decision what it has sent, and when. A state that holds the call needs no word of it.
+  assert.deepEqual(known.map(({ last, sent }) => [last, sent && [sent.height, sent.hash, sent.inputs]]), [
+    [0n, undefined], [110n, [29, hash(29), 1n]], [120n, [33, hash(33), 2n]], [130n, [33, hash(33), 2n]], [130n, undefined],
   ])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [100, 100, 100])
 })
@@ -90,9 +90,28 @@ test("it wakes when the client's clock needs an input", async () => {
   assert.deepEqual(events, ["sleep 20000", "sleep 1000", "tick"])
 })
 
-test("it forgets a block that the client never shows", async () => {
-  const { known } = await rounds([piece("follow", 30, 34), decision("wait"), decision("wait"), decision("wait")], { lost: 20 })
-  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 34, 34, undefined])
+test("while the executor is down it sends each block once", async () => {
+  // No receipt comes, and the state stays as it was before the first call until the executor is back.
+  const late = new Error("Timed out waiting for the receipt")
+  const { events, known } = await rounds(
+    [piece("follow", 30, 34), decision("fill", { method: "fill" }), ...Array<LightDecision>(20).fill(decision("wait")), decision("wait")],
+    { outcomes: [late, late], behind: [0, 1, ...Array<number>(20).fill(2), 0] },
+  )
+  assert.deepEqual(known.slice(1).map(({ sent }) => sent?.height), [...Array<number>(21).fill(34), undefined])
+  assert.deepEqual(known.map(({ filling }) => filling), [0, 0, ...Array<number>(20).fill(1), 0])
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["follow from 30", "raised unsettled", "fill"])
+})
+
+test("it hears whether a call has failed before it takes the state's word", async () => {
+  // The state holds the call already, and its receipt comes a round later.
+  let hear = (_: Error) => {}
+  const outcome = new Promise<number>((_, reject) => { hear = reject })
+  const { known } = await rounds([piece("follow", 30, 34), decision("wait"), decision("wait"), decision("wait")], {
+    outcomes: [outcome], behind: [], during: (round) => { if (round === 3) hear(new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000)) },
+  })
+  assert.deepEqual(known.map(({ sent, cap }) => [sent?.height, cap]), [
+    [undefined, undefined], [34, undefined], [34, undefined], [undefined, 2],
+  ])
 })
 
 test("a refused call raises an alert", async () => {
@@ -171,7 +190,7 @@ test("the decision hears of the storage quota and of the calls for more room", a
   const settle: ((gas: number) => void)[] = []
   const later = () => new Promise<number>((resolve) => settle.push(resolve))
   const { events, known } = await rounds([fill, fill, decision("wait"), decision("wait")], {
-    storage: [9_000, 9_000, 9_000], outcomes: [later(), later()],
+    storage: [9_000, 9_000, 9_000], outcomes: [later(), later()], behind: [0, 1, 2, 0],
     during: (round) => { if (round === 3) for (const each of settle.splice(0)) each(7) },
   })
   assert.deepEqual(known.map(({ filling, spare }) => [filling, spare]), [[0, 9_000], [1, 9_000], [2, 9_000], [0, undefined]])
@@ -247,6 +266,18 @@ test("it tells the operator when the node is no help, and goes on after a failed
   ])
 })
 
+test("a disk that takes no more keeps no call back", async () => {
+  let full = true
+  const { events, budget } = await rounds(
+    [piece("answer", 25, 29), decision("tick"), decision("wait"), decision("wait")], {
+      log: () => { if (full) throw new Error("ENOSPC: no space left on device, write") },
+      during: (round) => { full = round < 4 },
+    },
+  )
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["answer from 25", "raised failed", "tick", "cleared failed"])
+  assert.equal(budget.spent.length, 2)
+})
+
 test("it tells the operator before the vault runs out of storage", async () => {
   const { events } = await rounds([decision("wait"), decision("wait"), decision("wait"), decision("wait")],
     { storage: [1_000, 999, 500, 70_000] })
@@ -267,7 +298,7 @@ test("it reads the values that the decision asks for", async () => {
   const read: string[] = []
   let decided = false
   await relayLight({
-    open: async () => ({ momentum: 1n, read: async (key) => { read.push(key); return key === "aa" ? null : "00" } }),
+    open: async () => ({ momentum: 1n, inputs: 0n, read: async (key) => { read.push(key); return key === "aa" ? null : "00" } }),
     decide: async (values) => {
       if (!("aa" in values)) return { missing: "aa" }
       assert.deepEqual(values, { [HEAD]: "00", aa: null })
@@ -276,7 +307,7 @@ test("it reads the values that the decision asks for", async () => {
     },
     submit: async () => assert.fail(),
     sleep: async () => undefined, log: () => undefined, alert: async () => undefined,
-  }, { intervalMs: 1, lost: 1, budget: { limit: 1, windowMs: 1, spent: [] }, stopped: () => decided })
+  }, { intervalMs: 1, budget: { limit: 1, windowMs: 1, spent: [] }, stopped: () => decided })
   assert.deepEqual(read, [HEAD, "aa"])
 })
 
@@ -287,7 +318,7 @@ test("the service takes the configuration that its page shows, and refuses a wro
   const config = parseLightConfig(shown)
   assert.deepEqual([config.vault.rules?.steps, config.vault.rules?.room, config.margin], [4, 1_500, 30])
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
-    { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
+    { margin: 360 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
     { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },

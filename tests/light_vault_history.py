@@ -1,8 +1,9 @@
 """Mainnet's own blocks against the vault that holds a light client, with the configuration that its page gives.
 
 The relayer's own loop hands the contract each block when its header says. It finds the client four days behind. Later
-it is down for some time, and then Settlement takes no calls for some time. The contract runs in an executor, where no
-call gets more than 2 million gas, and the relayer's operator has to hear of what goes wrong and of nothing else.
+it is down for some time, then Settlement takes no calls for some time, and then the domain's executor is down. The
+contract runs in an executor, where no call gets more than 2 million gas, and the relayer's operator has to hear of what
+goes wrong and of nothing else.
 
     python3 -B -m tests.light_vault_history <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light <headers> \\
         <first height> [--budget <gas for a day>]
@@ -39,7 +40,7 @@ class Documented(Relayer):
     @property
     def options(self):
         config = self.config
-        return {"intervalMs": config["intervalMs"], "lost": config["lost"],
+        return {"intervalMs": config["intervalMs"],
                 "budget": {"limit": config["budget"]["gasPerDay"], "windowMs": 86_400_000, "spent": []}}
 
     def answer(self, op, **asked):
@@ -86,7 +87,7 @@ def play(world, blocks, name, alerts, up=True):
     operator has to hear of `alerts` and of nothing else."""
     relayer, public, end = world.relayer, world.public, world.public.tip + blocks
     assert end <= public.last, "Expected more headers"
-    began, spent, most, stood, level = world.now, sum(relayer.gas), 0, 0, None
+    began, spent, calls, most, stood, level = world.now, sum(relayer.gas), len(relayer.gas), 0, 0, None
     while public.tip < end:
         world.step()
         most = max(most, sum(gas for _, gas in world.used))
@@ -98,7 +99,9 @@ def play(world, blocks, name, alerts, up=True):
                 stood = max(stood, world.now - client.last)
     client, days = world.client(), (world.now - began) / DAY
     heard, relayer.heard = [f"{state} {key}" for _, state, key in relayer.heard], []
-    print(f"LIGHT history, {name}: {days:.1f} days, {(sum(relayer.gas) - spent) / 1e6 / days:.0f} M gas a day and "
+    calls = len(relayer.gas) - calls
+    print(f"LIGHT history, {name}: {days:.1f} days, {calls} calls with "
+          f"{(sum(relayer.gas) - spent) / 1e6 / days:.0f} M gas a day and "
           f"{most / 1e6:.0f} M in one at most, {public.tip - client.tip.height} blocks behind at the end, "
           + (f"level after {'ever' if level is None else level} Momentums and then {stood} without an input at most, "
              if up else "") +
@@ -107,6 +110,8 @@ def play(world, blocks, name, alerts, up=True):
           f"{client.room // LEVEL} more blocks, "
           f"alerts: {', '.join(heard) or 'none'}", flush=True)
     assert heard == alerts, (heard, alerts)
+    # The clock needs a call an hour. What waits for an executor holds each block once.
+    assert not world.outage or calls <= blocks / relayer.rules.steps + 24 * days, "The relayer sends blocks again"
     if up:
         assert level is not None and level < DAY / 8, "The client is not level with the network within three hours"
         assert stood <= relayer.rules.patience, "The client's clock has stood"
@@ -141,6 +146,10 @@ def main():
         play(world, 1_000, "a week in which Settlement takes no calls", ["raised paused"], up=False)
         world.pause = False
         play(world, 600, "after the week", ["cleared paused"])
+        world.stop()
+        play(world, 600, "four days without the domain's executor", ["raised unsettled"], up=False)
+        world.resume()
+        play(world, 300, "after the executor is back", ["cleared unsettled"])
     finally:
         relayer.stop()
         world.close()

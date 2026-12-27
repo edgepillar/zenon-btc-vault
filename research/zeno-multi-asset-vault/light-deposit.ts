@@ -16,7 +16,7 @@
 //   tsx light-deposit.ts deposit.json
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
-import { ConfigError, isInteger, isText } from "./spv-client.js"
+import { ConfigError, isInteger, isText, type CallRecord } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
 export interface LightDepositConfig extends LightOwnerConfig {
@@ -102,7 +102,10 @@ async function main(configPath: string): Promise<void> {
     decide: async (state) => await io.decide(state) as Step,
     pays: ({ step }) => step === "register",
     submit: async (step) => {
-      const told = (record: object) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
+      const told = (record: CallRecord) => {
+        io.own.made(record)
+        console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
+      }
       const evidence = Buffer.from(step.evidence ?? "", "hex")
       const sats = BigInt(deposit.sats)
       const [recipient, outputKey, refundKey] = [deposit.recipient, step.outputKey, deposit.refundKey]

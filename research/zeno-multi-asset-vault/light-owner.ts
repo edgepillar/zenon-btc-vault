@@ -7,8 +7,8 @@ import { createHash } from "node:crypto"
 import { chainId } from "zeno-client"
 import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
 import {
-  checkCommon, checkNode, ConfigError, isInteger, retried, type KeyConfig, type NodeConfig, type Snapshot, type VaultClient,
-  type ZenonConfig,
+  checkCommon, checkNode, ConfigError, isInteger, retried, type CallRecord, type KeyConfig, type NodeConfig, type Snapshot,
+  type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 
@@ -104,15 +104,53 @@ export async function decided<Answer>(
   }
 }
 
-// The reads, the decisions and the waits of a program. `way` names the decision, `input` holds the deposit as the
-// decision takes it, and `key` is the key of the vault's record, once the output is there.
+// What an account has sent to Settlement, and what Settlement has received.
+export interface Account {
+  newest(): Promise<{ hash: string; received: boolean } | undefined>
+  received(): Promise<bigint>
+}
+
+// Tells whether a state may lack a call that the account has made already: one of a run before, or one whose receipt did not
+// come because the gateway or the executor was down. Without that call the program would make it again, and hand over a
+// deposit twice. Settlement takes an account's blocks in their order, so the newest call is enough to look for.
+export class OwnCalls {
+  private readonly account: Account
+  // How many of the domain's inputs a state has to hold for this call to be among them.
+  private held?: { hash: string; inputs: bigint }
+
+  constructor(account: Account) {
+    this.account = account
+  }
+
+  // Takes the record of a call that a batch holds. The domain counts its inputs from 0.
+  made({ sendHash, globalInputIndex }: Pick<CallRecord, "sendHash" | "globalInputIndex">): void {
+    this.held = { hash: sendHash, inputs: BigInt(globalInputIndex) + 1n }
+  }
+
+  // `inputs` says how many of the domain's inputs led to the state.
+  async lacking(inputs: () => Promise<bigint>): Promise<string | undefined> {
+    const newest = await this.account.newest()
+    if (newest === undefined) return undefined
+    if (!newest.received) return `Settlement has not received the account's last call ${newest.hash} yet`
+    // Without a record the call is one of those that Settlement has received by now.
+    if (this.held?.hash !== newest.hash) this.held = { hash: newest.hash, inputs: await this.account.received() }
+    return await inputs() < this.held.inputs ? `The vault's state may lack the account's last call ${newest.hash}` : undefined
+  }
+}
+
+// The reads, the decisions and the waits of a program, and its own calls, which have to hear of each new one. `way` names
+// the decision, `input` holds the deposit as the decision takes it, and `key` is the key of the vault's record, once the
+// output is there.
 export function lightIO(
   client: VaultClient, config: LightOwnerConfig, way: "deposit" | "refund", input: object, key: string | null,
-): Pick<OwnerIO<LightState, LightStep>, "read" | "decide" | "wait"> {
+): Pick<OwnerIO<LightState, LightStep>, "read" | "decide" | "lacks" | "wait"> & { own: OwnCalls } {
   // The batch that the last round read, from which its decision reads more.
   let batch: Snapshot | undefined
   const { rules } = config.vault
+  const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
   return {
+    own,
+    lacks: async () => await own.lacking(() => retried(() => (batch as Snapshot).inputs())),
     read: async () => {
       const state = await retried(async () => {
         // The own executor shows a call before Settlement holds its batch.

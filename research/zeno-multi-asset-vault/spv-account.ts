@@ -74,10 +74,7 @@ export class AccountPublisher {
 
   // Publishes the block and returns its hash once a Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
-    // A block that an earlier run left behind goes first. Only a call to
-    // Settlement is this program's own to sign again.
-    const left = await this.node.pending()
-    if (left !== undefined) await this.land(left, left.toAddress.toString() === SETTLEMENT_ADDRESS.toString())
+    await this.finish()
     const pays = await this.settle("the plasma of a block", async () => {
       const { available, asked, base } = await this.node.quote(tx)
       if (available >= asked) return offer(asked, available)
@@ -89,6 +86,13 @@ export class AccountPublisher {
     const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, await this.node.next(), pays)
     await this.node.publish(block)
     return await this.land(block, pays > 0)
+  }
+
+  // Waits for a block that an earlier run left behind, which goes first. Only
+  // a call to Settlement is this program's own to sign again.
+  async finish(): Promise<void> {
+    const left = await this.node.pending()
+    if (left !== undefined) await this.land(left, left.toAddress.toString() === SETTLEMENT_ADDRESS.toString())
   }
 
   private sign(tx: AccountBlockTemplate, place: Place, fusedPlasma: number): AccountBlockTemplate {
