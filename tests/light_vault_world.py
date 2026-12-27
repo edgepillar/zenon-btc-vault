@@ -55,7 +55,7 @@ class Sizes:
     waits: int
     # The most gas that the relayer uses in a day.
     gas: int
-    # How many times longer and rarer pauses and outages are than on regtest.
+    # How many times longer and rarer than on regtest pauses and outages are, and how much rarer programs start again.
     scale: int = 1
 
 
@@ -699,11 +699,11 @@ class World(Domain):
         """The relayers' calls arrive, and their rounds begin."""
         if self.helper is not None:
             running = self.helper.process is not None
-            if self.random.random() < (1 / 300 if running else 1 / 100):
+            if self.random.random() < (1 / 300 if running else 1 / 100) / self.sizes.scale:
                 self.note(f"the second relayer is {'down' if running else 'up'}")
                 (self.helper.stop if running else self.helper.start)()
             self.helper.run()
-        if self.relayer.process is None or self.random.random() < 1 / 1_000:
+        if self.relayer.process is None or self.random.random() < 1 / 1_000 / self.sizes.scale:
             self.note("the relayer starts")
             self.relayer.stop()
             self.relayer.start()
@@ -887,7 +887,7 @@ class World(Domain):
                 return
             if not coinbase and not self.owner.paid and self.now % 20 == 0:
                 self.refund(self.public, spare=True)
-            if self.random.random() < 1 / 300:
+            if self.random.random() < 1 / 300 / self.sizes.scale:
                 self.owner.stop()
                 self.owner.start()
             self.owner.advance()

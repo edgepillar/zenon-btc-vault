@@ -3,7 +3,7 @@
 
 # fetch <url> <sha256> <file>
 fetch() {
-  curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 600 --output "$3" "$1"
+  curl --disable --fail --silent --show-error --location --proto '=https' --retry 7 --max-time 600 --output "$3" "$1"
   echo "$2  $3" | sha256sum --check --strict --quiet
 }
 releases=https://github.com/succinctlabs
