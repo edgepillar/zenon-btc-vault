@@ -7,7 +7,8 @@ recipient the whole deposit, and a second transaction pays the fee, first too li
 three wallets share the key and one of them never signs. The depositor's wallet alone takes the bitcoin back once the
 CSV delay has passed, mainnet's 1,008 blocks. It has just been restored from a backup that is older than the deposit,
 and raises the fee of the refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes
-back as well once a block has it. The vault's record is written here by hand.
+back as well once a block has it. One that the node's mempool has dropped is made again with the same coins. The vault's
+record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind> [--record <file>]
 
@@ -185,6 +186,25 @@ def moved(rpc, miner, deposit):
           flush=True)
 
 
+def dropped(miner, deposit, restart):
+    """The node asks for a higher fee than the payment has, and drops it."""
+    depositor, _ = deposit.signers
+    rpc = restart("-persistmempool=0", "-minrelaytxfee=0.0002", "-incrementalrelayfee=0.0002")
+    require(rpc.call("getrawmempool") == [], "Expected the node to drop the payment")
+    paid = depositor.call("pay", deposit.payment, "--feerate", 30)
+    require(paid["replaced"] == deposit.txid, "Expected the program to know the payment before")
+    coins = [{(coin["txid"], coin["vout"]) for coin in rpc.call("decoderawtransaction", rpc.call(
+        "gettransaction", txid, wallet=depositor.name)["hex"])["vin"]} for txid in (deposit.txid, paid["txid"])]
+    require(coins[0] & coins[1], "Both payments could confirm")
+    # A node that takes both keeps the one with the higher fee.
+    rpc = restart()
+    require(rpc.call("getrawmempool") == [paid["txid"]], "Expected one payment only")
+    miner(1)
+    depositor.call("pay", deposit.payment, "--feerate", 60, fails=f"A block already has the payment {paid['txid']}")
+    print("PASS: a payment that the mempool had dropped was made again with the same coins", flush=True)
+    return rpc
+
+
 def second(rpc, miner, deposit):
     """One of three never signs, and the depositor takes the bitcoin back."""
     miner(1)
@@ -245,10 +265,10 @@ def run(bitcoind, datadir, files):
         call = ("generatetodescriptor", blocks, "raw(51)") if blocks > 200 else ("generatetoaddress", blocks, address)
         parties[0].rpc.call(*call, timeout=300)
 
-    def restart():
+    def restart(*options):
         nonlocal node, rpc
         node.__exit__(None, None, None)
-        node = start_regtest(bitcoind, datadir, resume=True)
+        node = start_regtest(bitcoind, datadir, resume=True, options=options)
         rpc = node.__enter__()
         for name in ("miner", *(party.name for party in parties)):
             rpc.call("loadwallet", name, timeout=60)
@@ -262,7 +282,7 @@ def run(bitcoind, datadir, files):
         address = rpc.call("getnewaddress", "", "bech32m", wallet="miner")
         mine(104)
         for party in (depositor, operator):
-            for _ in range(2):
+            for _ in range(3):
                 rpc.call("sendtoaddress", rpc.call("getnewaddress", "", "bech32m", wallet=party.name), "0.02",
                          wallet="miner")
         mine(1)
@@ -277,6 +297,8 @@ def run(bitcoind, datadir, files):
         mine(1)
         rpc = first(rpc, mine, deposit, restart)
 
+        rpc = dropped(mine, Deposit(rpc, 3, depositor, [operator], recipient, files), restart)
+        unlock(rpc, operator)
         moved(rpc, mine, Deposit(rpc, 2, depositor, [operator], recipient, files))
 
         deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner", CSV_DELAY)

@@ -130,18 +130,23 @@ def pay(wallet, payment, feerate):
     """Pays for a deposit that the wallet has joined, or replaces the payment that waits."""
     address, = payment["outputs"][0]
     require(wallet.call("getaddressinfo", address)["ismine"], "The wallet has not joined this deposit")
-    options, before = dict(payment["options"]), None
+    mempool, versions = wallet.rpc.call("getrawmempool"), []
     for received in wallet.call("listreceivedbyaddress", 0, False, False, address):
         for txid in received["txids"]:
-            known = wallet.call("gettransaction", txid)
+            known, waits = wallet.call("gettransaction", txid), txid in mempool
             require(known["confirmations"] <= 0, f"A block already has the payment {txid}")
-            # Of several that have replaced each other the mempool holds the last one.
-            if txid not in wallet.rpc.call("getrawmempool"):
-                continue
-            require("fee" in known, f"Another wallet has made the payment {txid}, which waits for a block")
-            coins = wallet.rpc.call("getrawtransaction", txid, 1)["vin"]
-            options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
-            options["add_inputs"], before = True, txid
+            require("fee" in known or not waits, f"Another wallet has made the payment {txid}, which waits for a block")
+            # With less than none a block has spent its coins for something else.
+            if "fee" in known and known["confirmations"] == 0:
+                versions.append((waits, txid, known["hex"]))
+    options, before = dict(payment["options"]), None
+    if versions:
+        # Of several that have replaced each other the mempool holds the last one. It drops that too once it asks for a
+        # higher fee, but others may still have it. So the new payment spends the same coins, and only one can confirm.
+        _, before, raw = max(versions, key=lambda version: version[0])
+        coins = wallet.rpc.call("decoderawtransaction", raw)["vin"]
+        options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
+        options["add_inputs"] = True
     wallet.keep()
     sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
     require(sent["complete"], "The wallet cannot sign the payment")

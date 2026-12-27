@@ -141,9 +141,42 @@ class PayoutTests(unittest.TestCase):
 
         locked.clear()
         found = light_wallet.pay(
-            wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[], listunspent=unspent, lockunspent=lock,
-                   send=send), {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
+            wallet(getaddressinfo={"ismine": True}, getrawmempool=[], listreceivedbyaddress=[], listunspent=unspent,
+                   lockunspent=lock, send=send), {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
         self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
+
+    def test_a_payment_takes_the_coins_of_the_one_before(self):
+        own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
+        lost = {"confirmations": -3, "fee": Decimal("-0.1")}
+
+        def pays(mempool, **known):
+            asked = []
+
+            def send(*given):
+                asked.append(given[-1])
+                return {"complete": True, "txid": "new"}
+
+            found = light_wallet.pay(
+                wallet(getaddressinfo={"ismine": True}, getrawmempool=mempool, listunspent=[], send=send,
+                       listreceivedbyaddress=[{"txids": list(known)}],
+                       gettransaction=lambda txid: {**known[txid], "hex": txid},
+                       decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
+                {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {"change_position": 2}}, 5)
+            coins = asked[0].get("inputs")
+            more = {"inputs": coins, "add_inputs": True} if coins else {}
+            self.assertEqual(asked[0], {"change_position": 2, **more})
+            return found["replaced"], coins and [coin["txid"] for coin in coins]
+
+        self.assertEqual(pays([]), (None, None))
+        self.assertEqual(pays(["b", "x"], a=own, b=own), ("b", ["coin of b"]))
+        # The mempool has dropped it, but it can still come into a block.
+        self.assertEqual(pays(["x"], a=own), ("a", ["coin of a"]))
+        # One that lost its coins to a block, and one of another wallet's that nobody waits for, are out of the way.
+        self.assertEqual(pays([], a=lost, b=others), (None, None))
+        with self.assertRaisesRegex(RegtestError, "Another wallet has made the payment b"):
+            pays(["b"], a=own, b=others)
+        with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
+            pays([], a={**own, "confirmations": 1})
 
 
 class PageTests(unittest.TestCase):
