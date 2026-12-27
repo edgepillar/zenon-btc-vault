@@ -5,11 +5,13 @@ exchange public keys, find the same output, and the depositor pays into it as th
 signer's decision releases the payout, both sign it, in two rounds that survive a restart of the node. It pays the
 recipient the whole deposit, and a second transaction pays the fee, first too little and then more. For another deposit
 three wallets share the key and one of them never signs. The depositor's wallet alone takes the bitcoin back once the
-CSV delay has passed. It has just been restored from a backup that is older than the deposit, and raises the fee of the
-refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes back as well once a block
-has it. The vault's record is written here by hand.
+CSV delay has passed, mainnet's 1,008 blocks. It has just been restored from a backup that is older than the deposit,
+and raises the fee of the refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes
+back as well once a block has it. The vault's record is written here by hand.
 
-    python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind>
+    python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind> [--record <file>]
+
+`--record` writes the last refund to a file. `vault-spv/tests/csv-refund.txt` is one.
 """
 
 import argparse
@@ -29,16 +31,20 @@ from vault_evidence.light_wallet import LABEL
 from vault_evidence.spv_deposit import payment
 
 DEPOSIT, SATS, BLOCKS = 700_000_000, 1_250_000, 2
+# The delay of the last deposit is mainnet's, a number of two bytes in the output's script. That of the others is the
+# devnet's, six blocks, which an opcode stands for.
+CSV_DELAY = 1_008
 
 
 class Deposit:
     """One deposit, with the same number in every wallet."""
 
-    def __init__(self, rpc, index, depositor, others, recipient, files, payer=None):
+    def __init__(self, rpc, index, depositor, others, recipient, files, payer=None, csv_delay=core.CSV_DELAY):
         # The depositor's only backup, from before the wallet knew anything of the deposit.
         self.backup = files / f"depositor-{index}.dat"
         rpc.call("backupwallet", str(self.backup), wallet=depositor.name)
         self.rpc, self.index, self.depositor, self.signers = rpc, index, depositor, [depositor, *others]
+        self.csv_delay = csv_delay
         self.file = files / f"payout-{index}.json"
         shares = [signer.call("share", index) for signer in self.signers]
         self.keys, self.refund = [share["release"] for share in shares], shares[0]["refund"]
@@ -49,7 +55,7 @@ class Deposit:
             "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
             "asset": core.ZNN.hex(), "amount": DEPOSIT, "sats": SATS, "recipient": recipient,
             "refundKey": found[0]["refundKey"], "cooperativeKey": found[0]["cooperativeKey"]}
-        asked = payment(rpc, agreed(self.terms, core.CSV_DELAY))
+        asked = payment(rpc, agreed(self.terms, self.csv_delay))
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
         if payer is not None:
             self.txid = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=payer)["txid"]
@@ -69,15 +75,16 @@ class Deposit:
                 "The wallet would pay for something else with the deposit's output")
 
     def join(self, signer, keys, **options):
-        return signer.call("join", self.index, "--csv-delay", core.CSV_DELAY, "--refund", self.refund, *keys, **options)
+        return signer.call("join", self.index, "--csv-delay", self.csv_delay, "--refund", self.refund, *keys, **options)
 
     def decision(self):
         """What the signer's decision says once the vault holds the authorized deposit."""
-        kept = record(agreed(self.terms, core.CSV_DELAY), AUTHORIZED).hex()
+        kept = record(agreed(self.terms, self.csv_delay), AUTHORIZED).hex()
         answer = json.loads(subprocess.run(
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
-            input=json.dumps({"record": kept, "terms": self.terms, "txid": self.txid, "blocks": BLOCKS})).stdout)
+            input=json.dumps({"record": kept, "terms": self.terms, "txid": self.txid, "blocks": BLOCKS,
+                              "rules": {"depth": 2, "csvDelay": self.csv_delay}})).stdout)
         if answer["payout"] is not None:
             # As the program prints it.
             self.file.write_text(json.dumps({**answer["payout"], "before": answer["before"]}))
@@ -150,7 +157,7 @@ def first(rpc, miner, deposit, restart):
 def moved(rpc, miner, deposit):
     """The depositor raises the payment's fee with Core's own command, which can move the deposit's output."""
     depositor, _ = deposit.signers
-    terms = agreed(deposit.terms, core.CSV_DELAY)
+    terms = agreed(deposit.terms, deposit.csv_delay)
 
     def bump(feerate):
         for step in range(40):
@@ -170,8 +177,8 @@ def moved(rpc, miner, deposit):
     bump(100)
     miner(1)
     depositor.call("pay", deposit.payment, "--feerate", 300, fails="A block already has the payment")
-    miner(core.CSV_DELAY - 1)
-    refund = depositor.call("back", deposit.txid, "--csv-delay", core.CSV_DELAY, "--feerate", 3)
+    miner(deposit.csv_delay - 1)
+    refund = depositor.call("back", deposit.txid, "--csv-delay", deposit.csv_delay, "--feerate", 3)
     require(refund["sent"], "Expected the refund to go out")
     miner(1)
     print(f"PASS: the depositor's wallet took {refund['sats']} sats back from an output that `bumpfee` had moved",
@@ -189,11 +196,11 @@ def second(rpc, miner, deposit):
     require((signed["signers"], signed["nonces"], signed["signatures"]) == (3, 2, 0) and not signed["complete"],
             "Expected no signature without the third nonce")
     depositor, operator, _ = deposit.signers
-    options = ("back", deposit.txid, "--csv-delay", core.CSV_DELAY, "--feerate", 3)
+    options = ("back", deposit.txid, "--csv-delay", deposit.csv_delay, "--feerate", 3)
     operator.call(*options, fails="does not hold the output's refund key")
     require(not depositor.call(*options)["sent"], "The refund went out before the CSV delay")
     # The payment has two confirmations.
-    miner(core.CSV_DELAY - 2 - BLOCKS)
+    miner(deposit.csv_delay - 2 - BLOCKS)
     require(deposit.decision() == "release", "Expected enough blocks for the payout")
     miner(1)
     require(deposit.decision() == "late", "Expected the payout to be late")
@@ -219,6 +226,8 @@ def second(rpc, miner, deposit):
             "Expected a refund with one input and one output through the leaf")
     print(f"PASS: without the third signer the depositor's wallet took {refund['sats']} sats back, restored from a "
           "backup that is older than the deposit", flush=True)
+    return {"refund_key": deposit.terms["refundKey"], "refund": shown["hex"],
+            "funding": rpc.call("gettransaction", deposit.txid, wallet="miner")["hex"]}
 
 
 def run(bitcoind, datadir, files):
@@ -232,7 +241,9 @@ def run(bitcoind, datadir, files):
         return new
 
     def mine(blocks):
-        parties[0].rpc.call("generatetoaddress", blocks, address, timeout=90)
+        # The coins of many blocks go to no wallet, which would keep each of them on the disk.
+        call = ("generatetodescriptor", blocks, "raw(51)") if blocks > 200 else ("generatetoaddress", blocks, address)
+        parties[0].rpc.call(*call, timeout=300)
 
     def restart():
         nonlocal node, rpc
@@ -268,9 +279,9 @@ def run(bitcoind, datadir, files):
 
         moved(rpc, mine, Deposit(rpc, 2, depositor, [operator], recipient, files))
 
-        deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner")
+        deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner", CSV_DELAY)
         mine(1)
-        second(rpc, mine, deposit)
+        return second(rpc, mine, deposit)
     finally:
         node.__exit__(None, None, None)
 
@@ -279,9 +290,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("datadir", type=Path)
     parser.add_argument("bitcoind", type=Path)
+    parser.add_argument("--record", type=Path, help="a file for the last refund, which the contract's tests read")
     args = parser.parse_args()
     with TemporaryDirectory() as files:
-        run(args.bitcoind, args.datadir, Path(files))
+        refund = run(args.bitcoind, args.datadir, Path(files))
+    if args.record is not None:
+        args.record.write_text("".join(f"{name} {value}\n" for name, value in refund.items()), encoding="utf-8")
 
 
 if __name__ == "__main__":
