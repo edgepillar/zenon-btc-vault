@@ -850,6 +850,10 @@ A seventy-ninth added the log of a run on mainnet's own blocks whose vault makes
 room for two weeks without Settlement.
 [2026-12-27 light vault two weeks manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-two-weeks.json) ·
 [2026-12-27 light vault two weeks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-two-weeks)
+An eightieth added the log of a devnet run whose release asks whether its
+Bitcoin node has seen a block lately.
+[2026-12-27 light vault fresh nodes manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-fresh-nodes.json) ·
+[2026-12-27 light vault fresh nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-fresh-nodes)
 
 ## Multi-asset and payable evidence
 
