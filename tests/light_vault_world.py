@@ -841,7 +841,8 @@ class World(Domain):
             self.waited += not self.pause and not self.outage
             if self.lost():
                 # The pauses have left the branch so long that its refund lies below the client's root.
-                self.attack()
+                if not self.forged:
+                    self.attack()
                 assert self.forged, "The client's root is on the miner's branch, and the forger was not paid"
                 return
             if not coinbase and not self.owner.paid and self.now % 20 == 0:
