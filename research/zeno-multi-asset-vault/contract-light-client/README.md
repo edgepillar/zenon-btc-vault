@@ -647,15 +647,16 @@ takes it back alone after the CSV delay. So the recipient can count on a payout
 only once it has confirmed, even after the authorization.
 
 ```sh
-bitcoin-cli createwallet vault
+bitcoin-cli -named createwallet wallet_name=vault load_on_startup=true
 wallet() {
   PYTHONPATH=/opt/zenon-btc-vault python3 -B -m vault_evidence.light_wallet --rpc-port 8332 \
     --cookie /var/lib/bitcoind/.cookie --wallet vault "$@"
 }
 ```
 
-A wallet with a passphrase has to be unlocked for every step but `share`. It may
-be locked between the two rounds of a signature.
+With `load_on_startup` the node opens the wallet again after a restart. A wallet
+with a passphrase has to be unlocked for every step but `share`. It may be locked
+between the two rounds of a signature.
 
 1. Every signer shows two public keys for the deposit with `wallet share 0`.
    The number is another one for each deposit. The signers send each other the
