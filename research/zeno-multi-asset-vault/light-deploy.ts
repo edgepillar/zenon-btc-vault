@@ -129,6 +129,12 @@ async function main(configPath: string, only: boolean): Promise<void> {
   const prices = await api.getPeripheryConfig()
   if (prices === null) throw new Error("Settlement names no prices")
   if (vault.contract !== undefined) await checkModule(client, network, vault.contract, vault.codeHash)
+  // Says each reason to wait once.
+  let told = ""
+  const waits = (reason: string) => {
+    if (reason !== told) say("WAITS", { reason })
+    told = reason
+  }
   const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
   // The receipt of a call that is out, however long its batch takes.
   const landed = async (what: string, hash: Hash) => {
@@ -142,7 +148,7 @@ async function main(configPath: string, only: boolean): Promise<void> {
         return status === "SUCCESS" ? result : undefined
       } catch (error) {
         if (!(error instanceof TimedOut)) throw error
-        say("WAITS", { reason: message(error) })
+        waits(message(error))
       }
     }
   }
@@ -155,7 +161,7 @@ async function main(configPath: string, only: boolean): Promise<void> {
         if (found === undefined) throw new ConfigError("The domain keeps no storage quotas")
         return found.purchased
       }
-      say("WAITS", { reason: lacking })
+      waits(lacking)
       await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
     }
   }
