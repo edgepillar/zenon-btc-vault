@@ -139,7 +139,7 @@ def pay(wallet, payment, feerate):
             # With less than none a block has spent its coins for something else.
             if "fee" in known and known["confirmations"] == 0:
                 versions.append((waits, txid, known["hex"]))
-    options, before = dict(payment["options"]), None
+    options, before = {**payment["options"], "add_to_wallet": False}, None
     if versions:
         # Of several that have replaced each other the mempool holds the last one. It drops that too once it asks for a
         # higher fee, but others may still have it. So the new payment spends the same coins, and only one can confirm.
@@ -150,6 +150,11 @@ def pay(wallet, payment, feerate):
     wallet.keep()
     sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
     require(sent["complete"], "The wallet cannot sign the payment")
+    # Core's own command would keep the payment and name it even if no node takes it, as one that adds too little fee.
+    checked, = wallet.rpc.call("testmempoolaccept", [sent["hex"]])
+    require(checked["allowed"], f"The node refuses the payment: {checked.get('reject-details')}"
+            f"{f'. The one before, {before}, still counts' if before else ''}")
+    wallet.rpc.call("sendrawtransaction", sent["hex"])
     # The wallet may pay for something else before anybody calls this again.
     wallet.keep()
     return {"txid": sent["txid"], "replaced": before}

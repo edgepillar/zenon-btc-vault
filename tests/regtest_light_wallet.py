@@ -64,7 +64,9 @@ class Deposit:
         # As the program prints it. The first fee is too low.
         payment_file = files / f"payment-{index}.json"
         payment_file.write_text(json.dumps(asked))
-        first, second = (depositor.call("pay", payment_file, "--feerate", feerate) for feerate in (2, 9))
+        first = depositor.call("pay", payment_file, "--feerate", 2)
+        depositor.call("pay", payment_file, "--feerate", 2.05, fails=f"The one before, {first['txid']}, still counts")
+        second = depositor.call("pay", payment_file, "--feerate", 9)
         require((first["replaced"], second["replaced"]) == (None, first["txid"]), "Expected one to replace the other")
         require(rpc.call("getrawmempool") == [second["txid"]], "Expected one payment only")
         outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]

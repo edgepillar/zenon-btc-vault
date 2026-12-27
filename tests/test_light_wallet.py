@@ -136,35 +136,45 @@ class PayoutTests(unittest.TestCase):
         # Before the payment, and then what the payment itself has made.
         def send(*_):
             self.assertEqual(locked, ["c1"])
+            return {"complete": True, "txid": "c4", "hex": "raw c4"}
+
+        def broadcast(raw):
+            self.assertEqual(raw, "raw c4")
             coins.append({"txid": "c4", "vout": 0, "label": "vault 8", "amount": Decimal("0.01"), "spendable": True})
-            return {"complete": True, "txid": "c4"}
 
         locked.clear()
         found = light_wallet.pay(
             wallet(getaddressinfo={"ismine": True}, getrawmempool=[], listreceivedbyaddress=[], listunspent=unspent,
-                   lockunspent=lock, send=send), {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
+                   lockunspent=lock, send=send, testmempoolaccept=[{"allowed": True}],
+                   sendrawtransaction=broadcast),
+            {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
         self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
 
     def test_a_payment_takes_the_coins_of_the_one_before(self):
         own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
         lost = {"confirmations": -3, "fee": Decimal("-0.1")}
 
-        def pays(mempool, **known):
+        def pays(mempool, refused=None, **known):
             asked = []
 
             def send(*given):
                 asked.append(given[-1])
-                return {"complete": True, "txid": "new"}
+                return {"complete": True, "txid": "new", "hex": "raw"}
+
+            def broadcast(raw):
+                self.assertEqual((raw, refused), ("raw", None))
 
             found = light_wallet.pay(
                 wallet(getaddressinfo={"ismine": True}, getrawmempool=mempool, listunspent=[], send=send,
-                       listreceivedbyaddress=[{"txids": list(known)}],
+                       listreceivedbyaddress=[{"txids": list(known)}], sendrawtransaction=broadcast,
+                       testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
                        gettransaction=lambda txid: {**known[txid], "hex": txid},
                        decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {"change_position": 2}}, 5)
             coins = asked[0].get("inputs")
             more = {"inputs": coins, "add_inputs": True} if coins else {}
-            self.assertEqual(asked[0], {"change_position": 2, **more})
+            # Core's own command would keep a payment that the node refuses.
+            self.assertEqual(asked[0], {"change_position": 2, "add_to_wallet": False, **more})
             return found["replaced"], coins and [coin["txid"] for coin in coins]
 
         self.assertEqual(pays([]), (None, None))
@@ -175,6 +185,10 @@ class PayoutTests(unittest.TestCase):
         self.assertEqual(pays([], a=lost, b=others), (None, None))
         with self.assertRaisesRegex(RegtestError, "Another wallet has made the payment b"):
             pays(["b"], a=own, b=others)
+        with self.assertRaisesRegex(RegtestError, "refuses the payment: too little. The one before, a, still counts$"):
+            pays(["a"], "too little", a=own)
+        with self.assertRaisesRegex(RegtestError, "refuses the payment: too little$"):
+            pays([], "too little")
         with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
             pays([], a={**own, "confirmations": 1})
 
