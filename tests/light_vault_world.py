@@ -41,6 +41,9 @@ from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
 
 
+# What Zeno gives an input at most.
+INPUT_GAS = 2_000_000
+
 
 @dataclass(frozen=True)
 class Sizes:
@@ -53,20 +56,21 @@ class Sizes:
     shares: tuple
     tries: int
     waits: int
-    # The most gas that the relayer uses in a day.
+    # The most gas that the relayer uses in a day, and what it gives a call. With regtest's sizes some operators give so
+    # little that a full piece does not always fit. A tick does, and a block right after one.
     gas: int
+    limits: tuple = (INPUT_GAS,)
     # How many times longer and rarer than on regtest pauses and outages are, and how much rarer programs start again.
     scale: int = 1
 
 
 # The fixture's, in contract-light-client/src/regtest.rs.
 REGTEST = Sizes(Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96), light_owner.REFUND,
-                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6)
+                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6, (INPUT_GAS, INPUT_GAS, 1_400_000))
 # Every how many blocks above its root the client keeps a hash once the root has passed.
 KEPT = 8
 # A block comes every ten minutes.
 BLOCK = 60
-INPUT_GAS = 2_000_000
 # After so many Momentums without a receipt a program gives up on it.
 RECEIPT = 60
 # The contract's errors for evidence from another chain, for headers on a block that it does not know, and for a block
@@ -90,7 +94,7 @@ def documented():
     settled = [rule["settled"] for rule in rules if "settled" in rule]
     assert len(settled) == 2 and settled[0] == settled[1], settled
     return Sizes(Rules(**relayer["vault"]["rules"], margin=relayer["margin"]), light_owner.Settled(**settled[0]),
-                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, 10)
+                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, scale=10)
 
 
 class LightVault(Vault):
@@ -381,7 +385,7 @@ class Relayer(Program):
     Settlement takes a call some Momentums after it went out, and the process hears what became of it once the proven
     state shows it."""
 
-    def __init__(self, world, account, interval, latency, rules):
+    def __init__(self, world, account, interval, latency, rules, limits=(INPUT_GAS,)):
         super().__init__(world)
         # What the contract's module fixes of its client.
         self.rules = rules
@@ -390,13 +394,13 @@ class Relayer(Program):
         self.alerts, self.closed = Counter(), None
         self.lag, self.seen, self.gas = 0, 8, []
         self.flying, self.sent = deque(), 0
-        # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
-        # after one.
-        self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_400_000]), 0
+        self.limit, self.lost = world.random.choice(limits), 0
         # When the process started, how many pieces have failed since it did not know what the one before had sent, and
         # of how many failures it has never heard, since the executor was down for too long. What it sent after such a
         # piece fails as well, and that is what it hears of first.
         self.began, self.blind, self.unheard = 0, 0, 0
+        # Up to which Momentum the state holds the calls that its decision rests on.
+        self.edge = 0
 
     @property
     def options(self):
@@ -463,7 +467,7 @@ class Relayer(Program):
         world = self.world
         if op == "open":
             yield 1
-            self.closed = world.closed
+            self.closed, self.edge = world.closed, world.edge
             return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": world.spare}
         if op == "read":
             return self.proven(asked["key"])
@@ -483,7 +487,7 @@ class Relayer(Program):
             self.sent += 1
             number = self.sent
             self.own.add(number)
-            self.flying.append((world.now + self.latency, number, asked["method"], arguments, world.edge < self.began))
+            self.flying.append((world.now + self.latency, number, asked["method"], arguments, self.edge < self.began))
             while any(call[1] == number for call in self.flying):
                 yield MOMENTUM
             return {"id": number, "inputs": len(world.taken)}
@@ -563,6 +567,9 @@ class World(Domain):
         self.random, self.fixture, self.sizes, rules = Random(seed), Fixture(FIXTURE), sizes, sizes.rules
         # When the domain's executor is back, if it is down, and how often it was.
         self.executor, self.back, self.outages = Random(f"executor {seed}"), 0, 0
+        # The public chain's tip when the executor went down, and until when the relayer may still ask for the blocks
+        # since then.
+        self.before, self.asks = 0, 0
         # The miner's share of the public chain's hashrate, how far the proven state lies behind, the relayer's
         # interval, and how long a call of its takes to arrive.
         self.share, late = self.random.choice(sizes.shares), self.random.choice([0, 0, 6, 40])
@@ -575,9 +582,10 @@ class World(Domain):
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
         self.public, self.private = Branch(self.fixture.blocks[:]), None
-        self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules)
+        self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules,
+                               sizes.limits)
         # The guarantee rests on the one relayer that is always up.
-        self.helper = Relayer(self, SECOND, 4, 1, rules) if self.random.random() < 0.3 else None
+        self.helper = Relayer(self, SECOND, 4, 1, rules, sizes.limits) if self.random.random() < 0.3 else None
         self.owner, self.pause, self.until, self.pauses, self.forged = None, 0, 0, 0, False
         # For how long the contract has been off the node's chain, by how, and what is enough for the relayer.
         self.off = {}
@@ -726,10 +734,13 @@ class World(Domain):
         if self.outage:
             if self.now >= self.back:
                 self.resume()
+                # A decision whose first values are from before looks at each block that the state now shows besides.
+                self.asks = self.now + (self.public.tip - self.before) // MOMENTUM + 1
         elif self.shown is not None and self.executor.random() < 1 / 1_200 / self.sizes.scale:
             length = self.executor.randint(*self.executor.choice([(20, 200), (20, 200), (600, 1_800)]))
             self.back = self.now + self.sizes.scale * length
             self.outages += 1
+            self.before = self.public.tip
             self.stop()
             for relayer in filter(None, (self.relayer, self.helper)):
                 if relayer.process is not None:
@@ -774,7 +785,7 @@ class World(Domain):
             if random.random() < 0.02:
                 self.stranger()
             self.attack()
-        if self.outage:
+        if self.outage or self.now < self.asks:
             self.off.clear()
         else:
             self.check()
@@ -942,7 +953,7 @@ def main():
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
               f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
-              f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas) / 1e6:.2f} M at most, "
+              f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas, default=0) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "
               f"{0 if helper is None else len(helper.gas)} calls of another, "
               f"off the node's chain for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
