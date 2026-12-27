@@ -130,7 +130,7 @@ relayer needs to answer. That time counts from the end of the last pause, since
 nobody can hand over the blocks that come in one. The owner's calls go out when
 the decision says so, and the contract has to take them then. In half of the
 worlds the domain's executor is down now and then, for up to five hours. No
-block and no call of the owner may go twice because of that. CI plays 39 of
+block and no call of the owner may go twice because of that. CI plays 42 of
 these worlds with every change, and 2,500 others on request.
 
 Another [test](../../../tests/light_vault_history.py) plays nine weeks of

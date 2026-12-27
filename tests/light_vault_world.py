@@ -389,9 +389,9 @@ class Relayer(Program):
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
             if receipt["status"] != "SUCCESS":
-                # Another relayer has taken the quota for more room.
+                # Another relayer has taken the quota for more room, or the process before this one has.
                 if method == "fill" and receipt["status"] == "STORAGE_QUOTA_EXCEEDED":
-                    assert world.helper is not None, receipt
+                    assert world.helper is not None or blind, receipt
                     self.answered(number, receipt)
                     continue
                 # A piece that needs too much gas, or one after it, whose parent the client then does not know. Or the
