@@ -231,11 +231,11 @@ mainnet's rules a configuration looks like this:
   "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
-    "interface": "btc_vault_light_mainnet.interface.json",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
     "rules": { "depth": 576, "delay": 2160, "patience": 360, "steps": 4, "room": 2500 }
   },
   "key": {
-    "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,
+    "file": "/etc/spv-relayer/light/key.json", "passwordCredential": "relayer-password", "index": 0,
     "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
   },
   "repository": "/opt/zenon-btc-vault",
@@ -245,8 +245,10 @@ mainnet's rules a configuration looks like this:
   ],
   "intervalMs": 60000, "lagAlert": 3, "ageAlert": 180, "margin": 30, "plasmaLimit": "2000000",
   "storageAlert": 262144,
-  "budget": { "gasPerDay": 1000000000, "state": "budget.json" },
-  "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
+  "budget": { "gasPerDay": 1000000000, "state": "/var/lib/spv-relayer/light/budget.json" },
+  "alert": [
+    "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/light/webhook.json"
+  ]
 }
 ```
 
@@ -288,8 +290,12 @@ as much. An account with less does proof of work for each call.
 An executor of its own, the alert command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer). The same
 [systemd template](../spv-relayer@.service) runs it with a drop-in whose
-`ExecStart=` names `flows/light-relayer-service.ts`. Two relayers do not get in
-each other's way. A `relay` of blocks that the client has already is a `tick`.
+`ExecStart=` names `flows/light-relayer-service.ts`. The paths above are those
+of an instance `light`. It can write in its own directory below `/var/lib` only,
+so the budget has to lie there. It also has to read [each node's
+cookie](../spv-operating.md#the-relayer). Without systemd `passwordFile` names a
+file with the key's password. Two relayers do not get in each other's way. A
+`relay` of blocks that the client has already is a `tick`.
 
 An alert is posted once when it begins and once when it ends.
 
