@@ -199,14 +199,14 @@ CI does that on request.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later.
-6. The same program buys storage quota for it: 650 KB for the room, up to 180 KB for the blocks
-   above the root, some 630 KB for each year of kept hashes, and 260 bytes for
-   each deposit. With less than the first two the client may stand still until
-   somebody buys more. A reserve helps after two weeks in which Settlement took
-   no calls, since the blocks that come at once then take 420 KB of the room.
-   With as much in reserve the vault takes deposits again after four hours.
-   Without it the client's root has to make the room first, which takes 38
-   hours.
+6. The same program buys storage quota for it: 650 KB for the room, up to 180 KB
+   for the blocks above the root, some 630 KB for each year of kept hashes, and
+   260 bytes for each deposit. With less than the first two the client may stand
+   still until somebody buys more. A reserve helps after two weeks in which
+   Settlement took no calls, since the blocks that come at once then take 420 KB
+   of the room. With as much in reserve the vault takes deposits again after
+   four hours. Without it the client's root has to make the room first, which
+   takes 38 hours.
 7. Start [a relayer](#running-a-relayer) before the first deposit, and better
    two by different people. The first call puts the client into the contract.
    Once the client is level with the network, the relayer makes the room, in
@@ -323,9 +323,9 @@ four chunks, each of which needs the plasma of some 500 fused QSR at the lowest
 price. An account with less does proof of work for many minutes instead.
 
 The program prints the contract's ID. Put it into `vault` as `contract` then,
-since without it the program would deploy another contract the next time. With it
-the program deploys nothing and buys only what the quota lacks of `storage`. So
-anybody can top a vault up with it, from an account of their own.
+since without it the program would deploy another contract the next time. With
+it the program deploys nothing and buys only what the quota lacks of `storage`.
+So anybody can top a vault up with it, from an account of their own.
 
 ## Running a relayer
 
