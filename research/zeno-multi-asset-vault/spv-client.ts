@@ -218,6 +218,9 @@ export async function retried<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+// What `awaited` throws once it has waited for long enough.
+export class TimedOut extends Error {}
+
 // Tries `poll` again until it gives a value, or throws after a while. It is for
 // a call that is already out: a node or a gateway that does not answer says
 // nothing about it, so that ends the wait only after `silentMs`. A check that
@@ -239,7 +242,7 @@ export async function awaited<T>(
     }
     const now = Date.now()
     if (now - start >= timeoutMs || silent !== undefined && now - silent.since >= silentMs) {
-      throw new Error(`Timed out waiting for ${what}${silent === undefined ? "" : `: ${message(silent.error)}`}`)
+      throw new TimedOut(`Timed out waiting for ${what}${silent === undefined ? "" : `: ${message(silent.error)}`}`)
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs))
   }
@@ -580,8 +583,32 @@ export class VaultClient {
     return await this.accepted(await this.publishCall(data, attached))
   }
 
+  // The account's newest send that handed this payload over in chunks, if one of
+  // its last blocks did and Settlement took it. Settlement forgets the chunks
+  // with that, so without this look a program that is started again would hand
+  // all of them over once more.
+  async handedOver(payload: Uint8Array): Promise<Hash | undefined> {
+    const { key, publisher } = this.caller
+    const { ledger, embedded: { settlement: api } } = this.zenon
+    await publisher.finish()
+    const { payloadHash, fee } = settlement.planChunkedInput(payload, { znnPerByteOfPayload: 1n }, 0)
+    const { data } = api.chunkedInputFinalize(this.options.zenon.domainId, payloadHash, fee)
+    // The node lists the newest block first, up to a thousand.
+    for (const block of (await ledger.getAccountBlocksByPage(key.address)).list) {
+      const same = block.toAddress.toString() === SETTLEMENT_ADDRESS.toString() && data.equals(block.data)
+      if (same && await this.took(block.hash)) return block.hash
+    }
+    return undefined
+  }
+
   // The hash of a send to Settlement, once Settlement has accepted it.
   async accepted(hash: Hash): Promise<Hash> {
+    if (!await this.took(hash)) throw new Error(`Settlement rejected ${hash}`)
+    return hash
+  }
+
+  // Whether Settlement has accepted a send, once it has received it.
+  private async took(hash: Hash): Promise<boolean> {
     const { ledger } = this.zenon
     const receive = await awaited(`the receive of ${hash}`, async () =>
       (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined, { silentMs: SILENT_MS })
@@ -590,9 +617,8 @@ export class VaultClient {
       return block?.confirmationDetail ? block : undefined
     }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
-    const accepted = Buffer.from(confirmed.data)
-    if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
-    return hash
+    const answer = Buffer.from(confirmed.data)
+    return answer.length === 8 && answer.readBigUInt64BE() === 1n
   }
 
   private async record(
