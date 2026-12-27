@@ -794,7 +794,7 @@ class World(Domain):
         """How many Momentums the relayer needs at most to hand over so many blocks."""
         relayer = self.relayer
         # Where the fork lies deep, the relayer reads more values to find it.
-        look, piece = self.late + relayer.interval, relayer.latency + (1 if blocks < 40 else 2)
+        look, piece = self.late + relayer.interval, relayer.latency + (1 if blocks < 24 else 2)
         if relayer.limit == INPUT_GAS:
             return look + piece * (3 + blocks // relayer.rules.steps)
         # It has to hear of what did not fit, and then sends smaller pieces, and first the ticks that the root needs.
