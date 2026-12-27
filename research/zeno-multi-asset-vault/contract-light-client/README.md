@@ -315,7 +315,9 @@ tests use its version 32.1.
 [`light-deploy.ts`](../light-deploy.ts) deploys the module and buys storage
 quota for it. `codeHash` is the module's hash, which several people should have
 got from builds of their own. `storage` is the quota that the contract has to
-have, in bytes. This one is for the first weeks, with a reserve:
+have, in bytes. This one is for the first weeks, with a reserve. Whoever runs
+the domain names its `gateway`, its `domainId` and its `network`, the name that
+its chain ID is made from. The program ends if the gateway has another one:
 
 ```json
 {
@@ -522,7 +524,12 @@ then registers the deposit. `rules.settled` is the module's `FUNDING`,
 deposit in this asset. With another delay the vault does not take the deposit,
 and the bitcoin comes back only after the delay that the owner has named.
 `amount` is the deposit in the asset's smallest unit, which comes back in full,
-and `sats` the bitcoin. The program attaches the fee to the deposit:
+and `sats` the bitcoin. The program attaches the fee to the deposit.
+
+The bitcoin can be paid out to a Taproot address only, one that starts with
+`bc1p`. `recipient` is that address as the `witness_program` that
+`bitcoin-cli validateaddress` prints for it, and not a public key from a wallet.
+The other two keys come from [the wallets](#sharing-the-releases-key):
 
 ```json
 {
@@ -698,9 +705,9 @@ between the two rounds of a signature.
    it pays for nothing with them. Until then a payment from the same wallet can
    fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
-   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Then the
-   first one signs, and the PSBT goes round until it is `complete`, which takes
-   each of them twice:
+   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Its
+   `address` has to be the recipient's. Then the first one signs, and the PSBT
+   goes round until it is `complete`, which takes each of them twice:
 
    ```sh
    wallet sign payout.json --blocks 144
