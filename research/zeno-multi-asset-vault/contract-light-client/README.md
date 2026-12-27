@@ -288,7 +288,8 @@ mainnet's rules a configuration looks like this:
 ```
 
 `margin` says how many Momentums before the clock would stand it sends an input.
-Each block goes once. It goes again only if its call has failed, or if the
+Each block goes once. It goes again only if its call has failed, if the
+connection to the Zenon node broke before the node had answered, or if the
 vault's state holds the call and does not show the block. So a domain whose
 executor was down for a week finds each block once, and has soon caught up.
 After a piece that needs more gas than an input has, it sends half as many
