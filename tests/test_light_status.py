@@ -67,6 +67,14 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(list(look(values, grow(GENESIS, 40, salt=3))[1]), ["disconnected"])
         self.assertEqual(list(look(values, grow(GENESIS, 9), momentum=61)[1]), ["node", "silent"])
 
+    def test_a_node_that_sees_no_blocks_may_have_lost_its_network(self):
+        chain = grow(GENESIS, 30)
+        # The blocks here have the time 0.
+        for age, now, expected in ((None, 1 << 30, []), (180, 10_799, []), (180, 10_800, ["old"])):
+            self.assertEqual(list(survey(Client(held_by(chain)), chain, 50, 3, 60, age=age, now=now)[1]), expected)
+        self.assertEqual(list(survey(Client(held_by(chain)), grow(chain, 4), 50, 3, 60, age=1, now=60)[1]),
+                         ["old", "behind"])
+
     def test_a_vault_without_room_takes_no_deposit(self):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300, room=208 * 96 - 1))
@@ -97,6 +105,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual((whole["deposit"], whole["tip"], whole["findings"]), (None, 30, {}))
         # That name asks the caller for a value, so a whole answer may not have it.
         self.assertNotIn("missing", whole)
+        self.assertIn("old", answer(values, txid=None, age=180)["findings"])
         with self.assertRaisesRegex(RegtestError, "no light client yet"):
             answer({b"head": None})
 

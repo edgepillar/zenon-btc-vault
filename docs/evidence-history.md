@@ -841,6 +841,11 @@ catches up from far behind: the vault on the devnet, on mainnet's own blocks
 after a fall of the difficulty, and what proving its calls costs.
 [2026-12-27 light vault far behind manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-far-behind.json) ·
 [2026-12-27 light vault far behind checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-far-behind)
+A seventy-eighth added the logs of two runs whose programs look at more before
+the bitcoin goes out, and at whether their nodes still see their networks: the
+vault on the devnet and on mainnet's own blocks.
+[2026-12-27 light vault looks first manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-looks-first.json) ·
+[2026-12-27 light vault looks first checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-looks-first)
 
 ## Multi-asset and payable evidence
 

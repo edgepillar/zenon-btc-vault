@@ -130,7 +130,7 @@ relayer needs to answer. That time counts from the end of the last pause, since
 nobody can hand over the blocks that come in one. The owner's calls go out when
 the decision says so, and the contract has to take them then. In half of the
 worlds the domain's executor is down now and then, for up to five hours. No
-block and no call of the owner may go twice because of that. CI plays 39 of
+block and no call of the owner may go twice because of that. CI plays 42 of
 these worlds with every change, and 2,500 others on request.
 
 Another [test](../../../tests/light_vault_history.py) plays nine weeks of
@@ -142,9 +142,11 @@ domain's executor is down for four days, in which the relayer makes 159 calls.
 After the five weeks the client has to be level with the network within five
 days, and else within three hours. Its clock may not stand meanwhile, and in the
 end the vault has to take deposits. The operator hears of the pause, the outage
-and the budget of the days after the five weeks, and of nothing else. On 25
-December 2026 a shorter form of the test also held for the blocks from height
-959,144 on
+and the budget of the days after the five weeks, and of nothing else. In a
+second run the client is three weeks behind, in a vault with storage for 1,200
+blocks. None of the relayer's calls may fail there, and it is level after a day
+and an hour. On 25 December 2026 a shorter form of the test also held for the
+blocks from height 959,144 on
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
 
 ## Before a deployment
@@ -218,7 +220,8 @@ mainnet's rules a configuration looks like this:
     { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
     { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
   ],
-  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "plasmaLimit": "2000000", "storageAlert": 262144,
+  "intervalMs": 60000, "lagAlert": 3, "ageAlert": 180, "margin": 30, "plasmaLimit": "2000000",
+  "storageAlert": 262144,
   "budget": { "gasPerDay": 500000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
@@ -269,14 +272,15 @@ An alert is posted once when it begins and once when it ends.
 | Alert | What it says | What to do |
 | --- | --- | --- |
 | `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
-| `disconnected` | No node's chain holds the client's root | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
+| `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
+| `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers. It answers from an old chain, so the client may miss the public one's blocks |
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
@@ -300,15 +304,16 @@ block. A pause of Settlement adds its own length to each wait of the vault.
 | The vault pays the deposit back | 30 hours after the block of that refund |
 
 [`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
-wallet has to pay, once the client follows the node's chain and somebody keeps
-it running. With the payment's `txid` in the configuration it waits until the
-client has settled the payment's block, and then registers the deposit.
-`rules.settled` is the module's `FUNDING`, `csvDelay` its `CSV_DELAY`, `room`
-its `ROOM`, and `fee` what it takes for a deposit in this asset. With another
-delay the vault does not take the deposit, and the bitcoin comes back only after
-the delay that the owner has named. `amount` is the deposit in the asset's
-smallest unit, which comes back in full, and `sats` the bitcoin. The program
-attaches the fee to the deposit:
+wallet has to pay, once the client follows the node's chain, somebody keeps it
+running, the vault has storage for a deposit, Settlement takes one, and the
+owner's account holds it with the fee. With the payment's `txid` in the
+configuration it waits until the client has settled the payment's block, and
+then registers the deposit. `rules.settled` is the module's `FUNDING`,
+`csvDelay` its `CSV_DELAY`, `room` its `ROOM`, and `fee` what it takes for a
+deposit in this asset. With another delay the vault does not take the deposit,
+and the bitcoin comes back only after the delay that the owner has named.
+`amount` is the deposit in the asset's smallest unit, which comes back in full,
+and `sats` the bitcoin. The program attaches the fee to the deposit:
 
 ```json
 {
@@ -339,8 +344,11 @@ attaches the fee to the deposit:
 Once the owner has taken the bitcoin back,
 [`light-refund.ts`](../light-refund.ts) waits until the client has settled the
 refund's block, sends a long coinbase ahead in pieces, and gets the deposit
-back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
-`refunds` every refund of it that the owner has signed:
+back. Once the vault has paid, the domain's executor sends the deposit on to the
+owner's account after the domain's withdrawal delay, and the owner receives it
+there with any wallet. A deposit that the vault refuses comes back in the same
+way. `rules.settled` is the module's `REFUND`, `txid` the payment, and `refunds`
+every refund of it that the owner has signed:
 
 ```json
 {
@@ -364,6 +372,11 @@ back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
 }
 ```
 
+The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
+plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a
+long coinbase. With less it does proof of work, which takes minutes for each
+call.
+
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
 of the payment or the refund until the vault has taken its proof. If it no
@@ -377,7 +390,9 @@ if it gets the first payment's `inputs` along with the same `outputs` and
 `options`, and so does [`pay`](#sharing-the-releases-key) below. The new `txid`
 then takes the place of the old one. In the same way `refunds` gets each refund
 that went out. No bitcoin and no deposit goes out once the client has had no
-input for `quiet` Momentums, 720 by default. Both programs have [run on the
+input for `quiet` Momentums, 720 by default. And no deposit follows a payment
+that something has spent, or that the owner can take back by now, since nobody
+would let a payout out any more. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 
 ## A payout
@@ -518,7 +533,7 @@ for anybody with a Bitcoin node of their own:
   },
   "repository": "/opt/zenon-btc-vault",
   "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
-  "limits": { "behind": 8, "silent": 360, "waiting": 180, "storage": 262144, "room": 1500 }
+  "limits": { "behind": 8, "silent": 360, "waiting": 180, "storage": 262144, "room": 1500, "age": 180 }
 }
 ```
 
@@ -533,6 +548,7 @@ also says what the vault holds for it.
 | `silent` | No input has reached the client for more than `limits.silent` Momentums, so its clock stands. No relayer seems to run |
 | `branch` | The client follows a branch that the node's chain does not hold |
 | `disconnected`, `node` | The node's chain does not hold the client's root, or ends below it |
+| `old` | The node has seen no block for `limits.age` minutes, so it may have lost its network |
 | `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
 | `closed` | Settlement takes no calls |
 | `storage` | The vault has less storage quota left than `limits.storage` |
@@ -565,6 +581,14 @@ also says what the vault holds for it.
   year, and somebody has to buy it. If nobody does, the vault takes no more
   deposits after some days. The client goes on for about half a year, until the
   room is used up.
+- A domain bounds what its contracts may pay out of an asset in one batch, at
+  1,000 ZNN in Zeno's own runbook, but not what goes in. The vault pays a
+  deposit back in one call, which fails above that bound. So such a deposit
+  would stay in the vault until Settlement's administrator raises the bound, and
+  the owner's program hands none over. A larger one has to come in parts, each
+  with a payment of its own. The administrator can also pause a domain and
+  change its runtime, which the [older
+  note](../registrar-spv.md#what-remains-trusted) describes.
 - The fee is a part of the module, so it cannot follow the price of quota. The
   contract keeps the fees, since no call pays them out.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,

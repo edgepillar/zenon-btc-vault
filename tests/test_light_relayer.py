@@ -304,6 +304,22 @@ class DecisionTests(unittest.TestCase):
         lagging, _ = asked(storage(client, last=100), Node(client.blocks[:29]), momentum=110)
         self.assertEqual((lagging.kind, lagging.method), ("behind", "tick"))
 
+    def test_an_answer_that_comes_too_late_is_none(self):
+        public = grow(GENESIS, 20)
+        # A branch leaves the public chain after block `fork`, and the client learned of its block `h` at `10·h`. The
+        # twentieth one makes the first deep enough for the root, which passes four blocks in an input.
+        for fork, clock, expected in ((2, 270, "disconnected"), (2, 269, "answer"), (3, 280, "disconnected"),
+                                      (4, 500, "answer")):
+            values = learned(grow(public, 30, salt=1, at=fork), public, fork, clock)
+            action, _ = asked(values, grow(public, 20), momentum=10)
+            self.assertEqual(action.kind, expected)
+        # Among values that were read at different times the root may have passed a block already.
+        values = learned(grow(public, 30, salt=1, at=8), public, 8, 400)
+        values[level_key(1)] = public.hash(1)
+        self.assertEqual(asked(values, grow(public, 20), momentum=10)[0].kind, "answer")
+        # Without more work on the public chain it is behind as before.
+        self.assertEqual(asked(values, grow(public, 2), momentum=10)[0].kind, "behind")
+
     def test_a_shorter_chain_with_more_work_is_an_answer(self):
         client = grow(GENESIS, 30)
         node = grow(client, 6, bits=HARD, at=20)
@@ -493,6 +509,24 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((number, sorted(found)), (chosen, alerts))
         with self.assertRaises(RegtestError):
             light_relayer.choose(light_relayer.look_all([rpc(None), rpc(None)], root))
+
+    def test_it_says_when_no_node_sees_blocks_any_more(self):
+        node = grow(GENESIS, 30)
+
+        def found(*nodes, age=180):
+            """The alerts at the time 100,000 for nodes with their heights and the times of their newest blocks."""
+            views = [light_relayer.View("connected", Node(node.blocks[:height + 1]), height, seen)
+                     for height, seen in nodes]
+            return light_relayer.choose(views, 3, age, 100_000)[1]
+
+        fresh, old = 100_000 - 180 * 60 + 1, 100_000 - 180 * 60
+        self.assertEqual((found((30, fresh)), found((30, old), age=None), found((30, None))), ({}, {}, {}))
+        self.assertEqual(found((30, old)), {"node-1-old": "Node 1 has seen no block for 180 minutes"})
+        self.assertEqual(list(found((29, old), (30, old))), ["node-1-old", "node-2-old"])
+        # A node that lags behind another one is old as well.
+        self.assertEqual(list(found((27, old), (30, fresh))), ["node-1-lagging"])
+        with self.assertRaises(RegtestError):
+            found((30, fresh), age=0)
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):

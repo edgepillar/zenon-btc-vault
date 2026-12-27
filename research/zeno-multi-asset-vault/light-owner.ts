@@ -48,9 +48,10 @@ export interface LightStep extends OwnerStep {
   at: number | null
 }
 
-// The client's head and the vault's record at one batch, in hex.
+// The client's head and the vault's record at one batch, in hex. For a deposit also how many bytes of storage quota the vault
+// has left, where its domain keeps one.
 export interface LightState {
-  vault: { momentum: string; head: string | null }
+  vault: { momentum: string; head: string | null; spare?: number }
   deposit: { record: string | null }
 }
 
@@ -157,7 +158,9 @@ export function lightIO(
         batch = await client.snapshot(client.beside ? "pending" : "latest", `0x${HEAD_KEY}`)
         const head = await batch.leaf(`0x${HEAD_KEY}`)
         const record = key === null ? null : await batch.leaf(`0x${key}`)
-        return { vault: { momentum: String(await client.momentum()), head }, deposit: { record } }
+        const quota = way === "deposit" ? await batch.quota() : undefined
+        const spare = quota === undefined ? {} : { spare: quota.purchased - quota.used }
+        return { vault: { momentum: String(await client.momentum()), head, ...spare }, deposit: { record } }
       })
       return { state, domain: (await client.domain()).domain }
     },
@@ -169,6 +172,7 @@ export function lightIO(
         "vault_evidence.light_owner", "--rpc-port", String(rpcPort), "--cookie", cookie, way,
       ], JSON.stringify({
         ...input, momentum: Number(state.vault.momentum), values: known, from: config.from ?? 0,
+        ...(state.vault.spare === undefined ? {} : { spare: state.vault.spare }),
         ...(rules === undefined ? {} : { rules }), ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
       })), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
     },

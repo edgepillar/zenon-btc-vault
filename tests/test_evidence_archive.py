@@ -248,6 +248,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-27-light-vault-far-behind.json":
         ("1214e86a81a6eca11bb03896c29a368341a51dc30c004c73a13cbb41112a4156",
          "manifest-2026-12-27-light-vault-far-behind.json", "SHA256SUMS-2026-12-27-light-vault-far-behind"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-27-light-vault-looks-first.json":
+        ("410ffffbbe38c88e82009a5406b99fcd38cdb80096ad10bf6c0b827af3ba5f35",
+         "manifest-2026-12-27-light-vault-looks-first.json", "SHA256SUMS-2026-12-27-light-vault-looks-first"),
 }
 
 

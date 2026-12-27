@@ -123,6 +123,8 @@ test("a refused call raises an alert", async () => {
   )
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised refused", "cleared refused", "follow from 30"])
+  // Such a call has not kept the client's clock running.
+  assert.deepEqual(known.map(({ last }) => last), [0n, 0n, 0n, 130n, 130n])
   // The loop forgets what a refused call has sent.
   assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, undefined, undefined, 34, 34])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 100])
@@ -334,7 +336,7 @@ test("the service takes the configuration that its page shows, and refuses a wro
     { margin: 360 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
-    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
+    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { ageAlert: 0 }, { storageAlert: 0 },
     { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 9, room: 1_500 } } },
     { vault: { ...config.vault, rules: { depth: 576, delay: 360, patience: 360, steps: 4, room: 1_500 } } },
     { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4, room: 1_500 } } },

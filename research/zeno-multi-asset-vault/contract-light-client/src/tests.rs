@@ -514,6 +514,26 @@ fn one_call_pays_the_deposit_back() {
     refunds(false);
 }
 
+/// A domain bounds what its contracts may pay out of an asset in one batch, and no
+/// call may pay out more. It does not bound a deposit. So one above that bound stays
+/// in the vault until Settlement's administrator has raised it, and the owner's
+/// program hands none over.
+#[test]
+fn a_deposit_above_what_a_batch_pays_out_stays() {
+    let fixture = fixture();
+    let mut domain = with_a_refund(&fixture, 1 << 22);
+    let (owner, deposit) = (domain.owner, fixture.deposit);
+    domain.wait(60);
+    domain
+        .domain
+        .set_withdrawal_cap(ZNN, U256::from(deposit - 1));
+    let receipt = domain.refund(owner, &fixture.first_refund);
+    assert_eq!(receipt.status, Status::RuntimeFault);
+    assert!(receipt.outbox.is_empty());
+    domain.domain.set_withdrawal_cap(ZNN, U256::from(deposit));
+    domain.refund(owner, &fixture.first_refund).assert_success();
+}
+
 #[test]
 fn a_refund_ends_an_authorization() {
     refunds(true);

@@ -5,6 +5,9 @@ it is down for five weeks and for two days, then Settlement takes no calls for a
 down. The contract runs in an executor, where no call gets more than 2 million gas, and has the storage quota that the
 page asks for. The relayer's operator has to hear of what goes wrong and of nothing else.
 
+In a second run the client is three weeks behind, and the vault has storage for a third of these blocks only. The
+relayer has gas enough, so it has to wait for storage and may not send what does not fit.
+
     python3 -B -m tests.light_vault_history <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light <headers> \\
         <first height> [--budget <gas for a day>]
 
@@ -22,8 +25,8 @@ from tests.spv_vault_world import MOMENTUM, RELAYER
 from vault_evidence.light_relayer import LEVEL, Rules
 
 DAY = 86_400 // MOMENTUM
-# For the room, for the blocks above the root, and for the kept hashes of two months.
-STORAGE = 390_000 + 180_000 + 105_000
+# For the room, for the blocks above the root, and for the kept hashes of two months. And what holds some 1,200 blocks.
+STORAGE, LITTLE = 390_000 + 180_000 + 105_000, 250_000
 
 
 class MainnetVault(LightVault):
@@ -52,11 +55,11 @@ class Documented(Relayer):
 
 
 class History(Domain):
-    def __init__(self, program, directory, chain, config):
-        root, self.public = chain.start, chain
-        # The relayer comes when the root is as deep as it has to be.
-        start = chain.time(root + config["vault"]["rules"]["depth"])
-        super().__init__(lambda: MainnetVault(program, directory, storage=STORAGE, start=start), 12)
+    """A world that starts when the network has the chain up to its tip."""
+
+    def __init__(self, program, directory, chain, config, storage=STORAGE):
+        self.public, start = chain, chain.time(chain.tip)
+        super().__init__(lambda: MainnetVault(program, directory, storage=storage, start=start), 12)
         self.random, self.pause, self.start = Random(1), 0, start
         self.relayer = Documented(self, config)
         self.used = deque()
@@ -83,10 +86,11 @@ class History(Domain):
         return self.read(lambda client: client)
 
 
-def play(world, blocks, name, alerts, up=True, within=DAY // 8):
+def play(world, blocks, name, alerts, up=True, within=DAY // 8, opens_again=True):
     """Goes on until the network has so many more blocks. With `up` the relayer runs and Settlement takes its calls.
     Then the client has to be level with the network `within` so many Momentums, its clock may not stand meanwhile, and
-    in the end the vault has to take deposits. The operator has to hear of `alerts` and of nothing else."""
+    in the end the vault has to take deposits, if it `opens_again`. The operator has to hear of `alerts` and of nothing
+    else."""
     relayer, public, end = world.relayer, world.public, world.public.tip + blocks
     assert end <= public.last, "Expected more headers"
     began, spent, calls, most, stood = world.now, sum(relayer.gas), len(relayer.gas), 0, 0
@@ -120,7 +124,7 @@ def play(world, blocks, name, alerts, up=True, within=DAY // 8):
     if up:
         assert level is not None and level < within, f"The client is not level with the network after {within}"
         assert stood <= relayer.rules.patience, "The client's clock has stood"
-        assert client.room >= LEVEL * relayer.rules.room, "The vault would take no deposit"
+        assert (client.room >= LEVEL * relayer.rules.room) == opens_again, "Whether the vault takes deposits"
 
 
 def main():
@@ -134,10 +138,15 @@ def main():
     config = shown_configuration("contract-light-client/README.md")
     if args.budget is not None:
         config["budget"]["gasPerDay"] = args.budget
-    root = args.first + 1_844
-    chain = Recorded(args.headers.read_bytes(), args.first, root, 11_000)
-    chain.tip = root + config["vault"]["rules"]["depth"]
-    world = History(args.program, args.contract, chain, config)
+    root, headers = args.first + 1_844, args.headers.read_bytes()
+
+    def world_from(behind, *more):
+        chain = Recorded(headers, args.first, root, 11_000)
+        chain.tip = root + behind
+        return History(args.program, args.contract, chain, *more)
+
+    # The relayer comes when the root is as deep as it has to be.
+    world = world_from(config["vault"]["rules"]["depth"], config)
     relayer = world.relayer
     assert relayer.limit == INPUT_GAS
     try:
@@ -162,6 +171,13 @@ def main():
         play(world, 300, "after the executor is back", ["cleared unsettled"])
     finally:
         relayer.stop()
+        world.close()
+    world = world_from(3_000, {**config, "budget": {"gasPerDay": 5 * 10**9}}, LITTLE)
+    try:
+        world.relayer.start()
+        play(world, 300, "from three weeks behind with little storage", [], within=3 * DAY // 2, opens_again=False)
+    finally:
+        world.relayer.stop()
         world.close()
 
 

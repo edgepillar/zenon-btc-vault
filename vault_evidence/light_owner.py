@@ -53,6 +53,8 @@ WHOLE, LONGEST_FUNDING = 2_048, 2_816
 WHOLE_COINBASE, READING = 64, 76
 # The length of a vault's record without that.
 RECORD = 119
+# What it takes of the storage quota, with its key and the room for a coinbase that comes in pieces.
+SPACE = 64 + RECORD + 1 + READING
 
 
 @dataclass(frozen=True)
@@ -166,12 +168,17 @@ UNFIT = ("The payment does not pay the deposit's output first and commit to its 
          "deposit")
 
 
+def _since(node):
+    """Where the node has looked for a transaction whose first output somebody has spent."""
+    return f". It has looked from block {node.low} on" if node.low else ""
+
+
 def missing_payment(node, txid):
     """Why the node's chain does not hold a payment. A wallet that raises its fee makes another one."""
     if node.waiting(txid):
         return "The payment waits in the node's mempool for a block"
     return ("Neither the node's chain nor its mempool holds the payment. If its fee was raised, name its new txid "
-            "instead")
+            f"instead{_since(node)}")
 
 
 def _missing_refund(node, funding, refunds):
@@ -181,20 +188,25 @@ def _missing_refund(node, funding, refunds):
     if node.unspent(funding, 0):
         return "Nothing has spent the payment's output, so no refund has gone out yet"
     return ("Another transaction than the refunds has spent the payment's output. If it is a refund whose fee was "
-            "raised, its txid has to be named too. If it is the payout, the vault pays nothing back")
+            f"raised, its txid has to be named too. If it is the payout, the vault pays nothing back{_since(node)}")
 
 
-def _roomy(client, room):
-    """Waits for a vault that takes a deposit now."""
+def _roomy(client, room, spare):
+    """Waits for a vault that takes a deposit now, and that has the storage quota for its record."""
+    if spare is not None and spare < SPACE:
+        raise Wait(f"The vault has {spare} bytes of storage quota left, and a deposit takes {SPACE}. Anyone can buy it "
+                   "more")
     if client.room < LEVEL * room:
         raise Wait(f"The vault has room for {client.room // LEVEL} blocks to come and takes no deposit below {room}. "
                    "Its relayer makes more once somebody has bought it the storage quota")
 
 
-def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING, authorize=False, room=ROOM):
+def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING, authorize=False, room=ROOM,
+            spare=None):
     """The owner's next step towards a deposit. `record` is the vault's record for the output, and `txid` the funding's
     in the contract's byte order, or None before the owner's wallet has made it. After `quiet` Momentums without an
-    input nobody seems to keep the client running. With `authorize` the owner also allows the payout."""
+    input nobody seems to keep the client running. With `authorize` the owner also allows the payout. `spare` is the
+    vault's storage quota left, where its domain keeps one."""
     if record is not None:
         if not authorize:
             return Step("registered", "The vault holds the deposit")
@@ -206,7 +218,7 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
     try:
         _follows(client, node, momentum, quiet)
         if txid is None:
-            _roomy(client, room)
+            _roomy(client, room, spare)
             return Step("pay", "The client follows the node's chain, so the bitcoin can go out")
         found = node.find([txid])
         waiting = node.waiting(txid) if found is None else None
@@ -220,8 +232,15 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
         if len(coinbase) > LONGEST_FUNDING:
             return Step("refused", f"The funding's block has a coinbase of {len(coinbase)} bytes, too long for the "
                         "vault's call. Take the bitcoin back")
+        # Without a payout to come a deposit only costs its fee, and comes back a day later at best.
+        if not node.unspent(txid, 0):
+            return Step("refused", "Something has spent the payment's output, or waits in the mempool to do so. A "
+                        "deposit would stand for nothing")
+        if node.height + 1 >= height + terms.csv_delay:
+            return Step("refused", f"The bitcoin can go back since block {height + terms.csv_delay}, so nobody lets a "
+                        "payout out any more. Take it back")
         _settled(client, node, height, settled, momentum)
-        _roomy(client, room)
+        _roomy(client, room, spare)
         return Step("register", f"The client has settled the funding's block {height}", "register",
                     node.prove(txid, height, client.root.height, witness=False))
     except Wait as wait:
@@ -336,7 +355,7 @@ def main():
         if args.way == "deposit":
             terms = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY))
             step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled,
-                           held.get("authorize", False), rules.get("room", ROOM))
+                           held.get("authorize", False), rules.get("room", ROOM), asked.get("spare"))
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:

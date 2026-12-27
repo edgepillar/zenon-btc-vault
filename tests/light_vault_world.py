@@ -174,6 +174,13 @@ class Domain:
         for vault in (self.vault, *([] if self.shown is None else [self.shown.vault])):
             vault.send("buyStorage", OWNER, bytes=storage)
 
+    @property
+    def spare(self):
+        """The storage quota that the vault has left, as the proven state has it."""
+        quota = self.leaf(QUOTA, proven=True)
+        bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
+        return bought - used
+
     def leaf(self, key, proven=False):
         """A value of the vault's storage, now or as the proven state has it."""
         return self.shown.leaf(key, self.now) if proven and self.shown is not None else self.vault.leaf(key)
@@ -279,7 +286,7 @@ class Owner(Program):
             yield 2
             closed = {"closed": world.closed and {**world.closed, "short": False}}
             return {"momentum": world.now, "inputs": world.inputs, "head": self.proven(HEAD.hex()),
-                    "record": self.proven(self.key), **closed}
+                    "record": self.proven(self.key), "spare": world.spare, **closed}
         if op == "newest":
             made = world.newest.get(OWNER)
             return made and {"hash": str(made), "received": True}
@@ -292,7 +299,8 @@ class Owner(Program):
             self.root = world.vault.client().root.height
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
-                            agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32)))
+                            agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32),
+                                                              csv_delay=light_owner.CSV_DELAY))
         if op == "wait":
             until = self.time + asked["ms"] / 1_000
             while self.time < until and (asked["at"] is None or world.now < asked["at"]):
@@ -381,9 +389,9 @@ class Relayer(Program):
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
             if receipt["status"] != "SUCCESS":
-                # Another relayer has taken the quota for more room.
+                # Another relayer has taken the quota for more room, or the process before this one has.
                 if method == "fill" and receipt["status"] == "STORAGE_QUOTA_EXCEEDED":
-                    assert world.helper is not None, receipt
+                    assert world.helper is not None or blind, receipt
                     self.answered(number, receipt)
                     continue
                 # A piece that needs too much gas, or one after it, whose parent the client then does not know. Or the
@@ -422,9 +430,7 @@ class Relayer(Program):
         if op == "open":
             yield 1
             self.closed = world.closed
-            quota = world.leaf(QUOTA, proven=True)
-            bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
-            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": bought - used}
+            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": world.spare}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
@@ -507,6 +513,9 @@ class OwnerNode(Node):
 
     def waiting(self, txid):
         return txid
+
+    def unspent(self, txid, vout):
+        return True
 
     def prove(self, _, height, root, witness, apart=False):
         """The headers go up to a block whose hash the client has."""
@@ -760,10 +769,26 @@ class World(Domain):
             if name not in self.off:
                 place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
                 self.off[name] = 0, self.needed(client, self.seen - place.height)
+            if name == "on a lighter chain" and self.passing():
+                # The branch has led for the client's whole delay, so the public chain comes too late. The miner's next
+                # input settles that.
+                assert self.call(STRANGER, "tick")["status"] == "SUCCESS" and self.lost(), "The root did not move"
+                self.attack()
+                return
             momentums, enough = self.off[name]
             assert momentums < enough, f"{momentums + 1} Momentums {name}"
             self.off[name] = momentums + 1, enough
             self.longest = max(self.longest, momentums + 1)
+
+    def passing(self):
+        """Whether the next input moves the client's root to the miner's branch."""
+        def parts(client):
+            for height in range(client.root.height + 1, min(client.root.height + RULES.steps, client.tip.height) + 1):
+                if not self.public.holds(client.hash_at(height), height):
+                    deep = client.deep_for(height, RULES.depth)
+                    return deep is not None and deep + min(self.now - client.last, RULES.patience) >= RULES.delay
+            return False
+        return self.read(parts)
 
     def lost(self):
         """Whether the client's root is on the miner's branch, so that the client never comes back from there."""
