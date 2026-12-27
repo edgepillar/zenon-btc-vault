@@ -10,12 +10,14 @@ import subprocess
 import unittest
 
 from tests import signet_light_vault
+from vault_evidence import spv_alert
 
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
                     for name in ("spv-operating.md", "contract-light-client/README.md"))
-RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE, LIGHT_STATUS = (
+(RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_WEBHOOK, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE,
+ LIGHT_STATUS) = (
     json.loads(block) for page in (PAGE, LIGHT_PAGE) for block in re.findall(r"```json\n(.*?)```", page, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
@@ -119,6 +121,8 @@ class OperatingTests(unittest.TestCase):
             self.assertEqual(config["alert"][-1], f"/etc/spv-relayer/{name}/webhook.json")
             self.assertRegex(config["vault"]["interface"], rf"^{work}/\w+\.interface\.json$")
             self.assertTrue(all(node["cookie"].startswith("/") for node in config["bitcoin"]))
+        self.assertIn(f"\nLoadCredentialEncrypted={LIGHT_WEBHOOK['tokenCredential']}:/etc/spv-relayer/", template)
+        self.assertEqual(spv_alert.load_config(json.dumps(LIGHT_WEBHOOK)), LIGHT_WEBHOOK)
 
     @unittest.skipUnless(shutil.which("node") or os.environ.get("CI"), "Node.js runs the programs")
     def test_the_programs_take_the_configurations(self):

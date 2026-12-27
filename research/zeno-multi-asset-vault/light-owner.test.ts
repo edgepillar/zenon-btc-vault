@@ -65,7 +65,7 @@ test("no bitcoin goes out before the account holds the deposit and its fee", () 
 test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
-  const [, deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
+  const [, , deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
   const { csvDelay, room, fee } = parseDepositConfig(deposit ?? "").vault.rules ?? {}
   assert.deepEqual([csvDelay, room, fee], [1_008, 2_500, 100_000_000])
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)

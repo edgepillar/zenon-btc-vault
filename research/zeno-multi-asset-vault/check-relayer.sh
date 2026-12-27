@@ -22,13 +22,14 @@ cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
 cp "$spv/light-devnet.ts" "$devnet/flows/light-vault-devnet.ts"
 cp "$spv/light-signet.ts" "$devnet/flows/light-vault-signet.ts"
 cp "$spv/light-mainnet.ts" "$devnet/flows/light-vault-mainnet.ts"
-cp "$spv/light-flow.ts" "$spv/light-link.ts" "$spv/light-link.test.ts" "$devnet/flows/"
+cp "$spv/light-flow.ts" "$spv/light-service.ts" "$spv/light-link.ts" "$spv/light-link.test.ts" "$devnet/flows/"
 cp "$spv/light-relayer.ts" "$spv/light-relayer.test.ts" "$spv/light-relayer-service.ts" "$devnet/flows/"
 cp "$spv/light-owner.ts" "$spv/light-owner.test.ts" "$spv/light-deposit.ts" "$spv/light-refund.ts" \
   "$spv/light-release.ts" "$spv/light-status.ts" "$devnet/flows/"
 # A test reads the configuration that this page shows.
 cp "$spv/contract-light-client/README.md" "$devnet/flows/light-relayer.md"
-cp "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
+cp "$spv/vault-key.ts" "$spv/vault-key.test.ts" "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv/spv-client.ts" \
+  "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
   "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" \
   "$spv/spv-owner.ts" "$spv/spv-owner.test.ts" "$spv/spv-deposit.ts" "$spv/spv-deposit.test.ts" \
   "$spv/spv-refund.ts" "$spv/spv-refund.test.ts" "$devnet/flows/"
@@ -37,4 +38,5 @@ cd "$devnet"
 timeout 8m npm ci --no-audit --no-fund
 timeout 2m npm run typecheck
 timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
-  flows/light-relayer.test.ts flows/light-link.test.ts flows/light-owner.test.ts flows/spv-owner.test.ts flows/spv-deposit.test.ts flows/spv-refund.test.ts flows/spv-account.test.ts
+  flows/light-relayer.test.ts flows/light-link.test.ts flows/light-owner.test.ts flows/spv-owner.test.ts \
+  flows/spv-deposit.test.ts flows/spv-refund.test.ts flows/spv-account.test.ts flows/vault-key.test.ts

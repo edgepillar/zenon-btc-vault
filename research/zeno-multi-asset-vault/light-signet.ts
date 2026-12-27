@@ -19,7 +19,7 @@ import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { flow, type Ctx } from "./lib.js"
 import { waitFor } from "../src/devnet.js"
-import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, watchBlocks, type RunningRelayer } from "./light-flow.js"
+import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, watchBlocks } from "./light-flow.js"
 import type { NodeConfig } from "./spv-client.js"
 
 const [artifact, work, repo, ...places] = process.argv.slice(2)
@@ -54,7 +54,7 @@ async function lightSignet(ctx: Ctx) {
     artifact, work, repo, storage: STORAGE, rules: RULES, relayer: { ...RELAYER, bitcoin: nodes },
     owner: { intervalMs: 30_000, from, bitcoin: node },
   })
-  const { contract, peek, roomFor, startRelayer, runDeposit, runRelease, paidBack } = vault
+  const { contract, peek, roomFor, relayer, runDeposit, runRelease, paidBack } = vault
   const bitcoin = async <T>(command: string, ...args: string[]) => await python<T>(repo, [
     "tests.signet_light_vault", command, "--rpc-port", String(node.rpcPort), "--cookie", node.cookie, "--contract", contract, ...args,
   ], { ...environment, LANE_A_SIGNET_FUNDING: funding })
@@ -67,10 +67,9 @@ async function lightSignet(ctx: Ctx) {
     return tip + 1 - held.confirmations
   }
 
-  let running: RunningRelayer | undefined
   let watch: ReturnType<typeof watchBlocks> | undefined
   try {
-    running = startRelayer()
+    await relayer.start()
     const began = await waitFor("the relayer to put the client into the contract", 30 * 60_000, peek)
     watch = watchBlocks("LIGHT_SIGNET_CLIENT", node, peek)
     await waitFor("the client to be level with the node", 60 * 60_000, async () =>
@@ -115,9 +114,8 @@ async function lightSignet(ctx: Ctx) {
     const end = pays ? await paidOut() : await refunded()
 
     const blocks = await watch.end()
-    assert.deepEqual(await running.end("SIGTERM"), [0, null])
-    running = undefined
-    const alerts = (await vault.alerts()).map(({ state, key }) => `${state} ${key}`)
+    assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
+    const alerts = relayer.alerts.map(({ state, key }) => `${state} ${key}`)
     const receipt = await vault.receipt()
     await saveReceipt(join(work, "light-vault-signet.json"), "LIGHT_VAULT_SIGNET", {
       schema: "zenon-btc-vault/light-vault-signet/v2", bitcoinCore: await bitcoinVersion(node), firstRoot: began.root,
@@ -132,7 +130,6 @@ async function lightSignet(ctx: Ctx) {
     assert.deepEqual(alerts.filter((alert) => !alert.endsWith(" failed")), [])
   } finally {
     await watch?.end()
-    await running?.end("SIGKILL")
   }
 }
 

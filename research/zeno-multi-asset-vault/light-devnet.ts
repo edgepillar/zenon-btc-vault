@@ -2,15 +2,16 @@
 // more than the 2 million gas that an input has on a domain with validity proofs.
 //
 // Two wallets of Bitcoin Core, the depositor's and an operator's, share the release key of each deposit. The relayer,
-// light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
-// hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
-// light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program registers the deposit once the client
-// has settled the payment. The depositor takes the one authorization, but no payout comes, so after the CSV delay the
-// wallet takes the bitcoin back. Then the relayer is killed, Core mines a heavier branch that confirms this refund one
-// block later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator of the pause
-// and sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
-// depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
-// deposit back. The withdrawal is relayed, released and received on L1.
+// light-relayer-service.ts, runs with an account of its own as the service that the contract's page installs. It puts the
+// client into the contract, hands the headers over piece by piece and keeps the client's clock running. The depositor's
+// own program, light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program registers the deposit
+// once the client has settled the payment. The depositor takes the one authorization, but no payout comes, so after the
+// CSV delay the wallet takes the bitcoin back. Then the relayer is killed, Core mines a heavier branch that confirms this
+// refund one block later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator
+// of the pause and sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops
+// working. The depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and
+// gets the deposit back. The withdrawal is relayed, released and received on L1. Then the relayer's process ends as in a
+// crash, and systemd starts it again.
 //
 // The depositor then hands two more deposits over from the same account. While the call for the first of them is on its
 // way, the domain's executor and its gateway stop, and the program is killed. Started again, it sees a state without its
@@ -34,8 +35,9 @@ import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
 import { FEES } from "./light-deposit.js"
 import {
-  KEPT, bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args, type RunningRelayer,
+  KEPT, bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args,
 } from "./light-flow.js"
+import { cookieDirectory } from "./light-service.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
 // The contract's errors, and vault-spv's for a block that is not in the best chain.
@@ -94,11 +96,13 @@ async function startBitcoin() {
   const datadir = join(work, "light-bitcoin")
   await mkdir(datadir, { mode: 0o700 })
   const port = await freePort()
+  // The relayer's user reads the cookie as a member of the node's group.
+  const cookie = join(await cookieDirectory("bitcoind"), ".cookie")
   const node = spawn(join(work, "bitcoind"), [
     "-regtest", `-datadir=${datadir}`, "-server", "-networkactive=0", "-listen=0", "-dnsseed=0", "-fixedseeds=0",
-    "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", `-rpcport=${port}`, "-printtoconsole=0",
+    "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", `-rpcport=${port}`, `-rpccookiefile=${cookie}`,
+    "-rpccookieperms=group", "-printtoconsole=0",
   ], { cwd: datadir, stdio: "ignore" })
-  const cookie = join(datadir, "regtest", ".cookie")
   const version = await waitFor("Bitcoin Core's regtest RPC", 30_000, async () => {
     assert.equal(node.exitCode, null, "Bitcoin Core exited during startup")
     return await bitcoinVersion({ rpcPort: port, cookie })
@@ -119,7 +123,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { call, open, peek, head, roomFor, startRelayer, rounds, runDeposit, runRelease, status, paidBack } = vault
+  const { call, open, peek, head, roomFor, relayer, rounds, runDeposit, runRelease, status, paidBack } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -135,10 +139,9 @@ async function lightVault(ctx: Ctx) {
   }
   const waitForTip = async (tip: number) => await waitFor(`the client to reach block ${tip}`, 60 * 60_000, async () =>
     (await peek())?.tip === tip ? true : undefined)
-  let running: RunningRelayer | undefined
   try {
     const coins = await wallets<{ tip: number }>("start")
-    running = startRelayer()
+    await relayer.start()
     await waitForTip(coins.tip)
     await roomFor(LIMITS.room)
     assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
@@ -190,7 +193,7 @@ async function lightVault(ctx: Ctx) {
     const old = await prove(main.refundTxidRpc, "--witness")
     assert.equal(old.height, main.refundHeight)
     // The relayer keeps nothing that it could not read again but its budget.
-    assert.deepEqual(await running.end("SIGKILL"), [null, "SIGKILL"])
+    assert.deepEqual(await relayer.end("SIGKILL"), [null, "SIGKILL"])
     const fork = await wallets<{ refundHeight: number; tip: number }>("fork", main.refundTxidRpc, String(main.refundHeight))
     // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
     // whole answer to the branch back, and sends it once the pause is over.
@@ -199,7 +202,7 @@ async function lightVault(ctx: Ctx) {
     await setPause(true)
     const before = rounds.length
     const answers = () => rounds.slice(before).filter(({ kind }) => kind === "answer")
-    running = startRelayer()
+    await relayer.start()
     await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
     // Somebody outside sees both, and the program ends with an error for them.
     const paused = await status("status-2.json", LIMITS, first.fundingTxidRpc)
@@ -218,6 +221,8 @@ async function lightVault(ctx: Ctx) {
     const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, BigInt(DEPOSIT))
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
+    // Nobody has to start a relayer again whose process has ended by itself.
+    assert.deepEqual(await relayer.crash(), [null, "SIGKILL"])
 
     const other = await pay(2, "other-payment.json")
     const second = await pay(1, "second-payment.json")
@@ -239,7 +244,7 @@ async function lightVault(ctx: Ctx) {
     await outage.stopped
     // The relayer goes without the state meanwhile, and tells its operator why.
     const silent = await waitFor("the relayer to say that no gateway answers", 300_000, async () =>
-      (await vault.alerts()).find(({ key, message }) => key === "failed" && message.startsWith("fetch failed: ")))
+      relayer.alerts.find(({ key, message }) => key === "failed" && message.startsWith("fetch failed: ")))
     outage.kill?.()
     assert.deepEqual([(await killed).ended, (await killed).made], [null, []])
     await docker("start", domainGateway)
@@ -280,16 +285,17 @@ async function lightVault(ctx: Ctx) {
     await waitForTip(paid.payoutHeight)
     assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
 
-    assert.deepEqual(await running.end("SIGTERM"), [0, null])
-    running = undefined
+    assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outage.
-    const raised = await vault.alerts()
+    const raised = relayer.alerts
     assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
     const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
-    // The relayer's second process says it again, and it stays so.
-    assert.deepEqual(states("node-1-failed"), ["raised", "raised"])
+    // Each of the relayer's processes says it again, and it stays so.
+    assert.deepEqual(states("node-1-failed"), ["raised", "raised", "raised"])
     assert.deepEqual(states("paused"), ["raised", "cleared"])
     assert.ok(vault.relayed.every(({ status }) => status === "SUCCESS"))
+    // It gives a sign of life about once a minute.
+    assert.ok(relayer.signs() >= 30, `The relayer gave ${relayer.signs()} signs of life`)
     // The root follows, and of the blocks that it has passed every eighth keeps its hash.
     const last = await head()
     const read = await open()
@@ -298,14 +304,14 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v9", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v10", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       outage: {
         sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
-      cuts: { relayer: relayersCall, owner: ownersCall },
+      cuts: { relayer: relayersCall, owner: ownersCall }, signs: relayer.signs(),
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
@@ -313,7 +319,6 @@ async function lightVault(ctx: Ctx) {
       ...await vault.receipt(),
     })
   } finally {
-    await running?.end("SIGKILL")
     bitcoin.stop()
   }
 }

@@ -1,7 +1,7 @@
 // What the runs of the vault on a light client on an isolated devnet share: the contract and its calls, the client's
-// values as Settlement's batches prove them, the relayer's and the depositor's programs, each as a process of its own,
-// and the way of a deposit that comes back. light-devnet.ts mines its own Bitcoin blocks, and light-signet.ts follows
-// the public Signet.
+// values as Settlement's batches prove them, the relayer as the service that the contract's page installs, the depositor's
+// programs, each as a process of its own, and the way of a deposit that comes back. light-devnet.ts mines its own Bitcoin
+// blocks, and light-signet.ts follows the public Signet.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -11,7 +11,7 @@ import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
-import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import { AccountBlockTemplate, Address, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
   ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
@@ -27,15 +27,15 @@ import type { LightReleaseConfig, ReleaseRules } from "./light-release.js"
 import type { LightStatusConfig } from "./light-status.js"
 import type { LightRound } from "./light-relayer.js"
 import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
+import { installRelayer, python } from "./light-service.js"
 import { retried, type CallRecord as ProgramCall, type NodeConfig } from "./spv-client.js"
-import type { Alert } from "./spv-relayer.js"
+
+export { python }
 
 // What an input gets on a domain with validity proofs.
 export const INPUT_GAS = 2_000_000n
 // Of the blocks below its root the client keeps the hash of every eighth.
 export const KEPT = 8
-// The relayer's account, above those that the devnet uses.
-const RELAYER_ACCOUNT = 12
 
 export type Args = Parameters<typeof prepareCall>[2]
 
@@ -67,14 +67,6 @@ interface CallRecord {
 const run = promisify(execFile)
 export const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
-// Runs a repository module and returns the JSON on its last line of output.
-export async function python<T>(repo: string, args: string[], env = process.env): Promise<T> {
-  const { stdout } = await run("python3", ["-B", "-m", ...args], { cwd: repo, env, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024 })
-  const lines = stdout.trim().split("\n")
-  for (const line of lines.slice(0, -1)) console.log(line)
-  return JSON.parse(lines[lines.length - 1]) as T
-}
-
 // Asks a Bitcoin node. A node that does not answer throws.
 export async function bitcoinRpc<T>({ rpcPort, cookie }: NodeConfig, method: string, ...params: unknown[]): Promise<T> {
   const auth = Buffer.from((await readFile(cookie, "utf8")).trim()).toString("base64")
@@ -104,15 +96,21 @@ async function settled(tracked: Tracked): Promise<ReceiptResult> {
 }
 
 export type Vault = Awaited<ReturnType<typeof openVault>>
-export type RunningRelayer = ReturnType<Vault["startRelayer"]>
 
 // Deploys the contract and returns it with what the runs do with it.
 export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, owner, rules }: FlowConfig) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
   const api = ctx.zenon.embedded.settlement
-  const relayer = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT)
-  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayer.address, FUSE_QSR))
+  const relayed: ProgramCall[] = []
+  const rounds: LightRound[] = []
+  const relayer = await installRelayer(repo, `${artifact}.interface.json`, (line) => {
+    console.log(line)
+    const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
+    if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
+    if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
+  })
+  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), FUSE_QSR))
 
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
@@ -189,8 +187,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const roomFor = async (blocks: number) => await waitFor(`room for ${blocks} blocks`, 60 * 60_000, async () =>
     ((await peek())?.room ?? 0) >= 208 * blocks ? true : undefined)
 
-  // The programs' files, what they have printed, and the alerts that the relayer's command has written down.
-  const files = join(work, "light-relayer")
+  // The files of the owner's programs.
+  const files = join(work, "light-owner")
   await mkdir(files, { mode: 0o700 })
   const file = async (name: string, content: string) => {
     const path = join(files, name)
@@ -198,7 +196,6 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     return path
   }
   const password = randomBytes(24).toString("hex")
-  const raised = await file("alerts.log", "")
   const keys = {
     file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
     passwordFile: await file("password", password),
@@ -210,34 +207,15 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
   }
   const ruled = <Rules>(chosen: Rules | undefined) => chosen === undefined ? {} : { rules: chosen }
+  // The page's configuration, but for what this run has otherwise.
   const { gasPerDay, ...watched } = watch
-  const config = await file("relayer.json", JSON.stringify({
-    ...common, zenon: { ...common.zenon, node: links.relayer.url }, vault: { ...common.vault, ...ruled(rules?.relayer) },
-    key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...watched,
-    budget: { gasPerDay, state: join(files, "budget.json") },
-    alert: ["sh", "-c", 'cat >> "$1"', "sh", raised],
-  } satisfies LightServiceConfig))
-  const relayed: ProgramCall[] = []
-  const rounds: LightRound[] = []
-  const startRelayer = () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "flows/light-relayer-service.ts", config], {
-      stdio: ["ignore", "pipe", "inherit"],
-    })
-    const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
-      child.once("error", reject)
-      child.once("close", (code, signal) => resolve([code, signal]))
-    })
-    ended.catch(() => undefined)
-    createInterface({ input: child.stdout }).on("line", (line) => {
-      console.log(line)
-      const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
-      if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
-      if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
-    })
-    return { end: async (signal: NodeJS.Signals) => { child.kill(signal); return await ended } }
-  }
-  const alerts = async () =>
-    (await readFile(raised, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
+  await relayer.configure((shown) => ({
+    ...shown, ...watched, zenon: { ...common.zenon, node: links.relayer.url }, plasmaLimit: common.plasmaLimit,
+    vault: { contract, interface: shown.vault.interface, ...ruled(rules?.relayer) },
+    key: { ...shown.key, address: relayer.address }, budget: { ...shown.budget, gasPerDay },
+    // Regtest's blocks have old times.
+    ageAlert: watch.ageAlert,
+  }))
 
   // Runs one of the depositor's programs, or that of whoever releases the bitcoin, until it ends.
   const owned: ProgramCall[] = []
@@ -351,7 +329,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     }
   }
   return {
-    contract, chainId, call, open, peek, head, roomFor, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, status, paidBack,
+    contract, chainId, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, paidBack,
     receipt, links,
   }
 }
