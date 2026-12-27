@@ -49,6 +49,9 @@ on:
       mainnet_headers:
         description: Play other mainnet blocks against both vaults, named by the first height, the hash of the block before and the number
         default: ''
+      mainnet_blocks:
+        description: Prove transactions of real mainnet blocks, some known ones and so many of the newest
+        default: ''
       first_world:
         description: Play only random worlds of a vault and its programs, from this number on
         default: ''
@@ -76,7 +79,7 @@ env:
 
 jobs:
   release-proof:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true) && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true) && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -228,7 +231,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-taproot-capture.sh"
 
   evidence:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -251,7 +254,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-mainnet-sample.sh"
 
   settlement:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -269,7 +272,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/verify-settlement-rules.sh"
 
   execution:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -302,7 +305,7 @@ jobs:
           timeout 60s "$work/proof-tool" verify "$work/statement.json" "$source/proof.json" "$(cat "$source/proof.sha256")"
 
   vault-parts:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -439,7 +442,7 @@ jobs:
           if-no-files-found: error
 
   spv-relayer:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -544,6 +547,26 @@ jobs:
           seq "$first" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 20m \
             python3 -B -m tests.light_vault_world \
             "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first SEED ${sizes[@]+"${sizes[@]}"}
+
+  mainnet-blocks:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.mainnet_blocks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove transactions of whole blocks as the owner's programs do, and check that with the contract's verifier
+        shell: bash
+        env:
+          LATEST: ${{ inputs.mainnet_blocks }}
+        run: |
+          [[ "$LATEST" =~ ^[0-9]{1,2}$ ]]
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/check-proofs"
+          cargo +1.99.1 build --locked --release --example check_proofs --features pieces \
+            --manifest-path research/zeno-multi-asset-vault/vault-spv/Cargo.toml
+          timeout 25m python3 -B -m tests.mainnet_blocks "$CARGO_TARGET_DIR/release/examples/check_proofs" --latest "$LATEST"
 
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build
