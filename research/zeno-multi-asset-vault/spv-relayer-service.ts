@@ -24,7 +24,7 @@ import { parseInterface } from "zeno-client"
 import { AccountBlockTemplate, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import {
   checkCommon, checkNode, checkpointHeight, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, POLL_MS, retried, run,
-  VaultClient, type KeyConfig, type NodeConfig, type ZenonConfig,
+  VaultClient, waiting, type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
 import {
   CALLS_AHEAD, canStandBy, REGTEST, relay, usable, type AccountView, type Alert, type Decision, type GasBudget, type Proposal,
@@ -438,15 +438,12 @@ async function service(configPath: string): Promise<void> {
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(longest, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, maxPlasma)
     const wanted = CALLS_AHEAD * plan.fee
-    for (let page = 0; znn < wanted && page < PAYMENT_PAGES; page += 1) {
-      const { list, more } = await zenon.ledger.getUnreceivedBlocksByAddress(key.address, page)
-      for (const payment of list) {
-        const amount = BigInt(payment.amount.toString())
-        if (znn >= wanted || payment.tokenStandard.toString() !== ZNN_ZTS.toString() || amount < plan.fee) continue
-        await client.publish(AccountBlockTemplate.receive(payment.hash))
-        znn += amount
-      }
-      if (!more) break
+    const page = async (index: number) => await zenon.ledger.getUnreceivedBlocksByAddress(key.address, index)
+    for (const payment of znn < wanted ? await waiting(page, PAYMENT_PAGES) : []) {
+      const amount = BigInt(payment.amount.toString())
+      if (znn >= wanted || payment.tokenStandard.toString() !== ZNN_ZTS.toString() || amount < plan.fee) continue
+      await client.publish(AccountBlockTemplate.receive(payment.hash))
+      znn += amount
     }
     return { address, znn, price: plan.fee, plasma: maxPlasma, block: asked(plan.maxChunkPlasma) }
   }
