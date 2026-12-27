@@ -494,6 +494,24 @@ class DecisionTests(unittest.TestCase):
         with self.assertRaises(RegtestError):
             light_relayer.choose(light_relayer.look_all([rpc(None), rpc(None)], root))
 
+    def test_it_says_when_no_node_sees_blocks_any_more(self):
+        node = grow(GENESIS, 30)
+
+        def found(*nodes, age=180):
+            """The alerts at the time 100,000 for nodes with their heights and the times of their newest blocks."""
+            views = [light_relayer.View("connected", Node(node.blocks[:height + 1]), height, seen)
+                     for height, seen in nodes]
+            return light_relayer.choose(views, 3, age, 100_000)[1]
+
+        fresh, old = 100_000 - 180 * 60 + 1, 100_000 - 180 * 60
+        self.assertEqual((found((30, fresh)), found((30, old), age=None), found((30, None))), ({}, {}, {}))
+        self.assertEqual(found((30, old)), {"node-1-old": "Node 1 has seen no block for 180 minutes"})
+        self.assertEqual(list(found((29, old), (30, old))), ["node-1-old", "node-2-old"])
+        # A node that lags behind another one is old as well.
+        self.assertEqual(list(found((27, old), (30, fresh))), ["node-1-lagging"])
+        with self.assertRaises(RegtestError):
+            found((30, fresh), age=0)
+
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):
             Client({b"head": None})

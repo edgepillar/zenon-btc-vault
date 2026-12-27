@@ -24,6 +24,8 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 export const SILENT_MS = 60_000
 // Among how many of the account's last blocks its newest call is looked for.
 const RECENT_BLOCKS = 50
+// How old a node's newest Momentum may be. The network makes one every ten seconds.
+const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
 // apart, which passes.
 const READ_ATTEMPTS = 5
@@ -240,6 +242,17 @@ export async function awaited<T>(
   }
 }
 
+// The height of a node's newest Momentum. A node that has lost its network goes
+// on to answer, and its Momentum stands. A program would then wait for one that
+// never comes and tell nobody.
+export function current({ height, timestamp }: { height: number; timestamp: number }, now = Date.now()): bigint {
+  const age = now - 1_000 * timestamp
+  if (age >= OLD_MS) {
+    throw new Error(`The Zenon node has seen no Momentum for ${Math.floor(age / 60_000)} minutes. Has it lost its network?`)
+  }
+  return BigInt(height)
+}
+
 // What Settlement says about the domain, from its record and the pause for
 // all domains at the node's frontier. A submit pause refuses every input and
 // ends by itself, unless the administrator lifts it before. A paused status
@@ -369,7 +382,7 @@ export class VaultClient {
   }
 
   async momentum(): Promise<bigint> {
-    return BigInt((await this.zenon.ledger.getFrontierMomentum()).height)
+    return current(await this.zenon.ledger.getFrontierMomentum())
   }
 
   // Settlement's word on the domain, and how many inputs it has taken.

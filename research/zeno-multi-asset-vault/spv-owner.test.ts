@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited } from "./spv-client.js"
+import { awaited, current } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -113,6 +113,12 @@ test("waits for a call that is out while nobody answers, but not after a check t
   await assert.rejects(awaited("it", polled(down), patient), /for it: fetch failed/)
   assert.equal(await awaited("it", polled(...Array(60).fill([down, undefined]).flat(), "there"), patient), "there")
   await assert.rejects(awaited("it", polled(new GatewayVerificationError("read", "receipt root"), "there"), quick), /receipt root failed/)
+})
+
+test("a node whose Momentum stands has lost its network", () => {
+  const at = 1_800_000_000
+  for (const late of [-60_000, 0, 599_999]) assert.equal(current({ height: 7, timestamp: at }, 1_000 * at + late), 7n)
+  assert.throws(() => current({ height: 7, timestamp: at }, 1_000 * at + 750_000), /has seen no Momentum for 12 minutes/)
 })
 
 test("tells an error with its cause", () => {

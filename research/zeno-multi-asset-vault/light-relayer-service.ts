@@ -48,6 +48,8 @@ export interface LightServiceConfig {
   bitcoin: NodeConfig[]
   // After how many blocks behind the followed node another one is worth an alert.
   lagAlert: number
+  // For how many minutes a node may see no block without an alert, if there is a limit.
+  ageAlert?: number
   // How often it looks at its node.
   intervalMs: number
   // How many Momentums before the client's clock would stand an input goes out.
@@ -77,6 +79,7 @@ export function parseLightConfig(text: string): LightServiceConfig {
   if (!Array.isArray(config.bitcoin) || config.bitcoin.length === 0) fail("needs one or more Bitcoin nodes")
   for (const node of config.bitcoin) checkNode(node, fail)
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
+  if (config.ageAlert !== undefined && !isInteger(config.ageAlert, 1)) fail("needs an age alert of at least a minute, or none")
   if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
     fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
@@ -207,6 +210,7 @@ async function service(configPath: string): Promise<void> {
           "decide", "--depth", String(rules.depth), "--delay", String(rules.delay), "--patience", String(rules.patience),
           "--steps", String(rules.steps),
           "--margin", String(config.margin), "--last", String(last), "--lag-alert", String(config.lagAlert),
+          ...(config.ageAlert === undefined ? [] : ["--age-alert", String(config.ageAlert)]),
           ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
           "--room", String(rules.room), "--filling", String(filling),
           ...(cap === undefined ? [] : ["--cap", String(cap)]), ...(spare === undefined ? [] : ["--spare", String(spare)]),

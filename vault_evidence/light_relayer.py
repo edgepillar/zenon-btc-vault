@@ -51,6 +51,7 @@ import json
 from pathlib import Path
 from struct import unpack_from
 import sys
+import time
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import (
@@ -388,10 +389,11 @@ class Node:
 @dataclass(frozen=True)
 class View:
     """What one node shows: `connected` if its best chain holds the client's root, or `below`, `disconnected` or
-    `failed`."""
+    `failed`, and the time of its newest block."""
     status: str
     node: Node | None = None
     work: int = 0
+    time: int | None = None
 
 
 def look(rpc, root):
@@ -401,10 +403,11 @@ def look(rpc, root):
             return View("below", node)
         if node.hash(root.height) != root.hash:
             return View("disconnected", node)
-        work = int(rpc.call("getblockheader", node.hash(node.height)[::-1].hex())["chainwork"], 16)
+        tip = rpc.call("getblockheader", node.hash(node.height)[::-1].hex())
+        work, found = int(tip["chainwork"], 16), tip.get("time")
     except (RegtestError, OSError, ValueError, KeyError, TypeError):
         return View("failed")
-    return View("connected", node, work)
+    return View("connected", node, work, found)
 
 
 def look_all(rpcs, root):
@@ -413,10 +416,12 @@ def look_all(rpcs, root):
         return list(pool.map(lambda rpc: look(rpc, root), rpcs))
 
 
-def choose(views, lag_alert=3):
-    """The number of the node that the relayer follows, from 1 on, and what the operator has to know of the others, by
-    key."""
+def choose(views, lag_alert=3, age_alert=None, now=None):
+    """The number of the node that the relayer follows, from 1 on, and what the operator has to know of them, by key. A
+    node that has lost its network goes on to answer from an old chain. If all of them have, only the time tells, which
+    is `now`: no block for `age_alert` minutes is worth an alert."""
     require(lag_alert >= 1, "The lag alert must be at least 1 block")
+    require(age_alert is None or age_alert >= 1, "The age alert must be at least 1 minute")
     numbered = list(enumerate(views, 1))
     rank = {"connected": 3, "disconnected": 2, "below": 1, "failed": 0}
     chosen, best = max(numbered, key=lambda item: (rank[item[1].status], item[1].work, -item[0]))
@@ -438,6 +443,13 @@ def choose(views, lag_alert=3):
         elif best.node.height - view.node.height >= lag_alert:
             alerts[f"node-{number}-lagging"] = (f"Node {number} is {best.node.height - view.node.height} blocks behind "
                                                 f"node {chosen}")
+    for number, view in numbered:
+        # A node that lags is old as well, and has its alert.
+        if age_alert is not None and view.time is not None and (number == chosen or not any(
+                key.startswith(f"node-{number}-") for key in alerts)):
+            minutes = (now - view.time) // 60
+            if minutes >= age_alert:
+                alerts[f"node-{number}-old"] = f"Node {number} has seen no block for {minutes} minutes"
     return chosen, alerts
 
 
@@ -493,6 +505,7 @@ def main():
                           help="what waits for another day's gas: more room, or blocks as well")
     deciding.add_argument("--lag-alert", type=int, default=3, help="how many blocks behind the followed node are worth "
                           "an alert")
+    deciding.add_argument("--age-alert", type=int, help="for how many minutes a node may see no block without an alert")
     proving = commands.add_parser("prove", help="the evidence for a transaction, from the first node")
     proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
@@ -522,7 +535,7 @@ def main():
         else:
             client = Client(values)
             views = look_all(rpcs, client.root)
-            number, alerts = choose(views, args.lag_alert)
+            number, alerts = choose(views, args.lag_alert, args.age_alert, int(time.time()))
             chosen = {"node": number, "alerts": [{"key": key, "message": text} for key, text in alerts.items()]}
             action = decide(client, views[number - 1].node, rules, asked["momentum"], sent, args.last, args.cap,
                             args.spare, args.filling, args.hold)

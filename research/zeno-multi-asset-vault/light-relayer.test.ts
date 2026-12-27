@@ -334,7 +334,7 @@ test("the service takes the configuration that its page shows, and refuses a wro
     { margin: 360 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
-    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
+    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { ageAlert: 0 }, { storageAlert: 0 },
     { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 9, room: 1_500 } } },
     { vault: { ...config.vault, rules: { depth: 576, delay: 360, patience: 360, steps: 4, room: 1_500 } } },
     { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4, room: 1_500 } } },

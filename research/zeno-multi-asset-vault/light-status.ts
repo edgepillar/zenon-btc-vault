@@ -19,8 +19,9 @@ export interface LightStatusConfig extends PlaceConfig {
   bitcoin: NodeConfig
   // Above what a finding is raised: how many of the node's blocks the client lacks, for how many Momentums no input has
   // reached it, and for how many the domain's oldest input waits for a batch. And below how many bytes of storage quota.
-  // With `room` it also says when the vault has room for fewer blocks to come than it needs to take a deposit.
-  limits: { behind: number; silent: number; waiting: number; storage: number; room?: number }
+  // With `room` it also says when the vault has room for fewer blocks to come than it needs to take a deposit, and with `age`
+  // when the node has seen no block for so many minutes.
+  limits: { behind: number; silent: number; waiting: number; storage: number; room?: number; age?: number }
   // The txid of a payment, to see what the vault holds for it.
   txid?: string
 }
@@ -51,6 +52,7 @@ export function parseStatusConfig(text: string): LightStatusConfig {
   if (!limits || ![limits.behind, limits.silent, limits.waiting, limits.storage, limits.room ?? 0].every((limit) => isInteger(limit, 0))) {
     fail("needs limits for the blocks behind, the Momentums without an input or a batch, and the storage quota")
   }
+  if (limits.age !== undefined && !isInteger(limits.age, 1)) fail("needs for how many minutes the node may see no block, or no such limit")
   if (txid !== undefined && !isHash(txid)) fail("needs a payment's txid, or none")
   return config
 }
@@ -92,7 +94,10 @@ async function main(configPath: string): Promise<void> {
   ])
   const survey = await decided<Survey>(values, async (known) => await python(repository, [
     "vault_evidence.light_status", "--rpc-port", String(rpcPort), "--cookie", cookie,
-  ], JSON.stringify({ values: known, momentum, behind: limits.behind, silent: limits.silent, room: limits.room ?? 0, txid: txid ?? null })),
+  ], JSON.stringify({
+    values: known, momentum, behind: limits.behind, silent: limits.silent, room: limits.room ?? 0, age: limits.age ?? null,
+    txid: txid ?? null,
+  })),
   async (missing) => await batch.leaf(`0x${missing}`))
   client.close()
   const { closed, waitingSince } = domain
