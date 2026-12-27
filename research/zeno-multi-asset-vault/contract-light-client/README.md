@@ -202,9 +202,10 @@ CI does that on request.
    December 2026 it was [level after 29
    minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas, and
    the vault could take a deposit after 79 minutes and 142 million.
-5. Deploy it with the immutable policy. Its contract ID is part of every
-   funding, so nothing moves to another deployment later.
-6. Buy storage quota for it: 650 KB for the room, up to 180 KB for the blocks
+5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
+   contract ID is part of every funding, so nothing moves to another deployment
+   later.
+6. The same program buys storage quota for it: 650 KB for the room, up to 180 KB for the blocks
    above the root, some 630 KB for each year of kept hashes, and 260 bytes for
    each deposit. With less than the first two the client may stand still until
    somebody buys more. A reserve helps after two weeks in which Settlement took
@@ -254,6 +255,7 @@ of its own, in which every path is absolute. The next sections show them all:
 
 ```sh
 cd /opt/spv-relayer
+node --import tsx flows/light-deploy.ts --costs "$HOME/deploy.json"
 node --import tsx flows/light-relayer-service.ts --check "$HOME/relayer.json"
 node --import tsx flows/light-deposit.ts "$HOME/deposit.json"
 node --import tsx flows/light-refund.ts "$HOME/refund.json"
@@ -261,9 +263,44 @@ node --import tsx flows/light-release.ts "$HOME/release.json"
 node --import tsx flows/light-status.ts "$HOME/status.json"
 ```
 
-`--check` reads the relayer's configuration and key and ends. Without it the
-relayer runs until it is stopped. The wallets need [Bitcoin
-Core](#sharing-the-releases-key), and the tests use its version 32.1.
+`--costs` says what a deployment costs and sends nothing. `--check` reads the
+relayer's configuration and key and ends. Without it the relayer runs until it
+is stopped. The wallets need [Bitcoin Core](#sharing-the-releases-key), and the
+tests use its version 32.1.
+
+## Deploying the vault
+
+[`light-deploy.ts`](../light-deploy.ts) deploys the module and buys storage
+quota for it. `codeHash` is the module's hash, which several people should have
+got from builds of their own. `storage` is the quota that the contract has to
+have, in bytes. This one is for the first weeks, with a reserve:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "module": "/opt/spv-relayer/btc_vault_light_mainnet.wasm",
+    "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
+    "codeHash": "0101010101010101010101010101010101010101010101010101010101010101"
+  },
+  "network": "example",
+  "key": {
+    "file": "/home/owner/owner.key.json", "passwordFile": "/home/owner/owner.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "plasmaLimit": "2000000", "storage": 1310720
+}
+```
+
+The account pays for each byte of the module and of the quota. At the devnet's
+prices of 0.00001 ZNN a byte that is 0.55 and 13.1 ZNN. The module goes out in
+four chunks, each of which needs the plasma of some 500 fused QSR at the lowest
+price. An account with less does proof of work for many minutes instead.
+
+The program prints the contract's ID. Put it into `vault` as `contract` then,
+since without it the program would deploy another contract the next time. With it
+the program deploys nothing and buys only what the quota lacks of `storage`. So
+anybody can top a vault up with it, from an account of their own.
 
 ## Running a relayer
 
@@ -406,7 +443,7 @@ An alert is posted once when it begins and once when it ends.
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
 | `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers. It answers from an old chain, so the client may miss the public one's blocks |
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
-| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can. Without it the vault takes no more deposits in time |
+| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's |

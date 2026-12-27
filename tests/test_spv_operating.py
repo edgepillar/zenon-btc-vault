@@ -16,17 +16,18 @@ ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
                     for name in ("spv-operating.md", "contract-light-client/README.md"))
-(RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_WEBHOOK, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE,
+(RELAYER, DEPOSIT, REFUND, LIGHT_DEPLOY, LIGHT_RELAYER, LIGHT_WEBHOOK, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE,
  LIGHT_STATUS) = (
     json.loads(block) for page in (PAGE, LIGHT_PAGE) for block in re.findall(r"```json\n(.*?)```", page, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
                      "spv-refund.ts", "light-relayer-service.ts", "light-owner.ts", "light-deposit.ts",
-                     "light-refund.ts", "light-release.ts", "light-status.ts")}
+                     "light-refund.ts", "light-release.ts", "light-status.ts", "light-deploy.ts")}
 # Each configuration, its program with the function that checks it, its interface, and that of the vault's parameters.
 SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("parameters", "VaultParameters")),
          (DEPOSIT, "spv-deposit", "parseConfig", "DepositConfig", ("parameters", "DepositParameters")),
          (REFUND, "spv-refund", "parseConfig", "RefundConfig", ("parameters", "RefundParameters")),
+         (LIGHT_DEPLOY, "light-deploy", "parseDeployConfig", "LightDeployConfig", None),
          (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", ("rules", "ClientRules")),
          (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", ("rules", "LightRules")),
          (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")),
@@ -99,6 +100,8 @@ class OperatingTests(unittest.TestCase):
             if named is not None:
                 parameters, of_vault = named
                 self.fits(config["vault"][parameters], of_vault)
+            if config is LIGHT_DEPLOY:
+                continue
             self.assertRegex(config["vault"]["contract"], r"^[0-9a-f]{64}$")
             nodes = config["bitcoin"]
             for node in nodes if isinstance(nodes, list) else [nodes]:
@@ -128,7 +131,8 @@ class OperatingTests(unittest.TestCase):
     def test_the_programs_take_the_configurations(self):
         asked = [(program, check, config) for config, program, check, *_ in SHOWN]
         # Without a node each program complains.
-        asked += [(program, check, {**config, "bitcoin": None}) for program, check, config in asked]
+        asked += [(program, check, {**config, "bitcoin" if "bitcoin" in config else "zenon": None})
+                  for program, check, config in asked]
         found = json.loads(subprocess.run(
             ["node", "--no-warnings", str(Path(__file__).with_name("shown_configurations.mjs")), json.dumps(asked)],
             check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout)

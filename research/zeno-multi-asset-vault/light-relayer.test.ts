@@ -328,7 +328,7 @@ test("it reads the values that the decision asks for", async () => {
 
 test("the service takes the configuration that its page shows, and refuses a wrong one", async () => {
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
-  const [, shown] = /```json\n(.*?)```/s.exec(page) ?? []
+  const [, , shown] = page.split("```json\n").map((block) => block.split("```")[0])
   assert.ok(shown !== undefined)
   const config = parseLightConfig(shown)
   assert.deepEqual([config.vault.rules?.steps, config.vault.rules?.room, config.margin], [4, 2_500, 30])
