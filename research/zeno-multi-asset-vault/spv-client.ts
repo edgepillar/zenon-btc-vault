@@ -242,6 +242,10 @@ export async function awaited<T>(
   }
 }
 
+// Once published, a block is waited for even when the program is told to stop,
+// so a call's record is complete, and also while the node starts anew.
+const settle = async <T>(what: string, poll: () => Promise<T | undefined>) => await awaited(what, poll, { silentMs: SILENT_MS })
+
 // The height of a node's newest Momentum. A node that has lost its network goes
 // on to answer, and its Momentum stands. A program would then wait for one that
 // never comes and tell nobody.
@@ -336,7 +340,7 @@ export class VaultClient {
     const { key, plasmaLimit } = options
     if (key !== undefined && plasmaLimit !== undefined) {
       const account = accountNode(this.zenon, key)
-      this.signer = { key, plasmaLimit, account, publisher: new AccountPublisher(account, key, (what, poll) => this.settle(what, poll)) }
+      this.signer = { key, plasmaLimit, account, publisher: new AccountPublisher(account, key, settle) }
     }
   }
 
@@ -449,18 +453,6 @@ export class VaultClient {
   async chain(): Promise<string | null> {
     const { gateway } = await this.source("latest")
     return (await gateway.chainInfo(this.options.zenon.domainId)).unverified.chain_id
-  }
-
-  // Once published, a block is waited for even when the program is told to
-  // stop, so a call's record is complete.
-  async settle<T>(what: string, poll: () => Promise<T | undefined>): Promise<T> {
-    const deadline = Date.now() + RECEIPT_TIMEOUT_MS
-    for (;;) {
-      const value = await poll()
-      if (value !== undefined) return value
-      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
-    }
   }
 
   // The account's newest call to Settlement, if one of its last blocks is one,
