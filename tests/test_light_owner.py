@@ -23,7 +23,8 @@ from vault_evidence.spv_evidence import hash256
 # The x coordinates of the generator and of twice it are keys on the curve.
 KEYS = (bytes.fromhex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
         bytes.fromhex("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"))
-TERMS = LightTerms(bytes(range(32)), bytes(32), b"\x11" * 20, b"\x22" * 32, 700, b"\x33" * 32, *KEYS, sats=50_000)
+# With a payment in block 10 the bitcoin can go back from block 32 on.
+TERMS = LightTerms(bytes(range(32)), bytes(32), b"\x11" * 20, b"\x22" * 32, 700, b"\x33" * 32, *KEYS, 22, sats=50_000)
 ROOM = 208 * 96
 FUNDING_TX, REFUND_TX = b"\xf1" * 32, b"\xf2" * 32
 PAID = SimpleNamespace(outputs=list(TERMS.outputs))
@@ -118,6 +119,13 @@ class DepositTests(unittest.TestCase):
         step = deposit(client, None, long, TERMS, FUNDING_TX, 20, 20)
         self.assertEqual(step.step, "refused")
         self.assertIn("too long", step.reason)
+        # The owner has taken the bitcoin back already, or can do so with the next block. The vault keeps what it holds.
+        for blocks, unspent, expected in ((0, True, "register"), (1, True, "refused"), (0, False, "refused")):
+            later = Node(grow(chain, blocks), {FUNDING_TX: (10, PAID)}, unspent=unspent)
+            step = deposit(client, None, later, TERMS, FUNDING_TX, 20, 20)
+            self.assertEqual(step.step, expected)
+            self.assertEqual(deposit(client, record(), later, TERMS, FUNDING_TX, 20, 20).step, "registered")
+        self.assertIn("has spent the payment's output", step.reason)
         # Not on the node's chain yet, or not in the client's best chain.
         self.assertIn("nor its mempool holds the payment", deposit(client, None, Node(chain, {}), TERMS, FUNDING_TX, 20,
                                                                20).reason)
@@ -149,7 +157,8 @@ class DepositTests(unittest.TestCase):
                 "recipient": TERMS.recipient.hex(),
                 "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
         mainnet = {"kept": 8, "settled": {"depth": 144, "delay": 2_160}, "csvDelay": 1_008}
-        for more, terms in (({}, TERMS), ({"rules": mainnet}, replace(TERMS, csv_delay=1_008))):
+        for more, csv_delay in (({}, light_owner.CSV_DELAY), ({"rules": mainnet}, 1_008)):
+            terms = replace(TERMS, csv_delay=csv_delay)
             argv = ["light_owner", "--rpc-port", "8332", "--cookie", ".cookie", "deposit"]
             with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
                     mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**asked, **more}))), \

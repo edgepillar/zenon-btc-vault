@@ -378,7 +378,9 @@ if it gets the first payment's `inputs` along with the same `outputs` and
 `options`, and so does [`pay`](#sharing-the-releases-key) below. The new `txid`
 then takes the place of the old one. In the same way `refunds` gets each refund
 that went out. No bitcoin and no deposit goes out once the client has had no
-input for `quiet` Momentums, 720 by default. Both programs have [run on the
+input for `quiet` Momentums, 720 by default. And no deposit follows a payment
+that something has spent, or that the owner can take back by now, since nobody
+would let a payout out any more. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
 
 ## A payout

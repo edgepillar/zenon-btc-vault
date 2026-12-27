@@ -292,7 +292,8 @@ class Owner(Program):
             self.root = world.vault.client().root.height
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
-                            agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32)))
+                            agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32),
+                                                              csv_delay=light_owner.CSV_DELAY))
         if op == "wait":
             until = self.time + asked["ms"] / 1_000
             while self.time < until and (asked["at"] is None or world.now < asked["at"]):
@@ -507,6 +508,9 @@ class OwnerNode(Node):
 
     def waiting(self, txid):
         return txid
+
+    def unspent(self, txid, vout):
+        return True
 
     def prove(self, _, height, root, witness, apart=False):
         """The headers go up to a block whose hash the client has."""

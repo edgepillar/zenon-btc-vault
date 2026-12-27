@@ -220,6 +220,13 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
         if len(coinbase) > LONGEST_FUNDING:
             return Step("refused", f"The funding's block has a coinbase of {len(coinbase)} bytes, too long for the "
                         "vault's call. Take the bitcoin back")
+        # Without a payout to come a deposit only costs its fee, and comes back a day later at best.
+        if not node.unspent(txid, 0):
+            return Step("refused", "Something has spent the payment's output, or waits in the mempool to do so. A "
+                        "deposit would stand for nothing")
+        if node.height + 1 >= height + terms.csv_delay:
+            return Step("refused", f"The bitcoin can go back since block {height + terms.csv_delay}, so nobody lets a "
+                        "payout out any more. Take it back")
         _settled(client, node, height, settled, momentum)
         _roomy(client, room)
         return Step("register", f"The client has settled the funding's block {height}", "register",

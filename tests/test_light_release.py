@@ -11,10 +11,14 @@ from unittest import mock
 
 from regtest import RegtestError
 from tests.light_records import record as written
-from tests.test_light_owner import FUNDING_TX, KEYS, PAID, TERMS, record
+from tests.test_light_owner import FUNDING_TX, KEYS, TERMS as LONG_TERMS, record
 from vault_evidence import light_release
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED
 from vault_evidence.light_release import decide
+
+# The bitcoin can go back six blocks after the payment's.
+TERMS = replace(LONG_TERMS, csv_delay=6)
+PAID = SimpleNamespace(outputs=list(TERMS.outputs))
 
 # The payment lies in block 100, so a refund fits block 106.
 HEIGHT = 100
