@@ -95,6 +95,12 @@ class DepositTests(unittest.TestCase):
             self.assertEqual(step.step, "wait")
             self.assertIn("room for 95 blocks to come and takes no deposit below 96", step.reason)
             self.assertNotEqual(deposit(full, None, node, TERMS, txid, 20, 20, room=95).step, "wait")
+        # The room is there, but not the storage quota for the deposit's own record.
+        for spare, expected in ((None, ("pay", "register")), (260, ("pay", "register")), (259, ("wait", "wait"))):
+            steps = [deposit(client, None, node, TERMS, txid, 20, 20, spare=spare)
+                     for node, txid in ((Node(chain, {}), None), (paid, FUNDING_TX))]
+            self.assertEqual(tuple(step.step for step in steps), expected)
+        self.assertIn("259 bytes of storage quota left, and a deposit takes 260", steps[0].reason)
         # A payment that waits, one that the wallet has replaced, and one whose outputs it has moved meanwhile.
         moved = SimpleNamespace(outputs=PAID.outputs[::-1])
         for mempool, expected, reason in (({FUNDING_TX: PAID}, "wait", "waits in the node's mempool"),

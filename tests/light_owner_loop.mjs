@@ -14,12 +14,12 @@ const own = new OwnCalls({
 let inputs
 await follow({
   read: async () => {
-    const { momentum, head, record, closed, ...state } = await ask("open", { key })
+    const { momentum, head, record, closed, spare, ...state } = await ask("open", { key })
     inputs = BigInt(state.inputs)
-    return { state: { vault: { momentum: String(momentum), head }, deposit: { record } }, domain: domain(closed) }
+    return { state: { vault: { momentum: String(momentum), head, spare }, deposit: { record } }, domain: domain(closed) }
   },
-  decide: ({ vault: { momentum, head }, deposit: { record } }) => decided(
-    { [HEAD_KEY]: head, [key]: record }, (values) => ask("decide", { momentum: Number(momentum), values }),
+  decide: ({ vault: { momentum, head, spare }, deposit: { record } }) => decided(
+    { [HEAD_KEY]: head, [key]: record }, (values) => ask("decide", { momentum: Number(momentum), values, spare }),
     (missing) => ask("read", { key: missing }),
   ),
   pays: ({ step }) => step === "register",

@@ -174,6 +174,13 @@ class Domain:
         for vault in (self.vault, *([] if self.shown is None else [self.shown.vault])):
             vault.send("buyStorage", OWNER, bytes=storage)
 
+    @property
+    def spare(self):
+        """The storage quota that the vault has left, as the proven state has it."""
+        quota = self.leaf(QUOTA, proven=True)
+        bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
+        return bought - used
+
     def leaf(self, key, proven=False):
         """A value of the vault's storage, now or as the proven state has it."""
         return self.shown.leaf(key, self.now) if proven and self.shown is not None else self.vault.leaf(key)
@@ -279,7 +286,7 @@ class Owner(Program):
             yield 2
             closed = {"closed": world.closed and {**world.closed, "short": False}}
             return {"momentum": world.now, "inputs": world.inputs, "head": self.proven(HEAD.hex()),
-                    "record": self.proven(self.key), **closed}
+                    "record": self.proven(self.key), "spare": world.spare, **closed}
         if op == "newest":
             made = world.newest.get(OWNER)
             return made and {"hash": str(made), "received": True}
@@ -423,9 +430,7 @@ class Relayer(Program):
         if op == "open":
             yield 1
             self.closed = world.closed
-            quota = world.leaf(QUOTA, proven=True)
-            bought, used = (int.from_bytes(part, "big") for part in (quota[:8], quota[8:]))
-            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": bought - used}
+            return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": world.spare}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
