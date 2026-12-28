@@ -155,7 +155,8 @@ class PayoutTests(unittest.TestCase):
 
     def test_pays_no_address_that_it_has_not_joined(self):
         with self.assertRaisesRegex(RegtestError, "has not joined this deposit"):
-            light_wallet.pay(wallet(getaddressinfo={"ismine": False}), {"outputs": [{"bc1p": "0.01"}], "options": {}}, 5)
+            light_wallet.pay(wallet(getaddressinfo={"ismine": False}),
+                             {"outputs": [{"bc1p": "0.01"}], "options": {}}, 5)
 
     def test_a_payment_takes_the_coins_of_the_one_before(self):
         own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
