@@ -220,9 +220,10 @@ CI does that on request.
 this repository in `/opt/zenon-btc-vault`, where [the
 programs](#installing-the-programs) expect it too, `tests.header_node` picks a
 root some 590 blocks below the tip of your own node, saves the headers around it
-and prints the height of the `first` one. `check.sh` pins the block 1,844 above
-that one in [`mainnet.rs`](src/mainnet.rs), builds the module, and lets it
-follow all the other headers up to the tip:
+and prints the height of the `first` one. It takes none from a node that is
+still catching up, since the root would lie too deep then. `check.sh` pins the
+block 1,844 above that one in [`mainnet.rs`](src/mainnet.rs), builds the module,
+and lets it follow all the other headers up to the tip:
 
 ```sh
 rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
