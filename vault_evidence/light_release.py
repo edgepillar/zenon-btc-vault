@@ -50,7 +50,8 @@ def silence(newest, age):
     The network may be further on, and then the payout has fewer blocks left than the node knows."""
     minutes = int(time.time() - newest["time"]) // 60
     return None if minutes < age else (f"The node has seen no block for {minutes} minutes, so it may have lost its "
-                                          "network. See whether it has peers")
+                                          "network. See whether it has peers, and whether this machine's clock is "
+                                          "right")
 
 
 def decide(record, node, terms, txid, depth, blocks, age=AGE):

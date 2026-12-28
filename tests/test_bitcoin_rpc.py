@@ -1,3 +1,4 @@
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -17,7 +18,9 @@ class LimitTests(unittest.TestCase):
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                # The client leaves in the middle of a body that is too long for it.
+                with suppress(ConnectionError):
+                    self.wfile.write(body)
 
             def log_message(self, *args):
                 pass
