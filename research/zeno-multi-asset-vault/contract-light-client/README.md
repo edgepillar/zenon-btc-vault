@@ -522,8 +522,17 @@ sudo systemd-run --pipe --wait --collect -p User=spv-relayer -p WorkingDirectory
   /usr/bin/node --import tsx flows/light-relayer-service.ts --check /etc/spv-relayer/light/relayer.json
 ```
 
-Once that says `LIGHT_RELAYER_CHECKED`, start it. `journalctl -u
-spv-relayer@light` has its log:
+Once that says `LIGHT_RELAYER_CHECKED`, try the alerts. The unit that tells you
+when systemd gives up on the relayer posts `unit-failed` when you start it
+yourself too. The command fails if the webhook does not take it, and `journalctl
+-u spv-relayer-failure@light` says why:
+
+```sh
+sudo systemctl start spv-relayer-failure@light.service
+```
+
+See that it has arrived where you read your alerts, and start the relayer.
+`journalctl -u spv-relayer@light` has its log:
 
 ```sh
 sudo systemctl enable --now spv-relayer@light.service
