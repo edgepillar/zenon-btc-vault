@@ -114,6 +114,9 @@ class DepositTests(unittest.TestCase):
         for node, expected in ((Node(other, {}), "wait"), (Node(grow(chain, 1), {}), "pay")):
             self.assertEqual(deposit(client, None, node, TERMS, None, 20, 20).step, expected)
         self.assertIn("no relayer", deposit(client, None, Node(chain, {}), TERMS, None, 21, 20).reason)
+        # The owner's node still catches up with the network.
+        self.assertIn("The node's chain ends at block 29 and the client's at 30",
+                      deposit(client, None, Node(grow(GENESIS, 29), {}), TERMS, None, 20, 20).reason)
 
     def test_it_refuses_what_the_vault_cannot_take(self):
         chain = grow(GENESIS, 30)

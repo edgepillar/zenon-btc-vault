@@ -151,6 +151,16 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     return <Said>(marker: string) => stdout.split("\n").filter((line) => line.startsWith(`${marker} `))
       .map((line) => JSON.parse(line.slice(marker.length)) as Said)
   }
+  // Runs a program whose clock is eleven minutes ahead. So the node's newest Momentum is that old for it, as with a node
+  // that still catches up with its network, and it has to say so and end.
+  const late = async (name: string, marker: string, ...args: string[]) => {
+    const ahead = `data:text/javascript,${encodeURIComponent("const { now } = Date; Date.now = () => now() + 660_000")}`
+    const ended = await run(process.execPath, ["--import", ahead, "--import", "tsx", `flows/${name}.ts`, ...args])
+      .then(({ stdout }) => ({ stdout, code: 0 }), (error: { stdout: string; code: number }) => error)
+    console.log(ended.stdout.trim())
+    assert.equal(ended.code, 1)
+    assert.match(ended.stdout, new RegExp(`^${marker}_FAILED The Zenon node has seen no Momentum for 1\\d minutes`, "m"))
+  }
   // Takes the ZNN that waits for the account of a program's configuration.
   const receive = async (configuration: string) => {
     const said = await tool("vault-receive", [configuration])
@@ -198,6 +208,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   // Half of the storage comes with the deployment, and somebody else adds the rest.
   const first = await deployment("deploy.json", deployer, storage / 2n)
+  await late("vault-receive", "VAULT_RECEIVE", first)
+  await late("light-deploy", "LIGHT_DEPLOY", "--costs", first)
   const { holds, received } = await receive(first)
   assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: DUST })
   assert.deepEqual(received.map(({ token, amount, from }) => [token, amount, from]), [["ZNN", FUNDS.toString(), user.address.toString()]])
@@ -404,7 +416,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   return {
     contract, chainId, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, paidBack,
-    receipt, links,
+    receipt, links, late: async (name: string, marker: string, configuration: string) =>
+      await late(name, marker, join(files, configuration)),
   }
 }
 

@@ -136,6 +136,8 @@ def step(name, *places):
 
 def main():
     prepare()
+    member, = shown("Your nodes", "sh")
+    assert "bitcoin" in run(member + 'id --name --groups "$USER"').split()
     # Nobody has built the module here, so the second block has nothing to copy.
     install, _, owner_key, _ = shown("Installing the programs", "sh")
     assert install.startswith(CLONE)

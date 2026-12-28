@@ -123,7 +123,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { call, open, peek, head, roomFor, relayer, rounds, runDeposit, runRelease, status, paidBack } = vault
+  const { call, open, peek, head, roomFor, relayer, rounds, runDeposit, runRelease, status, paidBack, late } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -145,6 +145,7 @@ async function lightVault(ctx: Ctx) {
     await waitForTip(coins.tip)
     await roomFor(LIMITS.room)
     assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
+    await late("light-status", "LIGHT_STATUS", "status-1.json")
 
     // The depositor's program says what to pay. Once the wallet has paid that and the client has settled it, the program
     // hands the deposit over.
@@ -159,6 +160,7 @@ async function lightVault(ctx: Ctx) {
     // The relayer loses its node right after its next call, and finds that call once the node is back.
     const relayerCut = vault.links.relayer.cutAtCall(CUT)
     const first = await pay(0, "payment.json")
+    await late("light-deposit", "LIGHT_DEPOSIT", "payment.json")
     const handedOver = await runDeposit("deposit.json", first.terms)
     assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
     assert.deepEqual(handedOver.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"]])

@@ -171,6 +171,25 @@ transaction of almost four megabytes and one with 11,295 transactions
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52129090468/job/161191462458)).
 CI does that on request.
 
+## Your nodes
+
+The programs below ask nodes of your own: Bitcoin Core, a Zenon node, or both.
+They have to be level with their networks first. If the newest Momentum of the
+Zenon node is ten minutes old, a program says so.
+
+The examples expect Bitcoin Core as a service of the user `bitcoin`, with its
+data in `/var/lib/bitcoind`. Core writes the cookie for its commands there, for
+that user alone. With `rpccookieperms=group` in its `bitcoin.conf` the group
+`bitcoin` can read it too. Join that group, and log in again:
+
+```sh
+sudo usermod --append --groups bitcoin "$USER"
+```
+
+Whoever reads the cookie can also pay from the node's wallets. So keep no wallet
+on a node that a relayer asks. If Core runs as yourself, its cookie is
+`~/.bitcoin/.cookie`, and you need no group.
+
 ## Before a deployment
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
@@ -438,8 +457,7 @@ user of its own, which can write below `/var/lib/spv-relayer/light` only. First
 come this user, its key, and the token for your alerts' webhook. The key's
 password and the token lie on the disk only encrypted, but on a machine without
 a TPM their key lies there too. `bitcoin` stands for the group that can read
-[each node's cookie](../spv-operating.md#the-relayer), and systemd asks for the
-token:
+[each node's cookie](#your-nodes), and systemd asks for the token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
@@ -509,7 +527,8 @@ vault's proven state and the owner's Bitcoin node. They keep no state, so they
 can be stopped at any time and started again. Before each call they make sure
 that the state holds the account's last one. So a program that has lost sight of
 its call, or was started again right after it, does not hand a deposit over
-twice.
+twice. An account can have several deposits at once, each with a configuration of
+its own, and their programs can run side by side.
 
 With mainnet's rules the owner has to plan for these times, at ten minutes a
 block. A pause of Settlement adds its own length to each wait of the vault.
@@ -678,7 +697,7 @@ takes it back alone after the CSV delay. So the recipient can count on a payout
 only once it has confirmed, even after the authorization.
 
 ```sh
-bitcoin-cli -named createwallet wallet_name=vault load_on_startup=true
+bitcoin-cli -rpccookiefile=/var/lib/bitcoind/.cookie -named createwallet wallet_name=vault load_on_startup=true
 wallet() {
   PYTHONPATH=/opt/zenon-btc-vault python3 -B -m vault_evidence.light_wallet --rpc-port 8332 \
     --cookie /var/lib/bitcoind/.cookie --wallet vault "$@"
