@@ -140,7 +140,9 @@ configuration for the vault above:
 
 ## What each alert asks for
 
-An alert is posted once when it begins and once when it ends.
+An alert is posted once when it begins and once when it ends. A relayer that
+starts again posts what still holds once more, but not the end of what has
+passed meanwhile.
 
 | Alert | What it says | What to do |
 | --- | --- | --- |
@@ -158,7 +160,7 @@ An alert is posted once when it begins and once when it ends.
 | `plasma` | The relayer's fused QSR gives less than twice what one block of its longest call takes at the present price | Fuse more QSR for the account that the alert names. If the price has risen, somebody may be keeping the relayer out |
 | `stepped-in` | A standby has made a call that it left to the first relayer for as long as `standby` says | See why the first relayer does not make its calls. If it does, but later, raise `standby` |
 | `round-failed` | A round failed, with the reason | The service tries again after its interval. If it stays, read the reason |
-| `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
+| `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file, and 1 can mean that its Zenon node or gateway did not answer five starts in a row. The relayer does nothing until somebody starts it again |
 
 ## An owner's deposit
 

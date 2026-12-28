@@ -126,6 +126,9 @@ export interface LightOptions {
   // Below how many bytes of storage quota left the operator hears of it.
   storageAlert?: number
   budget: GasBudget
+  // The alerts of an earlier run whose end the operator has not heard of. The loop raises again what still holds, and
+  // clears the rest.
+  raised?: Iterable<string>
   stopped(): boolean
   now?(): number
 }
@@ -146,13 +149,14 @@ async function decided(io: LightIO, view: LightView, memory: LightMemory): Promi
 
 export async function relayLight(io: LightIO, options: LightOptions): Promise<void> {
   const { budget, intervalMs, storageAlert = 0, stopped, now = Date.now } = options
-  const raised = new Map<string, string>()
+  const raised = new Set<string>()
+  const earlier = new Set(options.raised)
   const set = async (key: string, message: string | undefined) => {
     if (message !== undefined && !raised.has(key)) {
-      raised.set(key, message)
+      raised.add(key)
+      earlier.delete(key)
       await io.alert({ key, state: "raised", message })
-    } else if (message === undefined && raised.has(key)) {
-      raised.delete(key)
+    } else if (message === undefined && (raised.delete(key) || earlier.delete(key))) {
       await io.alert({ key, state: "cleared", message: "" })
     }
   }
@@ -161,7 +165,8 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
   // Calls that no batch holds yet, and why the contract refused one of them.
   const pending = new Set<Promise<void>>()
   let refused: string | undefined
-  let unsettled: string | undefined
+  // That no batch held a call for long stays so until one does, also over a restart.
+  let unsettled = earlier.has("unsettled") ? "No batch had held a call for long when the relayer started again" : undefined
   // The most blocks of a piece after one needed too much gas, and 0 for a tick first. How many ticks go before a single
   // block and how many of them are left, how many pieces have fitted since, and how many failures the loop has heard of.
   let cap: number | undefined
@@ -199,7 +204,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       }
       for (const kind of ["behind", "disconnected"] as const) await set(kind, decision.kind === kind ? decision.reason : undefined)
       const nodes = new Map((decision.alerts ?? []).map(({ key, message }) => [key, message]))
-      for (const key of [...raised.keys()]) if (key.startsWith("node-") && !nodes.has(key)) await set(key, undefined)
+      for (const key of [...raised, ...earlier]) if (key.startsWith("node-") && !nodes.has(key)) await set(key, undefined)
       for (const [key, message] of nodes) await set(key, message)
       if (decision.method !== null && closed !== undefined) {
         if (closed.until !== undefined) pause = Math.min(pause, Math.max(0, Number(closed.until - view.momentum) * MOMENTUM_MS))

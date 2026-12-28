@@ -385,7 +385,9 @@ export class VaultClient {
     Zenon.setChainID(options.zenon.chainId)
     Zenon.setNetworkID(options.zenon.chainId)
     const client = new VaultClient(options)
-    await client.zenon.initialize(options.zenon.node)
+    await client.zenon.initialize(options.zenon.node).catch((error: unknown) => {
+      throw new Error(`The Zenon node does not answer: ${message(error)}`)
+    })
     const reached = await Promise.allSettled([client.source("latest"), ...(client.beside ? [client.source("pending")] : [])])
     const faults = reached.flatMap((result) => result.status === "rejected" ? [result.reason as unknown] : [])
     const wrong = faults.find((fault) => fault instanceof ConfigError)

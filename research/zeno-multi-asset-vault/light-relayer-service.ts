@@ -1,8 +1,9 @@
 // The relayer of the vault that holds a Bitcoin light client, as its own process. It reads a JSON configuration, signs with
 // its own key from an encrypted Zenon key file, decides with `vault_evidence.light_relayer` from a Bitcoin node, and runs the
 // loop of light-relayer.ts until SIGTERM or SIGINT. It keeps its gas budget in a state file, hands each alert to its
-// operator's command, and gives a sign of life, as spv-relayer-service.ts does. A configuration, key, interface or budget
-// state that it cannot start with ends it with exit status 78. With --check it only checks them.
+// operator's command, and gives a sign of life, as spv-relayer-service.ts does. The state file also holds the alerts
+// whose end the command has not taken yet, so that a relayer that starts again can tell of it. A configuration, key,
+// interface or state file that it cannot start with ends it with exit status 78. With --check it only checks them.
 //
 //   tsx light-relayer-service.ts light-relayer.json
 //   tsx light-relayer-service.ts --check light-relayer.json
@@ -17,7 +18,7 @@ import {
   awaited, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
   type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
-import { AlertOutbox, Heartbeat, loadSpent, saveSpent, sendAlert } from "./spv-relayer-service.js"
+import { AlertOutbox, Heartbeat, loadKept, saveKept, sendAlert } from "./spv-relayer-service.js"
 import type { GasBudget } from "./spv-relayer.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -90,8 +91,8 @@ export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = 
     const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
     const rules = await readRules(config.vault.rules)
     if (config.margin >= rules.client.patience) fail(`needs a margin below the client's patience of ${rules.client.patience} Momentums`)
-    const spent = await loadSpent(config.budget.state)
-    return { config, key, iface, rules, spent }
+    const { spent, raised } = await loadKept(config.budget.state)
+    return { config, key, iface, rules, spent, raised }
   } catch (error) {
     if (error instanceof ConfigError) throw error
     throw new ConfigError(message(error))
@@ -131,10 +132,13 @@ async function check(configPath: string): Promise<void> {
 }
 
 async function service(configPath: string): Promise<void> {
-  const { config, key, iface, rules, spent } = await prepareLight(configPath)
+  const { config, key, iface, rules, spent, raised } = await prepareLight(configPath)
   const { contract } = config.vault
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
-  const client = await VaultClient.connect({
+  // The first round that finds the Zenon node and a gateway connects to them. Until then each one fails, and its operator
+  // hears why, as when they go later. After a restart of the machine they may take longer than systemd would try again.
+  let connection: VaultClient | undefined
+  const connected = async (): Promise<VaultClient> => connection ??= await VaultClient.connect({
     zenon: config.zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit),
   })
 
@@ -157,10 +161,22 @@ async function service(configPath: string): Promise<void> {
     })
   }
 
-  const outbox = new AlertOutbox((alert) => sendAlert(config.alert, alert))
+  // The alerts whose end the operator has not heard of.
+  const told = new Set(raised)
+  const save = () => saveKept(config.budget.state, { spent: budget.spent, raised: [...told] })
+  const outbox = new AlertOutbox(async (alert) => {
+    await sendAlert(config.alert, alert)
+    if (alert.state === "raised") told.add(alert.key)
+    else told.delete(alert.key)
+  })
   // A failure to deliver is reported, not thrown, so that it does not fail the round.
   const deliver = async () => {
     const error = await outbox.flush()
+    try {
+      save()
+    } catch {
+      // The next round that comes to its end finds the disk full as well, and says so.
+    }
     if (error !== undefined) {
       console.log("LIGHT_RELAYER_ALERT_UNDELIVERED", JSON.stringify({ pending: outbox.pending.length, dropped: outbox.dropped, error }))
     }
@@ -174,7 +190,7 @@ async function service(configPath: string): Promise<void> {
     open: async () => {
       chosen = undefined
       if (outbox.pending.length > 0) await deliver()
-      // A round that fails here tells the operator, also while the gateway is down.
+      const client = await connected()
       if (!checked) await checkRules(client, contract, rules)
       checked = true
       // The own executor shows a call before Settlement holds its batch.
@@ -212,6 +228,7 @@ async function service(configPath: string): Promise<void> {
     },
     submit: async ({ method, height, parent, records }) => {
       if (method === null) throw new Error("No call to send")
+      const client = await connected()
       const headers = Buffer.from(records, "hex")
       const args = method !== "relay" ? [] : [BigInt(height ?? 0), Buffer.from(parent ?? "", "hex"), headers]
       const { record } = await client.send(method, args, headers.length, (made) =>
@@ -226,7 +243,7 @@ async function service(configPath: string): Promise<void> {
     // The loop takes a budget that a full disk does not hold for a failure, and goes on.
     log: (round) => {
       console.log("LIGHT_RELAYER_ROUND", JSON.stringify(round))
-      saveSpent(config.budget.state, budget.spent)
+      save()
     },
     alert: async (alert) => {
       console.log("LIGHT_RELAYER_ALERT", JSON.stringify(alert))
@@ -234,13 +251,15 @@ async function service(configPath: string): Promise<void> {
       await deliver()
     },
   }
-  console.log("LIGHT_RELAYER_STARTED", JSON.stringify({ caller: key.address.toString(), contract, spent: budget.spent.length }))
+  console.log("LIGHT_RELAYER_STARTED", JSON.stringify({
+    caller: key.address.toString(), contract, spent: budget.spent.length, raised,
+  }))
   await relayLight(io, {
-    intervalMs: config.intervalMs, storageAlert: config.storageAlert, budget, stopped: () => stopping,
+    intervalMs: config.intervalMs, storageAlert: config.storageAlert, budget, raised, stopped: () => stopping,
   })
-  client.close()
+  connection?.close()
   if (outbox.pending.length > 0) await deliver()
-  saveSpent(config.budget.state, budget.spent)
+  save()
   console.log("LIGHT_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
 }
 

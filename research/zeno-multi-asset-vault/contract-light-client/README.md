@@ -516,7 +516,9 @@ sudo systemctl enable --now spv-relayer@light.service
 
 ### What its alerts ask for
 
-An alert is posted once when it begins and once when it ends.
+An alert is posted once when it begins and once when it ends. A relayer that
+starts again posts what still holds once more, and the end of what has passed
+meanwhile. Nothing posts the end of `unit-failed`.
 
 | Alert | What it says | What to do |
 | --- | --- | --- |
@@ -529,7 +531,7 @@ An alert is posted once when it begins and once when it ends.
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. If that node does not answer, start it. The relayer waits for it, also after a restart of the machine. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund

@@ -29,7 +29,7 @@ function piece(kind: "answer" | "follow", from: number, to: number): LightDecisi
 async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
-    limit?: number; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
+    limit?: number; raised?: string[]; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
     closed?: LightView["closed"][]; times?: number[]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
@@ -68,7 +68,7 @@ async function rounds(
     alert: async (alert) => { events.push(`${alert.state} ${alert.key}`) },
   }
   await relayLight(io, {
-    intervalMs: 30_000, storageAlert: 1_000, budget, stopped: () => decisions.length === 0,
+    intervalMs: 30_000, storageAlert: 1_000, budget, raised: options.raised, stopped: () => decisions.length === 0,
     now: () => options.times?.[known.length] ?? 5_000_000,
   })
   return { events, known, budget }
@@ -307,6 +307,20 @@ test("it names a node that needs a look until that is over", async () => {
   ])
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised node-2-lagging", "cleared node-2-lagging", "raised node-2-failed", "cleared node-2-failed"])
+})
+
+test("started again, it says what still holds of its alerts, and what has ended", async () => {
+  const alerts = [{ key: "node-1-failed", message: "Node 1's RPC failed" }]
+  const { events } = await rounds([decision("behind", { alerts }), decision("behind", { alerts }), decision("wait")], {
+    raised: ["failed", "node-1-failed", "node-2-lagging", "behind", "storage"], storage: [500, 500, 5_000],
+  })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), [
+    "raised storage", "raised behind", "cleared node-2-lagging", "raised node-1-failed", "cleared failed",
+    "cleared storage", "cleared behind", "cleared node-1-failed",
+  ])
+  // Whether a batch holds the calls again shows only once one holds a new call.
+  const late = await rounds([decision("wait"), decision("tick"), decision("wait")], { raised: ["unsettled"] })
+  assert.deepEqual(late.events.filter((event) => !event.startsWith("sleep")), ["raised unsettled", "tick", "cleared unsettled"])
 })
 
 test("it reads the values that the decision asks for", async () => {

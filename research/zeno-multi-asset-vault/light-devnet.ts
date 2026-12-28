@@ -11,7 +11,7 @@
 // of the pause and sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops
 // working. The depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and
 // gets the deposit back. The withdrawal is relayed, released and received on L1. Then the relayer's process ends as in a
-// crash, and systemd starts it again.
+// crash, and systemd starts it again while its Zenon node is down.
 //
 // The depositor then hands two more deposits over from the same account. While the call for the first of them is on its
 // way, the domain's executor and its gateway stop, and the program is killed. Started again, it sees a state without its
@@ -191,8 +191,18 @@ async function lightVault(ctx: Ctx) {
     await waitForTip(main.tip)
     const old = await prove(main.refundTxidRpc, "--witness")
     assert.equal(old.height, main.refundHeight)
-    // The relayer keeps nothing that it could not read again but its budget.
+    // The relayer keeps nothing that it could not read again but its budget, and what its operator waits to hear the end of.
+    // It loses its node, says so, and writes that down. Then it ends as well, and only the next one can say that it is over.
+    const told = async (since: number, state: "raised" | "cleared", start = "") =>
+      await waitFor(`the relayer to say that it has ${state} an alert`, 300_000, async () =>
+        relayer.alerts.slice(since).some((alert) => alert.key === "failed" && alert.state === state && alert.message.startsWith(start))
+          ? true : undefined)
+    let heard = relayer.alerts.length
+    const restore = vault.links.relayer.cut()
+    await told(heard, "raised")
+    await sleep(5_000)
     assert.deepEqual(await relayer.end("SIGKILL"), [null, "SIGKILL"])
+    await restore()
     const fork = await wallets<{ refundHeight: number; tip: number }>("fork", main.refundTxidRpc, String(main.refundHeight))
     // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
     // whole answer to the branch back, and sends it once the pause is over.
@@ -200,9 +210,11 @@ async function lightVault(ctx: Ctx) {
       send(stranger, ctx.zenon.embedded.settlement.pause(DOMAIN_ID, false, settlement.PauseScope.PAUSE_SUBMIT, active))
     await setPause(true)
     const before = rounds.length
+    heard = relayer.alerts.length
     const answers = () => rounds.slice(before).filter(({ kind }) => kind === "answer")
     await relayer.start()
     await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
+    await told(heard, "cleared")
     // Somebody outside sees both, and the program ends with an error for them.
     const paused = await status("status-2.json", LIMITS, first.fundingTxidRpc)
     assert.deepEqual([paused.ended, paused.deposit], [1, "authorized"])
@@ -220,8 +232,13 @@ async function lightVault(ctx: Ctx) {
     const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, BigInt(DEPOSIT))
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
-    // Nobody has to start a relayer again whose process has ended by itself.
+    // Nobody has to start a relayer again whose process has ended by itself, also while its node is still down.
+    const nodeIsBack = vault.links.relayer.cut()
     assert.deepEqual(await relayer.crash(), [null, "SIGKILL"])
+    heard = relayer.alerts.length
+    await told(heard, "raised", "The Zenon node does not answer: ")
+    await nodeIsBack()
+    await told(heard, "cleared")
 
     const other = await pay(2, "other-payment.json")
     const second = await pay(1, "second-payment.json")
@@ -285,7 +302,7 @@ async function lightVault(ctx: Ctx) {
     assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
 
     assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
-    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outage.
+    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outages.
     const raised = relayer.alerts
     assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
     const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
