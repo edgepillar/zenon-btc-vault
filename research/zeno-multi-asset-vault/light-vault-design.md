@@ -202,12 +202,11 @@ then, and the dearest input over the 22,300 blocks 1,929,868. The specification
 leaves open whether the runtime's own record of a contract's balance will cost
 something too, some 20,000 gas for a `register` and a `refund`.
 
-On 25 December 2026 the same test, with the module of that day, followed the
-22,300 blocks from height 959,144 up to that day's tip, with
-[`light_root.py`](../../vault_evidence/light_root.py) pinning the first of them
-as the root. The dearest input took 1,827,868 gas with the new table, and a day
-58 million.
-([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51713924342/job/159864333092))
+On 28 December 2026 the same test followed the 22,617 blocks from height 959,444
+up to that day's tip, with [`light_root.py`](../../vault_evidence/light_root.py)
+pinning the first of them as the root. The dearest input took 1,641,668 gas with
+the new table, and a day 56 million.
+([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52387669555/job/162044082643))
 
 ## What proving a call costs
 

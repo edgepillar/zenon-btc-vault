@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `3abcc0c`, passed on 28 December 2026 in 85 minutes once the
+The latest run, at `1526566`, passed on 28 December 2026 in 87 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -94,15 +94,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 64 calls, all of them successful, with
-44,927,709 gas and 1,084,341 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 65 calls, all of them successful, with
+45,354,989 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Two more were on their way when the flow killed it. Its alerts
 went to a webhook, and it raised no others than those of the first Bitcoin node,
 which every start repeats, of its Zenon node, of the pause and of the gateway.
-It gave 71 signs of life to a monitor.
+It gave 73 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52334958139/job/161863296859)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52368482979/job/161978241374)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -137,6 +137,8 @@ the devnet is up:
 | [`6ce0ca2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52258925319/job/161607743418) | 28 | 88 | The programs read the module's rules from its build. Until then the flow told each of them the numbers |
 | [`5b8a9e0`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52314470660/job/161793055644) | 28 | 85 | The relayer loses its Zenon node before it is killed, and starts while the node is down. Until then it ended when it started without its nodes, and forgot what it had told its operator |
 | [`3abcc0c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52334958139/job/161863296859) | 28 | 85 | The alert names the Zenon node. In the run before one said only "socket not ready" |
+| [`9648810`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52365994087/job/161969692361) | 28 | 87 | The programs renew their client of the gateway after an hour, since `zeno-client` keeps the roots of every batch as long as it lives |
+| [`1526566`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52368482979/job/161978241374) | 28 | 87 | The alert names the gateway |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
@@ -224,37 +226,52 @@ outside have the configurations that the contract's page shows. Their
 ask of public nodes and check for their work. Nobody pays anything, so there is
 no deposit.
 
-The latest run, at `ae86c2e`, passed on 28 December 2026 in 145 minutes once the
-devnet was up. It took block 981,382 as the root and built the module with the
+The latest run, at `b539eec`, passed on 28 December 2026 in 146 minutes once the
+devnet was up. It took block 981,468 as the root and built the module with the
 [commands on the vault's
 page](contract-light-client/README.md#building-the-module), in a folder that the
 system owns. Then it built it again from the root's height alone, with its other
 node, and got the same bytes. [`light-deploy.ts`](light-deploy.ts) deployed
-these 54,576 bytes with code hash `b2d0fb3f…`, and bought the storage in two
+these 54,576 bytes with code hash `a0495b07…`, and bought the storage in two
 steps. The relayer was a [service of
 systemd](contract-light-client/README.md#as-a-service), with the rules that the
-build wrote. The client then lay 596 blocks behind mainnet, four days. The
-relayer handed eight blocks to a call and had the client level after 36 minutes
-and 75 calls with 72.4 million gas, of the billion that its budget allows a day.
-Then it made the room for blocks to come. After 79 minutes in all, 203 calls and
-144 million gas the vault had room for 2,500 blocks and would have taken a
-deposit. The relayer went on to 3,100, so that it need not call for every block,
-which made 159 calls of `fill` with 89.3 million gas.
+build wrote. The client then lay 594 blocks behind mainnet, four days. The relayer handed eight blocks to a call and had the client level after
+35 minutes and 74 calls with 71.4 million gas, of the billion that its budget
+allows a day. Then it made the room for blocks to come. After 79 minutes in all,
+202 calls and 146 million gas the vault had room for 2,500 blocks and would have
+taken a deposit. The relayer went on to 3,100, so that it need not call for
+every block, which made 159 calls of `fill` with 91.6 million gas.
 
-In the hour after that eight more blocks came. The relayer lets blocks wait
-until there are four for one call. So it made two, with 0.8 million gas each,
-for the two blocks before them and the first six, and the last two were waiting
-at the end. In the median Settlement held a block in the client 15 minutes after
-the node had it, and 28 minutes at most. The dearest of all 238 calls took
-1,040,886 gas of the 2 million that an input may use.
+In the hour after that nine more blocks came, and the relayer handed them over
+in three calls of up to 0.8 million gas. In the median Settlement held a block
+in the client 10 minutes after the node had it, and 30 minutes at most. The
+dearest of all 238 calls took 980,102 gas of the 2 million that an input may
+use.
 
 Somebody outside looked five times, a quarter of an hour apart, and found
-nothing wrong. The relayer raised no alert. The root itself did not move, since
-a block has to lie 576 deep for six hours before it can. A
-[test](../../tests/light_vault_history.py) plays that part with ten weeks of
-older blocks.
+nothing wrong. The relayer ran for more than two hours, renewed its client of
+the gateway meanwhile, and raised no alert. The root itself did not move. A
+block has to lie 576 deep for six hours before it can, and that depth counts
+work: the difficulty had fallen by 5.9 percent at block 981,792, and the blocks
+after that count for less. A [test](../../tests/light_vault_history.py) plays
+the rest with ten weeks of blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
-[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52259473286/job/161609519822)
+[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52377090050/job/162007784325)
+
+The attempt before it, at `9648810`, never came to a devnet. One of the
+contract's tests waited for the root to pass a block, and with that fall of the
+difficulty it never did. The 590 blocks above the root counted for 575. Whoever
+built the module with the page's commands in those days would have waited for
+good. Since `eb9643d` the test ends when the root rightly stays.
+[Attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52368121380/job/161976978091)
+
+The run at `ae86c2e` passed on the same day in 145 minutes, with block 981,382
+as its root. It was the first whose programs had the rules that the build wrote,
+and the first that built the module twice. Its client was level after 36
+minutes, and the vault ready for a deposit after 79. Eight blocks came in the
+hour after that, and Settlement held them 15 minutes after the node in the
+median and 28 at most.
+[At `ae86c2e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52259473286/job/161609519822)
 
 The run at `19d561a` passed on the same day in 145 minutes too, with block
 981,360 as its root. Its module, with code hash `0fb115a6…`, was the first that

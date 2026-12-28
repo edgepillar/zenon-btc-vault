@@ -900,6 +900,13 @@ started again in between.
 [2026-12-28 light vault node outages manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-node-outages.json) ·
 [2026-12-28 light vault node outages checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-node-outages)
 
+An eighty-ninth added the logs of five more. The programs renew their client of
+the gateway, on the devnet and on mainnet's own blocks. A rehearsal before that
+was stopped, since a test of the contract did not end. And both vaults follow
+the newest 24,462 blocks of mainnet.
+[2026-12-28 light vault renewed gateway manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-renewed-gateway.json) ·
+[2026-12-28 light vault renewed gateway checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-renewed-gateway)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
