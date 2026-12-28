@@ -40,8 +40,7 @@ class Network implements AccountNode {
   }
   pending = async () => [...this.pool.values()][0]
   confirmed = async (hash: Hash) => this.taken.some((block) => block.hash.toString() === hash.toString())
-  holds = async ({ hash }: AccountBlockTemplate) =>
-    [...this.taken, ...this.pool.values()].some((block) => block.hash.toString() === hash.toString())
+  made = async (height: number) => [...this.taken, ...this.pool.values()].find((block) => block.height === height)?.hash
   prove = async (tx: AccountBlockTemplate) => {
     this.proofs += 1
     const block = new AccountBlockTemplate({ ...tx, ...await this.next(), fusedPlasma: this.plasma, difficulty: 1 })
@@ -155,6 +154,34 @@ test("says why the node has not got a block", async () => {
   network.publish = async () => { throw new Error("Connection closed before the node replied") }
   await assert.rejects(publisher(network).publish(call("lost")), /^Error: Connection closed before the node replied$/)
   assert.deepEqual([network.published, network.taken], [[], []])
+})
+
+test("says that another program of the account has taken the block's place", async () => {
+  const other = new AccountBlockTemplate({
+    ...call("another's"), height: 1, previousHash: EMPTY_HASH, momentumAcknowledged: new HashHeight(EMPTY_HASH, 100), fusedPlasma: 200_000,
+  })
+  other.hash = computeAccountBlockHash({ ...other, nonce: "00".repeat(8) })
+  const said = /^Error: Another program of the same account has made its block 1$/
+  // It has gone out just before this one, and the node takes only what pays more.
+  const before = new Network(1_000_000)
+  const { publish } = before
+  before.publish = async (block) => {
+    before.pool.set(1, other)
+    await publish(block)
+  }
+  await assert.rejects(publisher(before).publish(call("mine")), said)
+  // It pays more, so it takes this one's place in the pool, and a Momentum has it. That holds for a proof of work too.
+  for (const plasma of [1_000_000, 0]) {
+    const after = new Network(plasma, () => 1_000, () => false)
+    const { publish: take } = after
+    after.publish = async (block) => {
+      await take(block)
+      after.pool.clear()
+      after.taken.push(other)
+    }
+    await assert.rejects(publisher(after).publish(call("mine")), said)
+    assert.deepEqual([after.published.length, after.now], [1, 100n])
+  }
 })
 
 test("does the proof of work only if the account lacks QSR at the lowest price", async () => {
