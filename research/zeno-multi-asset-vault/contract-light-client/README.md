@@ -203,8 +203,9 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    as a root that settles sooner than a refund. `ROOM` says for how many blocks
    to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a deposit pays
    for its storage. Set them at least at what 260 bytes of quota cost.
-2. Pin a recent block as the client's root. The module trusts it without a
-   proof, so take one that is at least a day old, from a node that you trust.
+2. Pin a block four days below the tip as the client's root, where the rules
+   keep it later too. The module trusts it without a proof, so take it from a
+   node that you trust. The commands below pick one.
 3. [Build the module](#building-the-module) with that root, which also runs its
    tests. Let somebody else build it with the same root, from a node of their
    own, and compare the hashes.
