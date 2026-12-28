@@ -157,9 +157,10 @@ the end the vault has to take deposits. The operator hears of the pause, the
 outage and the budget of the days after the five weeks, and of nothing else. In
 a second run the client is three weeks behind, in a vault with storage for 1,200
 blocks. None of the relayer's calls may fail there, and it is level after a day
-and an hour. On 25 December 2026 a shorter form of the test also held for the
-blocks from height 959,144 on
-([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51752287118/job/159987737052)).
+and an hour. CI plays blocks of 2021 with every change and others on request. On
+28 December 2026 the test also held for the 24,462 blocks from height 957,600 up
+to that day's tip, at the end of which the difficulty fell twice
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52387669555/job/162044082643)).
 
 An owner's payment or refund shares its block with thousands of transactions of
 others, and the program has to read all of them to prove one. A third
@@ -215,9 +216,9 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
    mainnet's tip, makes the room and keeps the client there for an hour. On 28
-   December 2026 it was [level after 36
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 72 million gas,
-   and the vault could take a deposit after 79 minutes and 144 million.
+   December 2026 it was [level after 35
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 71 million gas,
+   and the vault could take a deposit after 79 minutes and 146 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
@@ -466,10 +467,11 @@ bytes, for which the account needs some 30 fused QSR at the lowest price of
 plasma. QSR is not spent, and others can push that price up, so fuse many times
 as much. An account with less does proof of work for each call.
 
-An executor of its own and a sign of life are set up [as for the other vault's
-relayer](../spv-operating.md#the-relayer). Without systemd `passwordFile` names
-a file with the key's password. Two relayers do not get in each other's way. A
-`relay` of blocks that the client has already is a `tick`.
+The relayer takes less than 300 MB of memory. On the devnet that did not grow in
+1,500 rounds. An executor of its own and a sign of life are set up [as for the
+other vault's relayer](../spv-operating.md#the-relayer). Without systemd
+`passwordFile` names a file with the key's password. Two relayers do not get in
+each other's way. A `relay` of blocks that the client has already is a `tick`.
 
 Nobody can close a vault, and each deposit in it needs a relayer until it is
 back. So tell the depositors before you stop yours for good, and let it run
