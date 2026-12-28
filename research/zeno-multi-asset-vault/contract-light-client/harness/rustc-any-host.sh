@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Cargo's wrapper around rustc for the build of the module. Cargo tells rustc apart from which build a crate comes with a
+# hash that also holds the machine's kind. The names of the crate's functions follow from it, and from them their order in
+# the module. So the same source gives another module on another kind of machine, and nobody could compare their hashes.
+# Here a crate's name, version, kind and features take the hash's place.
+set -euo pipefail
+if [[ " $* " == *" --target wasm32v1-none "* ]]; then
+  crate="$CARGO_PKG_NAME $CARGO_PKG_VERSION" args=()
+  for arg in "$@"; do
+    case "$arg" in lib | rlib | cdylib | feature=*) crate+=" $arg" ;; esac
+  done
+  for arg in "$@"; do
+    case "$arg" in metadata=*) arg="metadata=$crate" ;; esac
+    args+=("$arg")
+  done
+  set -- "${args[@]}"
+fi
+exec "$@"

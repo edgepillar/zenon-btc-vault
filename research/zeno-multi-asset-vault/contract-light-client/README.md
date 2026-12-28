@@ -235,11 +235,13 @@ cat "$HOME/vault-build/sdk/examples/btc_vault_light/artifacts/btc_vault_light_ma
 ```
 
 `code_hash` in the last file is the module's hash. Somebody else gets the same
-one from `headers.bin` and `root.json` with the last two commands, but on the
-same system only. Rust gives a module on macOS that is a few bytes shorter than
-the one on Linux. Take the one that is built on Linux, as CI does. Everybody
-checks the root with a node of their own: `bitcoin-cli getblockhash` and the
-root's height give the `hash` in `root.json`.
+one from `headers.bin` and `root.json` with the last two commands, on Linux or
+macOS and on any processor. By itself Cargo gives each kind of machine another
+order of the module's functions, so `check.sh` calls rustc through a
+[wrapper](harness/rustc-any-host.sh). CI builds the module on three kinds of
+machines and compares the hashes. Everybody checks the root with a node of their
+own: `bitcoin-cli getblockhash` and the root's height give the `hash` in
+`root.json`.
 
 ## Installing the programs
 

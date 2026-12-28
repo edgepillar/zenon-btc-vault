@@ -90,7 +90,8 @@ if added != ["btc-light-client", "btc_vault_light", "vault-spv"] or old - new:
     raise SystemExit(f"Only the vault, its client and the verifier may change the SDK lock: {added}")
 PY
 cargo build --locked --package cargo-zeno
-ZENO_EXEC="$work/zeno-exec-today" target/debug/cargo-zeno build
+# With this wrapper every machine builds the same module.
+RUSTC_WRAPPER="$here/harness/rustc-any-host.sh" ZENO_EXEC="$work/zeno-exec-today" target/debug/cargo-zeno build
 ls -l "$contract/artifacts"
 ZENO_FRESH="$(fresh_artifacts "$contract/artifacts")"
 export ZENO_FRESH

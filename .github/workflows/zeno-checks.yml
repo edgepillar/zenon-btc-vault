@@ -441,6 +441,53 @@ jobs:
           path: ${{ runner.temp }}/mainnet-headers.bin
           if-no-files-found: error
 
+  # Whoever checks a deployment builds the vault on a light client again and compares its hash, on whatever machine.
+  light-builds:
+    needs: vault-parts
+    if: contains(needs.vault-parts.outputs.parts, '"light"')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build and test the vault on a light client
+        shell: bash
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
+          bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$RUNNER_TEMP/light-vault"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: light-hashes-${{ matrix.os }}
+          path: ${{ runner.temp }}/light-vault/sdk/examples/btc_vault_light/artifacts/*.hashes.json
+          if-no-files-found: error
+          retention-days: 7
+
+  light-builds-agree:
+    needs: light-builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: light-hashes-*
+          path: hashes
+      - name: Compare the modules of the three machines
+        shell: bash
+        run: |
+          tail -n +1 hashes/light-hashes-ubuntu-24.04/*
+          for other in ubuntu-24.04-arm macos-15; do
+            diff --recursive hashes/light-hashes-ubuntu-24.04 "hashes/light-hashes-$other"
+          done
+
   spv-relayer:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
