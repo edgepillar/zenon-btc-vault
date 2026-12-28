@@ -471,6 +471,10 @@ relayer](../spv-operating.md#the-relayer). Without systemd `passwordFile` names
 a file with the key's password. Two relayers do not get in each other's way. A
 `relay` of blocks that the client has already is a `tick`.
 
+Nobody can close a vault, and each deposit in it needs a relayer until it is
+back. So tell the depositors before you stop yours for good, and let it run
+until the last of them has theirs or somebody else relays.
+
 ### As a service
 
 systemd 254 or newer starts the relayer with the machine and again after a
@@ -668,6 +672,14 @@ it every day, and give the command again after a restart of the machine. If
 nobody does, the vault never takes the deposit, and the bitcoin comes back only
 after a week. Before you change the configuration, stop the program with
 `sudo systemctl stop vault-deposit`.
+
+The vault pays a deposit back only while somebody keeps its client running. If
+nobody does, the refund's program says that no input has reached the client, and
+waits. The owner depends on nobody for that. Until the deposit is back, a
+[relayer](#running-a-relayer) of the owner's own can do it, with another account
+and the same Bitcoin node. One that is started by hand has a `passwordFile` in
+place of `passwordCredential` and its `state` in the home directory. It needs no
+webhook, but `"alert": ["/usr/bin/true"]`, since its output has the alerts too.
 
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
 plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a

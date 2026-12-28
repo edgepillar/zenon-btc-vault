@@ -134,6 +134,13 @@ class Step:
                 "evidence": known(self.evidence, bytes.hex), "at": self.at, "wakeAt": known(self.wake_at, str)}
 
 
+def _silence(client, momentum, quiet):
+    """What an owner has to know once no input has reached the client for more than `quiet` Momentums, or None."""
+    return None if momentum - client.last <= quiet else (
+        f"No input has reached the client since Momentum {client.last}. Unless Settlement is paused, no relayer seems "
+        "to keep it")
+
+
 def _follows(client, node, momentum, quiet):
     """Waits for a client that follows the node's chain, and that has had an input within `quiet` Momentums. The state
     that the caller reads can lie some minutes behind."""
@@ -142,8 +149,8 @@ def _follows(client, node, momentum, quiet):
         raise Wait(f"The node's chain ends at block {node.height} and the client's at {tip.height}, so the node lags")
     if node.hash(tip.height) != tip.hash:
         raise Wait(f"The client's tip {tip.height} is not on the node's chain")
-    if momentum - client.last > quiet:
-        raise Wait(f"No input has reached the client since Momentum {client.last}, so no relayer seems to keep it")
+    if silence := _silence(client, momentum, quiet):
+        raise Wait(silence)
 
 
 def _settled(client, node, height, settled, momentum):
@@ -249,9 +256,10 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
         return Step("wait", str(wait), wake_at=wait.wake_at)
 
 
-def refund(client, record, node, owner, funding, refunds, momentum, settled=REFUND):
+def refund(client, record, node, owner, funding, refunds, momentum, quiet=QUIET, settled=REFUND):
     """The owner's next step towards the deposit's refund. `funding` is the txid of the deposit's transaction, and
-    `refunds` are those of every refund of its output that the owner has signed, all in the contract's byte order."""
+    `refunds` are those of every refund of its output that the owner has signed, all in the contract's byte order. After
+    `quiet` Momentums without an input a wait may never end by itself, so its reason says that too."""
     if record is None or record.depositor != owner:
         return Step("unknown", "The vault holds no deposit of this owner for the output")
     if record.state == REFUNDED:
@@ -274,7 +282,8 @@ def refund(client, record, node, owner, funding, refunds, momentum, settled=REFU
         return Step("coinbase", f"The refund's block {height} has a coinbase of {len(coinbase)} bytes, which goes "
                     f"first, from byte {at}", "coinbase", coinbase[at:at + PIECE], at)
     except Wait as wait:
-        return Step("wait", str(wait), wake_at=wait.wake_at)
+        silence = _silence(client, momentum, quiet)
+        return Step("wait", f"{wait}. {silence}" if silence else str(wait), wake_at=wait.wake_at)
 
 
 class Node:
@@ -368,7 +377,8 @@ def main():
         else:
             refunds = [hash_of(shown)[::-1] for shown in held["refunds"]]
             owner = bytes.fromhex(asked["owner"])
-            answer = refund(client, record, node, owner, txid, refunds, momentum, settled).to_json()
+            answer = refund(client, record, node, owner, txid, refunds, momentum, asked.get("quiet", QUIET),
+                            settled).to_json()
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex()}))
         return

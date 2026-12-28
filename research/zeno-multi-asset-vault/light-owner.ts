@@ -28,7 +28,7 @@ export interface LightOwnerConfig {
   // The height from which the node looks for the owner's transactions.
   from?: number
   // After how many Momentums without an input nobody seems to keep the client running, 720 by default. Then no bitcoin
-  // and no deposit goes out.
+  // and no deposit goes out, and a refund that waits says so.
   quiet?: number
 }
 

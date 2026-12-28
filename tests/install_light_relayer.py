@@ -175,6 +175,14 @@ def owner(address):
     deposit["key"].update(file=str(home / "owner.key.json"), passwordFile=str(home / "owner.password"), address=address)
     (home / "deposit.json").write_text(json.dumps(deposit))
     (home / "status.json").write_text(json.dumps(status))
+    # A depositor whose vault has lost its relayer runs one by hand. This has a key already, and needs no other here.
+    relayer = json.loads(json.dumps(RELAYER))
+    del relayer["key"]["passwordCredential"]
+    relayer["key"].update(deposit["key"])
+    relayer["budget"]["state"], relayer["alert"] = str(home / "budget.json"), ["/usr/bin/true"]
+    (home / "relayer.json").write_text(json.dumps(relayer))
+    check, = (line for line in shown("Installing the programs", "sh")[-1].splitlines() if " --check " in line)
+    assert "LIGHT_RELAYER_CHECKED " in run(f"cd /opt/spv-relayer\n{check}")
     run(WAITS)
     journal = ["sudo", "journalctl", "--unit=vault-deposit", "--output=cat", "--no-pager"]
     missed = "LIGHT_DEPOSIT_FAILED The Zenon node does not answer: "
