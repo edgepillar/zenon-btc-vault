@@ -744,7 +744,10 @@ between the two rounds of a signature.
 
    With a higher rate the last command replaces the payment while no block has
    it. Another wallet can pay as well, since Core's `send` takes the `outputs`
-   and `options` as they are. A wallet that has joined counts the deposits'
+   and `options` as they are. Then first compare the address in it with the one
+   from step 2, as `pay` does by itself. With a typing error in a key of the
+   configuration it is another one, and none of the wallets could take the
+   bitcoin back from there. A wallet that has joined counts the deposits'
    outputs among its own coins, although it cannot sign for them alone. `pay`
    and `send` lock them in the wallet, so that it pays for nothing with them.
    Until then a payment from the same wallet can fail, so give the vault a
