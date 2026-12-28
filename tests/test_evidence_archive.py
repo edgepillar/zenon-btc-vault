@@ -278,6 +278,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-28-light-vault-built-rules.json":
         ("3685e35e921e0e5f4f832fd2e11345649f149603dd80555e95884ca745d9aacd",
          "manifest-2026-12-28-light-vault-built-rules.json", "SHA256SUMS-2026-12-28-light-vault-built-rules"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-28-light-vault-node-outages.json":
+        ("a17e46460c42a5c9c92a93d8bf1b170cfcf1b89b42186b5669a855a438739a65",
+         "manifest-2026-12-28-light-vault-node-outages.json", "SHA256SUMS-2026-12-28-light-vault-node-outages"),
 }
 
 

@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `6ce0ca2`, passed on 28 December 2026 in 88 minutes once the
+The latest run, at `3abcc0c`, passed on 28 December 2026 in 85 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -52,19 +52,24 @@ that can break the connection.
    took the one authorization, and a second one failed (code 13).
 3. No payout came, so the depositor's wallet took the bitcoin back in block 109,
    the first that the CSV delay of six blocks allows.
-4. The flow killed the relayer. Core mined a heavier branch that confirmed the
-   same refund in block 110 and led at block 121, and Settlement's administrator
-   paused the domain. The relayer started again, told its operator of the pause
-   and kept its answer back for three rounds. `light-status.ts` named the pause,
-   the branch and the 13 blocks that the client lacked, and ended with an error.
-   Once the pause was over, the relayer sent the answer in two pieces.
+4. The relayer lost its Zenon node and told its operator so. Then the flow
+   killed it, and the node came back. Core mined a heavier branch that confirmed
+   the same refund in block 110 and led at block 121, and Settlement's
+   administrator paused the domain. The relayer started again and told its
+   operator that the node was back, which only it could know from what the
+   killed one had written down. It told of the pause too, and kept its answer
+   back for three rounds. `light-status.ts` named the pause, the branch and the
+   13 blocks that the client lacked, and ended with an error. Once the pause was
+   over, the relayer sent the answer in two pieces.
 5. The refund's old proof failed (code 1), and the new one did too (code 7)
    until the branch had led for the contract's delay. Then
    [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 742,513 gas. The
    withdrawal was relayed and released, and the depositor took it with
    `vault-receive.ts`, along with the 8 ZNN of a call that the vault had
-   refused. A second refund failed (code 13). Then the flow killed the relayer
-   again, and this time systemd started it after 30 seconds.
+   refused. A second refund failed (code 13). Then the relayer lost its node
+   again, and the flow killed it. This time systemd started it after 30 seconds,
+   while the node was still down. It told its operator so, waited, and went on
+   once the node was back.
 6. The depositor paid for two more deposits, in blocks 122 and 124. When the
    program had just sent its call for the first of them, the domain's executor
    and its gateway stopped, and the flow killed the program. Settlement took the
@@ -89,15 +94,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 65 calls, all of them successful, with
-45,443,107 gas and 1,081,964 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 64 calls, all of them successful, with
+44,927,709 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Two more were on their way when the flow killed it. Its alerts
 went to a webhook, and it raised no others than those of the first Bitcoin node,
-which every start repeats, of the pause and of the gateway. It gave 74 signs of
-life to a monitor.
+which every start repeats, of its Zenon node, of the pause and of the gateway.
+It gave 71 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52258925319/job/161607743418)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52334958139/job/161863296859)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -130,6 +135,8 @@ the devnet is up:
 | [`10ec73c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52225945676/job/161502468924) | 28 | 88 | Four programs see a node that lags, and stop |
 | [`e16acd9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52241005327/job/161550230941) | 28 | 84 | Today's module of 54,523 bytes with code hash `f2b1c234…`. Its code is that of `700827d`, but [every machine](contract-light-client/README.md#building-the-module) builds the same bytes |
 | [`6ce0ca2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52258925319/job/161607743418) | 28 | 88 | The programs read the module's rules from its build. Until then the flow told each of them the numbers |
+| [`5b8a9e0`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52314470660/job/161793055644) | 28 | 85 | The relayer loses its Zenon node before it is killed, and starts while the node is down. Until then it ended when it started without its nodes, and forgot what it had told its operator |
+| [`3abcc0c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52334958139/job/161863296859) | 28 | 85 | The alert names the Zenon node. In the run before one said only "socket not ready" |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
