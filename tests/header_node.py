@@ -7,11 +7,12 @@ only as the rules say. It answers once it is level with the network. Then it loo
 with another node each time, and keeps the chain with the most work.
 
     python3 -m tests.header_node serve <port> <cookie file> <first height> <hash of the block before>
-    python3 -m tests.header_node root <port> <cookie file> <headers file>
+    python3 -m tests.header_node root <port> <cookie file> <headers file> [<height>]
 
 `root` picks a block for the vault to start from, some 590 blocks below the tip as for a deployment, and writes the
 headers that `contract-light-client/check.sh` needs for it. It prints the first one's height and the root's. It takes no
-root from a node that still catches up with the network, since that one would lie too deep.
+root from a node that still catches up with the network, since that one would lie too deep. With the height of a root
+that somebody else has picked it writes the headers around that block, from this node's own chain.
 """
 
 import argparse
@@ -182,7 +183,7 @@ def root_below(tip):
     return min(root, root - root % PERIOD + ABOVE_FIRST)
 
 
-def pick(rpc, file):
+def pick(rpc, file, root=None):
     def header(height):
         return bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False))
 
@@ -190,9 +191,16 @@ def pick(rpc, file):
     behind = age(header(tip))
     require(behind < AGE_SECONDS, f"The node's newest block, {tip}, is {behind / 3_600:.0f} hours old. Wait until the "
             "node has caught up with the network")
-    root = root_below(tip)
+    last = tip
+    if root is None:
+        root = root_below(tip)
+    else:
+        # A deployment leaves as many blocks above its root. The tests need no more, and years later there are many.
+        last = root + DEEP
+        require(last <= tip, f"Block {root} lies {tip - root} blocks below the node's tip, and a root at least {DEEP}")
+        require(root == root_below(last), f"Block {root} lies too late in its difficulty period for a root")
     first = root - ABOVE_FIRST
-    file.write_bytes(b"".join(map(header, range(first, tip + 1))))
+    file.write_bytes(b"".join(map(header, range(first, last + 1))))
     return {"first": first, "root": root, "tip": tip, "hash": rpc.call("getblockhash", root)}
 
 
@@ -208,11 +216,12 @@ def main():
             each.add_argument("parent", help="the hash of the block before the first one, as nodes show it")
         else:
             each.add_argument("headers", type=Path)
+            each.add_argument("height", type=int, nargs="?", help="the height of the root, if somebody has picked it")
     args = parser.parse_args()
     if args.command == "serve":
         serve(args.port, args.cookie, args.first, bytes.fromhex(args.parent)[::-1])
     else:
-        print(json.dumps(pick(BitcoinRPC(args.port, args.cookie), args.headers)))
+        print(json.dumps(pick(BitcoinRPC(args.port, args.cookie), args.headers, args.height)))
 
 
 if __name__ == "__main__":
