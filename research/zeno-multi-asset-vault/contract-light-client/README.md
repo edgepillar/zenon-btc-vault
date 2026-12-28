@@ -478,8 +478,11 @@ the template [`spv-relayer@.service`](../spv-relayer@.service). It runs as a
 user of its own, which can write below `/var/lib/spv-relayer/light` only. First
 come this user, its key, and the token for your alerts' webhook. The key's
 password and the token lie on the disk only encrypted, but on a machine without
-a TPM their key lies there too. `bitcoin` stands for the group that can read
-[each node's cookie](#your-nodes), and systemd asks for the token:
+a TPM their key lies there too. With a TPM, a systemd before 258 would also bind
+them to the state of Secure Boot. After an update of that neither the relayer
+nor its alert could start, so `--tpm2-pcrs=` leaves it out. `bitcoin` stands for
+the group that can read [each node's cookie](#your-nodes), and systemd asks for
+the token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
@@ -488,14 +491,17 @@ cd /opt/spv-relayer
 password="$(openssl rand -hex 24)"
 node --import tsx flows/vault-key.ts "$HOME/relayer.key.json" <<< "$password"
 sudo install -o spv-relayer -m 0400 "$HOME/relayer.key.json" /etc/spv-relayer/light/key.json
-sudo systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/light/password.cred <<< "$password"
+sudo systemd-creds encrypt --tpm2-pcrs= --name=relayer-password - /etc/spv-relayer/light/password.cred <<< "$password"
 systemd-ask-password -n "The webhook's token:" |
-  sudo systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
+  sudo systemd-creds encrypt --tpm2-pcrs= --name=alert-token - /etc/spv-relayer/alert-token.cred
 ```
 
 Fuse QSR from another account for the address that this prints, and put the
-address into `relayer.json`, the configuration above. Its `alert` command posts
-each alert to the webhook that `webhook.json` names:
+address into `relayer.json`, the configuration above. The key's password is
+nowhere else, so on another machine the relayer gets a new key. Its old account
+holds nothing, and you can cancel the QSR that you fused for it. The `alert`
+command in `relayer.json` posts each alert to the webhook that `webhook.json`
+names:
 
 ```json
 { "url": "https://alerts.example/hooks/relayer", "source": "light", "tokenCredential": "alert-token" }

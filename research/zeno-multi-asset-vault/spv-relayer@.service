@@ -16,12 +16,14 @@
 #
 # The key's password is on disk only encrypted, as a systemd credential:
 #
-#   systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/NAME/password.cred
+#   systemd-creds encrypt --tpm2-pcrs= --name=relayer-password - /etc/spv-relayer/NAME/password.cred
 #
 # where the machine has a TPM it is bound to the TPM as well as to the host's
-# key. For each start systemd decrypts it into a directory in memory that
-# only the instance can read, and the service reads it from there when its
-# configuration's key has "passwordCredential": "relayer-password".
+# key. Without --tpm2-pcrs= a systemd before 258 also binds it to the state of
+# Secure Boot, and after an update of that neither the instance nor its alert
+# can start. For each start systemd decrypts it into a directory in memory
+# that only the instance can read, and the service reads it from there when
+# its configuration's key has "passwordCredential": "relayer-password".
 #
 # Alerts go to the operator's webhook. The configuration's alert command is
 #
@@ -32,7 +34,7 @@
 # "tokenCredential": "alert-token", the webhook's token, which every
 # instance loads from the same file, encrypted the same way:
 #
-#   systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
+#   systemd-creds encrypt --tpm2-pcrs= --name=alert-token - /etc/spv-relayer/alert-token.cred
 #
 # Set "storageAlert" in relayer.json to the storage quota left, in bytes,
 # below which the instance alerts, so that the vault's quota is topped up
