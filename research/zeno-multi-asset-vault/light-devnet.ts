@@ -260,7 +260,7 @@ async function lightVault(ctx: Ctx) {
     await outage.stopped
     // The relayer goes without the state meanwhile, and tells its operator why.
     const silent = await waitFor("the relayer to say that no gateway answers", 300_000, async () =>
-      relayer.alerts.find(({ key, message }) => key === "failed" && message.startsWith("fetch failed: ")))
+      relayer.alerts.find(({ key, message }) => key === "failed" && message.startsWith("The gateway does not answer: ")))
     outage.kill?.()
     assert.deepEqual([(await killed).ended, (await killed).made], [null, []])
     await docker("start", domainGateway)
