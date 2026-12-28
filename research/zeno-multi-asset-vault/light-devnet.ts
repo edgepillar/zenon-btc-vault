@@ -199,7 +199,7 @@ async function lightVault(ctx: Ctx) {
           ? true : undefined)
     let heard = relayer.alerts.length
     const restore = vault.links.relayer.cut()
-    await told(heard, "raised")
+    await told(heard, "raised", "The Zenon node does not answer: ")
     await sleep(5_000)
     assert.deepEqual(await relayer.end("SIGKILL"), [null, "SIGKILL"])
     await restore()

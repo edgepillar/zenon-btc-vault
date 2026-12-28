@@ -130,4 +130,9 @@ test("tells an error with its cause", () => {
   ].map(reasonOf), [
     "no quota", "fetch failed: other side closed", "fetch failed: ECONNREFUSED", "it is down: no", "a word",
   ])
+  // The Zenon node's client, without an answer over a WebSocket and over HTTP, and with the node's own error.
+  const told = (words: string, code: number) => reasonOf(Object.assign(new Error(words), { name: "ZnnClientException", code }))
+  assert.equal(told("socket not ready", -1), "The Zenon node does not answer: socket not ready")
+  assert.equal(told("fetch failed", 7979), "The Zenon node does not answer: fetch failed")
+  assert.equal(told("not enough plasma", -32000), "not enough plasma")
 })
