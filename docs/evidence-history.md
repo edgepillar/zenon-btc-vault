@@ -888,6 +888,12 @@ machine builds alike, on the devnet and on mainnet's own blocks.
 [2026-12-28 light vault any machine manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-any-machine.json) ·
 [2026-12-28 light vault any machine checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-any-machine)
 
+An eighty-seventh added the logs of two more. The programs read the module's
+rules from the file that its build writes, on the devnet and on mainnet's own
+blocks.
+[2026-12-28 light vault built rules manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-built-rules.json) ·
+[2026-12-28 light vault built rules checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-built-rules)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
