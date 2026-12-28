@@ -869,6 +869,12 @@ In the second the relayer is a service of systemd, and in the third a program
 deploys the module and buys its storage.
 [2026-12-27 light vault service manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-service.json) ·
 [2026-12-27 light vault service checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-service)
+An eighty-fourth added the logs of three more. In the first a new account
+receives its ZNN and deploys the module, and in the second the program that
+deploys it is killed after each of its sends. The third rehearses a deployment
+on mainnet's own blocks.
+[2026-12-27 light vault newcomer manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-newcomer.json) ·
+[2026-12-27 light vault newcomer checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-newcomer)
 
 ## Multi-asset and payable evidence
 
