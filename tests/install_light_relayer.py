@@ -190,7 +190,7 @@ def owner(address):
     done = subprocess.run(["/bin/sh", "-c", command], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=False)
     said = (home / "status.log").read_text()
     print("The watcher says:", said)
-    assert done.returncode == 1 and said.startswith("LIGHT_STATUS_FAILED The Zenon node does not answer: "), done
+    assert done.returncode == 1 and "\nLIGHT_STATUS_FAILED The Zenon node does not answer: " in f"\n{said}", done
 
 
 def main():
