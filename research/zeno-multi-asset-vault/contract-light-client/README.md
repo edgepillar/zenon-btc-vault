@@ -319,6 +319,11 @@ sudo install -m 0644 btc_vault_light_mainnet.wasm btc_vault_light_mainnet.interf
   btc_vault_light_mainnet.rules.json /opt/spv-relayer/
 ```
 
+The files of a second vault have the same names, although its module has another
+root. So on the same machine they take a directory of their own, such as
+`/opt/spv-relayer/second`, which its configurations name. If that vault needs
+another commit, the checkout and the programs do too.
+
 A program that calls the vault has an account of its own.
 [`vault-key.ts`](../vault-key.ts) makes a key file for it, encrypted with a
 password, and prints the address, which the configuration also names. For a
@@ -545,6 +550,12 @@ See that it has arrived where you read your alerts, and start the relayer.
 sudo systemctl enable --now spv-relayer@light.service
 ```
 
+A second vault's relayer on the same machine is another instance. Its name takes
+the place of `light` in these commands and in the paths of its configuration,
+and the user is there already. It has a key, a budget and a `source` for its
+alerts of its own. If its programs lie in another directory, a second drop-in in
+`/etc/systemd/system/spv-relayer@NAME.service.d` sets `WorkingDirectory=`.
+
 ### What its alerts ask for
 
 An alert is posted once when it begins and once when it ends. A relayer that
@@ -669,10 +680,11 @@ sudo systemd-run --collect --unit=vault-deposit -p User="$USER" -p WorkingDirect
 ```
 
 For a refund it is `light-refund.ts` with `refund.json`, as the unit
-`vault-refund`. `journalctl -u vault-deposit` has what the program says. Look at
-it every day, and give the command again after a restart of the machine. If
-nobody does, the vault never takes the deposit, and the bitcoin comes back only
-after a week. Before you change the configuration, stop the program with
+`vault-refund`. Another deposit at the same time takes a unit of another name.
+`journalctl -u vault-deposit` has what the program says. Look at it every day,
+and give the command again after a restart of the machine. If nobody does, the
+vault never takes the deposit, and the bitcoin comes back only after a week.
+Before you change the configuration, stop the program with
 `sudo systemctl stop vault-deposit`.
 
 Nobody but the owner can get a deposit back, so a lost machine must not take it
