@@ -5,7 +5,7 @@ The commands run as they stand, but for the checkout, which takes the place of t
 nobody is there to type. No Zenon node and no gateway answers here, so the service gets as far as asking for its node,
 tells the operator's webhook and goes on asking. With a configuration that it cannot start with it stays down, and its
 failure unit tells the webhook. A deposit's program, which waits for more than a day, is started again until its node is
-up, and the line for a watcher's crontab reports nothing.
+up, and the line for a watcher's crontab reports nothing. At last a second vault's relayer starts beside the first one.
 
 A run on the devnet lets the same commands install its relayer, step by step, with light-service.ts:
 
@@ -201,6 +201,37 @@ def owner(address):
     assert done.returncode == 1 and "\nLIGHT_STATUS_FAILED The Zenon node does not answer: " in f"\n{said}", done
 
 
+def second(relayer, hook, got):
+    """The relayer of another vault on the same machine, by the same commands with its name in place of the first's."""
+    files, home = Path("/opt/spv-relayer/second"), Path.home() / "second"
+
+    def named(text):
+        return text.replace("spv-relayer/light", "spv-relayer/second").replace("@light.service", "@second.service")
+
+    def again(commands):
+        return run(f"export HOME='{home}'\n{named(commands)}")
+
+    home.mkdir()
+    user, key = SERVICE_KEY.split("\n", 1)
+    assert user.startswith("sudo useradd ")
+    relayer = json.loads(named(json.dumps(relayer)))
+    relayer["key"]["address"] = address_of(again(key))
+    run(f"sudo install -d {files}")
+    for part in ("interface", "rules"):
+        shared = relayer["vault"][part]
+        relayer["vault"][part] = str(files / Path(shared).name)
+        run(f"sudo install -m 0644 {shared} {files}/")
+    (home / "relayer.json").write_text(json.dumps(relayer))
+    (home / "webhook.json").write_text(json.dumps({**hook, "source": "second"}))
+    assert "\nLIGHT_RELAYER_CHECKED {" in f"\n{again(UNITS)}"
+    again(START)
+    alert = until("the second relayer to miss its Zenon node", lambda: next(
+        (alert for _, _, alert in got if alert["source"] == "second"), None))
+    assert (alert["key"], alert["state"]) == ("failed", "raised"), got
+    states = run("systemctl is-active spv-relayer@light.service spv-relayer@second.service").split()
+    assert states == ["active", "active"], states
+
+
 def main():
     prepare()
     member, = shown("Your nodes", "sh")
@@ -274,6 +305,7 @@ def main():
     run(START)
     until("the relayer to miss its Zenon node again", lambda: len(got) > 1)
     assert got[1][2]["key"] == "failed", got
+    second(relayer, hook, got)
     owner(owned)
 
 
