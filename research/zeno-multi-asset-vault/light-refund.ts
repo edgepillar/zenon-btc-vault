@@ -8,6 +8,7 @@
 //
 //   tsx light-refund.ts refund.json
 import { checkLightOwner, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
+import { checkRules, readRules } from "./light-rules.js"
 import { ConfigError } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
@@ -37,9 +38,11 @@ export function parseRefundConfig(text: string): LightRefundConfig {
 async function main(configPath: string): Promise<void> {
   const { config, key, client } = await open(configPath, parseRefundConfig)
   const { vault: { contract }, deposit } = config
+  const rules = await readRules(config.vault.rules)
+  await checkRules(client, contract, rules)
   console.log("LIGHT_REFUND_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid: deposit.txid }))
   const owner = Buffer.from(key.address.getBytes()).toString("hex")
-  const io = lightIO(client, config, "refund", { owner, deposit }, recordKey(deposit.txid))
+  const io = lightIO(client, config, rules, "refund", { owner, deposit }, recordKey(deposit.txid))
   const outpoint = [reversed(deposit.txid), 0n]
   const last = await follow<LightState, LightStep>({
     ...io,

@@ -21,12 +21,13 @@ import {
 import type { LightDeployConfig } from "./light-deploy.js"
 import type { LightDepositConfig } from "./light-deposit.js"
 import { openLink } from "./light-link.js"
-import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
+import { HEAD_KEY, type LightOwnerConfig } from "./light-owner.js"
 import type { LightRefundConfig } from "./light-refund.js"
-import type { LightReleaseConfig, ReleaseRules } from "./light-release.js"
+import type { LightReleaseConfig } from "./light-release.js"
 import type { LightStatusConfig } from "./light-status.js"
 import type { LightRound } from "./light-relayer.js"
-import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
+import type { LightServiceConfig } from "./light-relayer-service.js"
+import { readRules } from "./light-rules.js"
 import { installRelayer, python } from "./light-service.js"
 import { retried, type CallRecord as ProgramCall, type KeyConfig, type NodeConfig } from "./spv-client.js"
 
@@ -38,8 +39,6 @@ export const INPUT_GAS = 2_000_000n
 // of dust beside it, more than the node lists on a page.
 const FUNDS = 20n * ONE_ZNN
 const DUST = 60
-// Of the blocks below its root the client keeps the hash of every eighth.
-export const KEPT = 8
 
 export type Args = Parameters<typeof prepareCall>[2]
 
@@ -52,8 +51,6 @@ export interface FlowConfig {
   storage: bigint
   relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "ageAlert" | "margin" | "storageAlert"> & { gasPerDay: number }
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
-  // The module's rules, if they are not regtest's, for the programs that a run starts.
-  rules?: { relayer: ClientRules; deposit?: LightRules; refund?: LightRules; release?: ReleaseRules }
 }
 
 interface CallRecord {
@@ -111,13 +108,13 @@ async function settled(tracked: Tracked): Promise<ReceiptResult> {
 export type Vault = Awaited<ReturnType<typeof openVault>>
 
 // Deploys the contract and returns it with what the runs do with it.
-export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, owner, rules }: FlowConfig) {
+export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, owner }: FlowConfig) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
   const api = ctx.zenon.embedded.settlement
   const relayed: ProgramCall[] = []
   const rounds: LightRound[] = []
-  const relayer = await installRelayer(repo, `${artifact}.interface.json`, (line) => {
+  const relayer = await installRelayer(repo, artifact, (line) => {
     console.log(line)
     const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
     if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
@@ -179,6 +176,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
   const codeHash = hex(sha3(wasm))
+  const rules = await readRules(`${artifact}.rules.json`, codeHash)
   // Whoever deploys the vault has a new account, as the page has it. Somebody fuses QSR for it and sends it ZNN, which it
   // has to receive. Many other payments are too small to be worth a block.
   const deployer: KeyConfig = {
@@ -290,14 +288,14 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     ((await peek())?.room ?? 0) >= 208 * blocks ? true : undefined)
 
   const common = {
-    zenon, vault: { contract, interface: `${artifact}.interface.json` }, repository: repo, plasmaLimit: INPUT_GAS.toString(),
+    zenon, vault: { contract, interface: `${artifact}.interface.json`, rules: `${artifact}.rules.json` }, repository: repo,
+    plasmaLimit: INPUT_GAS.toString(),
   }
-  const ruled = <Rules>(chosen: Rules | undefined) => chosen === undefined ? {} : { rules: chosen }
   // The page's configuration, but for what this run has otherwise.
   const { gasPerDay, ...watched } = watch
   await relayer.configure((shown) => ({
     ...shown, ...watched, zenon: { ...common.zenon, node: links.relayer.url }, plasmaLimit: common.plasmaLimit,
-    vault: { contract, interface: shown.vault.interface, ...ruled(rules?.relayer) },
+    vault: { ...shown.vault, contract },
     key: { ...shown.key, address: relayer.address }, budget: { ...shown.budget, gasPerDay },
     // Regtest's blocks have old times.
     ageAlert: watch.ageAlert,
@@ -339,15 +337,15 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   const own = { ...common, key, ...owner }
   const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"], seen?: Seen) => await runOwner("deposit", name, {
-    ...own, vault: { ...own.vault, codeHash, ...ruled(rules?.deposit) }, network: "devnet", deposit,
+    ...own, vault: { ...own.vault, codeHash }, network: "devnet", deposit,
   }, seen)
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
-    ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
+    ...own, deposit,
   })
   // The release's program has a node and no key.
   const runRelease = async (name: string, deposit: Omit<LightReleaseConfig["deposit"], "owner">, blocks: number, age?: number) =>
     await runOwner("release", name, {
-      zenon: common.zenon, vault: { ...common.vault, codeHash, ...ruled(rules?.release) }, network: "devnet", repository: repo,
+      zenon: common.zenon, vault: { ...common.vault, codeHash }, network: "devnet", repository: repo,
       bitcoin: owner.bitcoin, from: owner.from ?? 0, intervalMs: owner.intervalMs,
       deposit: { ...deposit, owner: user.address.toString() }, blocks, ...(age === undefined ? {} : { age }),
     })
@@ -355,7 +353,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   // How the vault stands for somebody outside who has a node and no key.
   const status = async (name: string, limits: LightStatusConfig["limits"], txid?: string) => {
     const path = await file(name, JSON.stringify({
-      zenon: common.zenon, vault: { ...common.vault, codeHash }, repository: repo, bitcoin: owner.bitcoin, limits,
+      zenon: common.zenon, vault: { contract, interface: common.vault.interface, codeHash }, repository: repo,
+      bitcoin: owner.bitcoin, limits,
       ...(txid === undefined ? {} : { txid }),
     } satisfies LightStatusConfig))
     const { stdout, code } = await run(process.execPath, ["--import", "tsx", "flows/light-status.ts", path])
@@ -415,8 +414,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     }
   }
   return {
-    contract, chainId, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, paidBack,
-    receipt, links, late: async (name: string, marker: string, configuration: string) =>
+    contract, chainId, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status,
+    paidBack, receipt, links, late: async (name: string, marker: string, configuration: string) =>
       await late(name, marker, join(files, configuration)),
   }
 }

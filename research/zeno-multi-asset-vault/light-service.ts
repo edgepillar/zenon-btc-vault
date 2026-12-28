@@ -50,8 +50,9 @@ async function until<T>(what: string, found: () => Promise<T | undefined> | T | 
 
 export type Ended = [number | null, NodeJS.Signals | null]
 
-// Installs the service with a new key and says its address. `seen` gets each line of its log.
-export async function installRelayer(repo: string, iface: string, seen: (line: string) => void) {
+// Installs the service with a new key and says its address. `artifact` is the module without its ending, and `seen` gets each
+// line of the service's log.
+export async function installRelayer(repo: string, artifact: string, seen: (line: string) => void) {
   const token = randomBytes(24).toString("hex")
   const alerts: Alert[] = []
   let signs = 0
@@ -75,7 +76,8 @@ export async function installRelayer(repo: string, iface: string, seen: (line: s
 
   const page = async <T>(...command: string[]) =>
     await python<T>(repo, ["tests.install_light_relayer", ...command], { ...process.env, ALERT_TOKEN: token })
-  const { address, relayer, hook } = await page<{ address: string; relayer: LightServiceConfig; hook: object }>("key", process.cwd(), iface)
+  const { address, relayer, hook } = await page<{ address: string; relayer: LightServiceConfig; hook: object }>(
+    "key", process.cwd(), artifact)
 
   let starts = 0
   let stopped = 0

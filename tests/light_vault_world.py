@@ -35,7 +35,7 @@ from unittest.mock import patch
 from tests.spv_vault_world import (
     MOMENTUM, OWNER, RELAYER, SECOND, STRANGER, ZNN, Branch, Fixture, Vault, end)
 from regtest import RegtestError
-from vault_evidence import light_owner, light_relayer
+from vault_evidence import light_owner, light_relayer, light_rules
 from vault_evidence.light_relayer import FILL, FINAL, HEAD, Action, Client, Missing, Rules, shared
 from vault_evidence.light_status import survey
 from vault_evidence.spv_evidence import final_evidence, hash256
@@ -86,14 +86,26 @@ FEE, QUOTA = 100_000_000, bytes([0, 5])
 BESIDE = 344 + 96 + 260
 
 
+def mainnet_rules():
+    """What the module's build writes for the programs."""
+    return light_rules.read((CONTRACT / "src/mainnet.rs").read_text(encoding="utf-8"))
+
+
+def followed(rules, margin):
+    """The rules by which a relayer decides."""
+    client = {name: rules["client"][name] for name in ("depth", "delay", "patience", "steps")}
+    return Rules(**client, margin=margin, room=rules["room"])
+
+
 def documented():
-    """The sizes that the page gives for mainnet. A branch has to lead for a day there, so the miner is stronger."""
+    """Mainnet's sizes, and the margin that the page gives. A branch has to lead for a day there, so the miner is
+    stronger."""
     shown = [json.loads(text) for text in re.findall(r"```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)]
-    relayer = next(config for config in shown if "margin" in config)
-    rules = [config.get("vault", {}).get("rules", {}) for config in shown]
-    settled = [rule["settled"] for rule in rules if "settled" in rule]
-    assert len(settled) == 2 and settled[0] == settled[1], settled
-    return Sizes(Rules(**relayer["vault"]["rules"], margin=relayer["margin"]), light_owner.Settled(**settled[0]),
+    margin = next(config["margin"] for config in shown if "margin" in config)
+    rules = mainnet_rules()
+    # The world has one size for both.
+    assert rules["funding"] == rules["refund"], rules
+    return Sizes(followed(rules, margin), light_owner.Settled(**rules["refund"]),
                  (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, scale=10)
 
 

@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseInterface } from "zeno-client"
 import { relayLight, type LightDecision, type LightIO, type NodeAlert } from "./light-relayer.js"
+import { checkRules, readRules } from "./light-rules.js"
 import {
   awaited, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
   type KeyConfig, type NodeConfig, type ZenonConfig,
@@ -24,22 +25,10 @@ const DECISION_TIMEOUT_MS = 4 * 60 * 1000
 // The least gas that every call of the vault fits, with the starting values of Zeno's next gas table.
 export const LIGHT_PLASMA_LIMIT = 2_000_000n
 
-// What the contract's module fixes of its client, in blocks and Momentums.
-export interface ClientRules {
-  depth: number
-  delay: number
-  patience: number
-  steps: number
-  // For how many blocks to come the contract has to have room before it takes a deposit.
-  room: number
-}
-
-// Regtest's, in contract-light-client/src/regtest.rs.
-export const REGTEST_CLIENT: Readonly<ClientRules> = { depth: 20, delay: 60, patience: 10, steps: 4, room: 96 }
-
 export interface LightServiceConfig {
   zenon: ZenonConfig
-  vault: { contract: string; interface: string; rules?: ClientRules }
+  // The rules are the file that the module's build writes.
+  vault: { contract: string; interface: string; rules: string }
   // The key of the relayer's own account, which nothing else may use.
   key: KeyConfig
   // The checkout whose `vault_evidence` decides each round.
@@ -71,16 +60,12 @@ export function parseLightConfig(text: string): LightServiceConfig {
   const config = JSON.parse(text) as LightServiceConfig
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkCommon(config, fail)
-  const { rules = REGTEST_CLIENT } = config.vault
-  if (typeof rules !== "object" || rules === null || !isInteger(rules.depth, 1) || !isInteger(rules.patience, 2) ||
-    !isInteger(rules.delay, rules.patience + 1) || !isInteger(rules.steps, 1) || rules.steps > 8 || !isInteger(rules.room, 0)) {
-    fail("needs the client's depth, its patience of at least 2 Momentums, a longer delay, its steps, at most 8, and its room in blocks")
-  }
+  if (!isText(config.vault.rules)) fail("needs the file with the module's rules")
   if (!Array.isArray(config.bitcoin) || config.bitcoin.length === 0) fail("needs one or more Bitcoin nodes")
   for (const node of config.bitcoin) checkNode(node, fail)
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (config.ageAlert !== undefined && !isInteger(config.ageAlert, 1)) fail("needs an age alert of at least a minute, or none")
-  if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
+  if (!isInteger(config.margin, 0)) fail("needs a margin in Momentums")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
     fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
   }
@@ -103,8 +88,10 @@ export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = 
     const config = parseLightConfig(await readFile(configPath, "utf8"))
     const key = await loadKey(config.key, env)
     const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
+    const rules = await readRules(config.vault.rules)
+    if (config.margin >= rules.client.patience) fail(`needs a margin below the client's patience of ${rules.client.patience} Momentums`)
     const spent = await loadSpent(config.budget.state)
-    return { config, key, iface, spent }
+    return { config, key, iface, rules, spent }
   } catch (error) {
     if (error instanceof ConfigError) throw error
     throw new ConfigError(message(error))
@@ -144,8 +131,8 @@ async function check(configPath: string): Promise<void> {
 }
 
 async function service(configPath: string): Promise<void> {
-  const { config, key, iface, spent } = await prepareLight(configPath)
-  const { contract, rules = REGTEST_CLIENT } = config.vault
+  const { config, key, iface, rules, spent } = await prepareLight(configPath)
+  const { contract } = config.vault
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
   const client = await VaultClient.connect({
     zenon: config.zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit),
@@ -182,10 +169,14 @@ async function service(configPath: string): Promise<void> {
   const heart = heartbeat === undefined ? undefined : new Heartbeat(heartbeat.command, heartbeat.everyMs)
   // The node that a round's first decision has chosen, and what was wrong with the others.
   let chosen: { node: NodeConfig; alerts: NodeAlert[] } | undefined
+  let checked = false
   const io: LightIO = {
     open: async () => {
       chosen = undefined
       if (outbox.pending.length > 0) await deliver()
+      // A round that fails here tells the operator, also while the gateway is down.
+      if (!checked) await checkRules(client, contract, rules)
+      checked = true
       // The own executor shows a call before Settlement holds its batch.
       const tag = client.beside ? "pending" : "latest"
       const { leaf, quota, inputs } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
@@ -207,8 +198,8 @@ async function service(configPath: string): Promise<void> {
       const answer = await python<(LightDecision | { missing: string }) & { node: number | null; alerts: NodeAlert[] }>(
         config.repository, [
           "vault_evidence.light_relayer", ...nodes.flatMap(({ rpcPort, cookie }) => ["--rpc-port", String(rpcPort), "--cookie", cookie]),
-          "decide", "--depth", String(rules.depth), "--delay", String(rules.delay), "--patience", String(rules.patience),
-          "--steps", String(rules.steps),
+          "decide", "--depth", String(rules.client.depth), "--delay", String(rules.client.delay),
+          "--patience", String(rules.client.patience), "--steps", String(rules.client.steps),
           "--margin", String(config.margin), "--last", String(last), "--lag-alert", String(config.lagAlert),
           ...(config.ageAlert === undefined ? [] : ["--age-alert", String(config.ageAlert)]),
           ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),

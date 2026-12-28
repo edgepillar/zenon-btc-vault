@@ -104,6 +104,7 @@ class ReleaseTests(unittest.TestCase):
         kept = written(TERMS, AUTHORIZED)
         asked = {
             "record": kept.hex(), "txid": FUNDING_TX[::-1].hex(), "from": 90, "blocks": 2,
+            "rules": {"depth": 2, "csvDelay": 6},
             "terms": {
                 "chain": TERMS.chain.hex(), "contract": TERMS.contract.hex(), "owner": TERMS.owner.hex(),
                 "asset": TERMS.asset.hex(), "amount": TERMS.amount, "sats": TERMS.sats,

@@ -39,7 +39,7 @@ class Signer:
             [sys.executable, "-B", "-m", "vault_evidence.light_release", "--rpc-port", str(self.rpc.port), "--cookie",
              str(self.rpc.cookie)], check=True, capture_output=True, text=True,
             input=json.dumps({"record": kept, "terms": self.terms, "txid": txid, "blocks": blocks,
-                              "age": age})).stdout)
+                              "age": age, "rules": {"depth": 2, "csvDelay": core.CSV_DELAY}})).stdout)
         require(answer["step"] == expected, f"Expected {expected}, not {answer['step']}: {answer['reason']}")
         return answer
 

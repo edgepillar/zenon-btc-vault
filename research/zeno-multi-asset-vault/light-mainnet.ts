@@ -39,15 +39,14 @@ async function lightMainnet(ctx: Ctx) {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const shown = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, json]) => JSON.parse(json ?? "") as object)
-  const { vault: { rules }, intervalMs, lagAlert, ageAlert, margin, storageAlert, budget: { gasPerDay } } = shown[1] as LightServiceConfig
+  const { intervalMs, lagAlert, ageAlert, margin, storageAlert, budget: { gasPerDay } } = shown[1] as LightServiceConfig
   const { limits } = shown.at(-1) as LightStatusConfig
-  assert.ok(rules !== undefined)
   const vault = await openVault(ctx, {
-    artifact, work, repo, storage: STORAGE, rules: { relayer: rules },
+    artifact, work, repo, storage: STORAGE,
     relayer: { intervalMs, lagAlert, ageAlert, margin, storageAlert, gasPerDay, bitcoin: nodes },
     owner: { intervalMs, bitcoin: node },
   })
-  const { peek, roomFor, relayer, status } = vault
+  const { peek, roomFor, relayer, rules, status } = vault
 
   let watch: ReturnType<typeof watchBlocks> | undefined
   try {
@@ -55,11 +54,11 @@ async function lightMainnet(ctx: Ctx) {
     await relayer.start()
     const began = await waitFor("the relayer to put the client into the contract", 30 * 60_000, peek)
     const behind = await bitcoinRpc<number>(node, "getblockcount") - began.root
-    assert.ok(behind >= rules.depth, `The root lies ${behind} blocks deep only`)
+    assert.ok(behind >= rules.client.depth, `The root lies ${behind} blocks deep only`)
     await waitFor("the client to be level with mainnet", CATCH_UP_MS, async () => {
       await sleep(10_000)
       const missing = await bitcoinRpc<number>(node, "getblockcount") - ((await peek())?.tip ?? 0)
-      return missing <= rules.steps ? true : undefined
+      return missing <= rules.client.steps ? true : undefined
     })
     // A deposit would be taken from here on.
     await roomFor(rules.room)

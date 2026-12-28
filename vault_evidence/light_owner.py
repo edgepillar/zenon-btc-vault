@@ -343,8 +343,9 @@ def main():
     args = parser.parse_args()
     asked = json.load(sys.stdin)
     values = {bytes.fromhex(key): known(value, bytes.fromhex) for key, value in asked["values"].items()}
-    rules = asked.get("rules", {})
-    settled = Settled(**rules["settled"]) if "settled" in rules else (FUNDING if args.way == "deposit" else REFUND)
+    # Those of the vault's module, as light-rules.ts reads them.
+    rules = asked["rules"]
+    settled = Settled(**rules["settled"])
     held = asked["deposit"]
     txid = known(held.get("txid"), lambda shown: hash_of(shown)[::-1])
     try:
@@ -356,12 +357,12 @@ def main():
             if key not in values:
                 raise Missing(key)
             record = known(values[key], Vault.read)
-        node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0), rules.get("kept", 8))
+        node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0), rules["kept"])
         momentum = asked["momentum"]
         if args.way == "deposit":
-            terms = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY))
+            terms = agreed(asked["terms"], rules["csvDelay"])
             step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled,
-                           held.get("authorize", False), rules.get("room", ROOM), asked.get("spare"))
+                           held.get("authorize", False), rules["room"], asked.get("spare"))
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}
         else:

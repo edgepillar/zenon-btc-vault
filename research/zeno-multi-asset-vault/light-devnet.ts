@@ -33,10 +33,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { settlement } from "znn-typescript-sdk"
 import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
-import { FEES } from "./light-deposit.js"
-import {
-  KEPT, bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args,
-} from "./light-flow.js"
+import { bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args } from "./light-flow.js"
 import { cookieDirectory } from "./light-service.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
@@ -48,8 +45,7 @@ const CLOSED = 13
 // For how long nobody reaches the Zenon node after a cut, in milliseconds.
 const CUT = 20_000
 const BLOCK_NOT_IN_CHAIN = "06"
-// How many blocks after the funding the depositor can take the bitcoin back, and how many the payout has for itself.
-const CSV_DELAY = 6
+// How many blocks the payout has for itself.
 const PAYOUT_BLOCKS = 2
 // The run's blocks have times right after regtest's genesis block. In minutes, a century.
 const AGE = 100 * 366 * 24 * 60
@@ -123,7 +119,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { call, open, peek, head, roomFor, relayer, rounds, runDeposit, runRelease, status, paidBack, late } = vault
+  const { call, open, peek, head, roomFor, relayer, rounds, rules, runDeposit, runRelease, status, paidBack, late } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -134,7 +130,8 @@ async function lightVault(ctx: Ctx) {
   const prove = async (txid: string, ...flags: string[]) => {
     const { root } = await head()
     return await python<{ height: number; evidence: string }>(repo, [
-      "vault_evidence.light_relayer", ...node, "prove", "--txid", txid, "--root", String(root), "--kept", String(KEPT), ...flags,
+      "vault_evidence.light_relayer", ...node, "prove", "--txid", txid, "--root", String(root),
+      "--kept", String(rules.client.kept), ...flags,
     ])
   }
   const waitForTip = async (tip: number) => await waitFor(`the client to reach block ${tip}`, 60 * 60_000, async () =>
@@ -173,7 +170,7 @@ async function lightVault(ctx: Ctx) {
       0n, BigInt(SATS), user.address.toString(), recipient, Buffer.from(first.outputKey, "hex"),
       Buffer.from(first.terms.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
     ]
-    const deposit = BigInt(DEPOSIT + FEES.ZNN)
+    const deposit = BigInt(DEPOSIT + rules.fees.ZNN)
     // Another account cannot use the funding, and neither can the depositor again. Both get their deposits back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
     await call(user, "register", register, { deposit, abortCode: REGISTERED, outbox: 1 })
@@ -190,7 +187,7 @@ async function lightVault(ctx: Ctx) {
 
     // No payout comes, so the depositor's wallet takes the bitcoin back.
     const main = await wallets<{ refundTxidRpc: string; refundHeight: number; tip: number }>("back", first.fundingTxidRpc)
-    assert.equal(main.refundHeight, first.fundingHeight + CSV_DELAY)
+    assert.equal(main.refundHeight, first.fundingHeight + rules.csvDelay)
     await waitForTip(main.tip)
     const old = await prove(main.refundTxidRpc, "--witness")
     assert.equal(old.height, main.refundHeight)
@@ -277,13 +274,13 @@ async function lightVault(ctx: Ctx) {
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
     const { payout } = released
     assert.deepEqual([payout?.txid, payout?.sats, payout?.script, payout?.before],
-      [second.fundingTxidRpc, SATS, `5120${RECIPIENT}`, second.fundingHeight + CSV_DELAY])
+      [second.fundingTxidRpc, SATS, `5120${RECIPIENT}`, second.fundingHeight + rules.csvDelay])
     const file = join(work, "payout.json")
     await writeFile(file, JSON.stringify(payout), { flag: "wx" })
     const paid = await wallets<{ payoutTxidRpc: string; payoutHeight: number; signers: number; feeTxidRpc: string; feeSats: number }>(
       "payout", file, "--blocks", String(PAYOUT_BLOCKS),
     )
-    assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + CSV_DELAY)
+    assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + rules.csvDelay)
     await waitForTip(paid.payoutHeight)
     assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
 
@@ -302,7 +299,7 @@ async function lightVault(ctx: Ctx) {
     const last = await head()
     const read = await open()
     assert.ok(last.root >= 90, `The root is at ${last.root} only`)
-    const kept = last.root - last.root % KEPT
+    const kept = last.root - last.root % rules.client.kept
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
@@ -315,7 +312,7 @@ async function lightVault(ctx: Ctx) {
       },
       cuts: { relayer: relayersCall, owner: ownersCall }, signs: relayer.signs(),
       payout: {
-        height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY, signers: paid.signers,
+        height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
       },
       ...await vault.receipt(),

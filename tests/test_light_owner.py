@@ -165,12 +165,12 @@ class DepositTests(unittest.TestCase):
                 "asset": TERMS.asset.hex(), "amount": TERMS.amount, "sats": TERMS.sats,
                 "recipient": TERMS.recipient.hex(),
                 "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
-        mainnet = {"kept": 8, "settled": {"depth": 144, "delay": 2_160}, "csvDelay": 1_008}
-        for more, csv_delay in (({}, light_owner.CSV_DELAY), ({"rules": mainnet}, 1_008)):
+        for csv_delay in (light_owner.CSV_DELAY, 1_008):
+            asked["rules"] = {"kept": 8, "settled": {"depth": 144, "delay": 2_160}, "csvDelay": csv_delay, "room": 0}
             terms = replace(TERMS, csv_delay=csv_delay)
             argv = ["light_owner", "--rpc-port", "8332", "--cookie", ".cookie", "deposit"]
             with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
-                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**asked, **more}))), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(asked))), \
                     mock.patch.object(light_owner, "Node", lambda *_: node):
                 light_owner.main()
             answer = json.loads(output.getvalue())
