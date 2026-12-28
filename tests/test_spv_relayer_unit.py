@@ -81,7 +81,7 @@ class RelayerUnitTest(unittest.TestCase):
         text = (VAULT / RELAYER).read_text()
         for name, path in credentials.items():
             self.assertTrue(path.endswith(".cred"))
-            self.assertIn(f"systemd-creds encrypt --name={name} - {path.replace('%i', 'NAME')}", text)
+            self.assertIn(f"systemd-creds encrypt --tpm2-pcrs= --name={name} - {path.replace('%i', 'NAME')}", text)
         self.assertIn('"passwordCredential": "relayer-password"', text)
         self.assertIn('"tokenCredential": "alert-token"', text)
         self.assertIn("env.CREDENTIALS_DIRECTORY", self.source)
