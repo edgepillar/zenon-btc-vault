@@ -29,6 +29,11 @@ const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
 // apart, which passes.
 const READ_ATTEMPTS = 5
+// For how long a program uses one client of a gateway. As long as such a client
+// lives, `zeno-client` keeps the roots of every batch that it has read, and they
+// keep the pieces of Node's buffer pool in which they lie, 16 KB for a batch. A
+// relayer that finds a new batch every minute would grow by 23 MB a day.
+const SOURCE_MS = 60 * 60 * 1000
 // The exit status for what a program cannot start with, sysexits.h's
 // EX_CONFIG.
 export const EXIT_CONFIG = 78
@@ -218,6 +223,22 @@ export async function retried<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
+// Keeps what `make` gives for `ms`, and makes it anew after that. While it cannot,
+// the last one has to do.
+export function renewed<T>(make: () => Promise<T>, ms: number, now = () => performance.now()): () => Promise<T> {
+  let kept: { value: T; until: number } | undefined
+  return async () => {
+    if (kept !== undefined && now() < kept.until) return kept.value
+    try {
+      const value = await make()
+      kept = { value, until: now() + ms }
+    } catch (error) {
+      if (kept === undefined) throw error
+    }
+    return kept.value
+  }
+}
+
 // What `awaited` throws once it has waited for long enough.
 export class TimedOut extends Error {}
 
@@ -359,13 +380,16 @@ export class VaultClient {
   // Whether the operator runs an executor beside this program.
   readonly beside: boolean
   private readonly contractId: Hash
-  private readonly sources = new Map<Source["tag"], Source>()
+  private readonly open = new Map<Source["tag"], Source>()
+  private readonly sources: Record<Source["tag"], () => Promise<Source>>
   private readonly signer?: { key: KeyPair; plasmaLimit: bigint; account: AccountNode; publisher: AccountPublisher }
 
   private constructor(options: ClientOptions) {
     this.options = options
     this.contractId = Hash.parse(options.contract)
     this.beside = options.zenon.executor !== undefined
+    const kept = (tag: Source["tag"]) => renewed(async () => await this.connected(tag), SOURCE_MS)
+    this.sources = { latest: kept("latest"), pending: kept("pending") }
     const { key, plasmaLimit } = options
     if (key !== undefined && plasmaLimit !== undefined) {
       const account = accountNode(this.zenon, key)
@@ -396,12 +420,14 @@ export class VaultClient {
   }
 
   close(): void {
-    for (const { gateway } of this.sources.values()) gateway.close()
+    for (const { gateway } of this.open.values()) gateway.close()
   }
 
   async source(tag: Source["tag"]): Promise<Source> {
-    const known = this.sources.get(tag)
-    if (known !== undefined) return known
+    return await this.sources[tag]()
+  }
+
+  private async connected(tag: Source["tag"]): Promise<Source> {
     const { zenon: { gateway: url, executor, domainId }, needsQuota } = this.options
     const { ledger } = this.zenon
     const gateway = await GatewayClient.connect(tag === "latest" ? url : executor ?? "", {
@@ -412,7 +438,7 @@ export class VaultClient {
       throw new ConfigError(`Domain ${domainId} keeps no storage quotas, so the storage alert cannot apply`)
     }
     const connected: Source = { gateway, contracts, tag }
-    this.sources.set(tag, connected)
+    this.open.set(tag, connected)
     return connected
   }
 
