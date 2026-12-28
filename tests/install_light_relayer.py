@@ -167,9 +167,10 @@ def main():
     member, = shown("Your nodes", "sh")
     assert "bitcoin" in run(member + 'id --name --groups "$USER"').split()
     # Nobody has built the module here, so the second block has nothing to copy.
-    install, _, owner_key, _ = shown("Installing the programs", "sh")
+    install, remove, _, owner_key, _ = shown("Installing the programs", "sh")
     assert install.startswith(CLONE)
-    run(install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n"))
+    install = install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n")
+    run(install)
     address_of(run(owner_key))
 
     relayer, hook = json.loads(json.dumps(RELAYER)), dict(HOOK)
@@ -214,6 +215,16 @@ def main():
     assert (path, alert["key"], alert["state"], alert["source"]) == ("/hooks/relayer", "unit-failed", "raised", "light")
     assert authorization == f"Bearer {TOKEN}"
     print("The webhook got:", alert)
+
+    # The programs of another commit take the place of these. What the relayer has of its own stays.
+    relayer["key"]["index"] = 0
+    (home / "relayer.json").write_text(json.dumps(relayer))
+    run(remove + install)
+    install_module(home / "module")
+    assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(UNITS)
+    run(START)
+    until("the relayer to miss its Zenon node again", lambda: len(got) > 1)
+    assert got[1][2]["key"] == "failed", got
 
 
 if __name__ == "__main__":

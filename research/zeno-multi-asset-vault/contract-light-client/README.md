@@ -293,9 +293,18 @@ The programs read the state of the module that their own commit builds, and
 another commit may keep it in another form. So whoever joins a vault that is
 deployed already takes the commit of that deployment, right after the clone:
 `sudo git -C /opt/zenon-btc-vault checkout "$commit"`. Another one fits only if
-it builds a module with the same hash. To change to it, remove
-`/opt/zenon-btc-vault` and `/opt/spv-relayer`, install both again and restart
-the relayer, whose key, configuration and budget lie elsewhere.
+it builds a module with the same hash. To change to it, stop the relayer and
+remove the programs of the old one:
+
+```sh
+sudo systemctl stop spv-relayer@light.service
+sudo rm -r /opt/zenon-btc-vault /opt/spv-relayer "$HOME/vault-programs"
+```
+
+Then install both directories again, and the module's files as below. The
+relayer's key, configuration and budget lie elsewhere. The commands that [check
+it](#as-a-service) also put the new commit's units in place, and then it can
+start again.
 
 The configurations name the module's interface and its rules: the depths, the
 delays, the room and the fees that [`mainnet.rs`](src/mainnet.rs) gives it. The
