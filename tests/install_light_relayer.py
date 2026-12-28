@@ -4,7 +4,8 @@ A rehearsal on mainnet's blocks also builds the module with the page's commands.
 The commands run as they stand, but for the checkout, which takes the place of the clone, and the webhook's token, which
 nobody is there to type. No Zenon node and no gateway answers here, so the service gets as far as asking for its node,
 tells the operator's webhook and goes on asking. With a configuration that it cannot start with it stays down, and its
-failure unit tells the webhook.
+failure unit tells the webhook. A deposit's program, which waits for more than a day, is started again until its node is
+up, and the line for a watcher's crontab reports nothing.
 
 A run on the devnet lets the same commands install its relayer, step by step, with light-service.ts:
 
@@ -54,6 +55,8 @@ def shown(heading, language):
 
 BUILD, AGAIN = shown("Building the module", "sh")
 SERVICE_KEY, UNITS, TRY, START = shown("As a service", "sh")
+WAITS, = shown("A deposit and its refund", "sh")
+CRON, = shown("Watching from outside", "crontab")
 RELAYER, HOOK = (json.loads(shown(heading, "json")[0]) for heading in ("Running a relayer", "As a service"))
 
 
@@ -79,7 +82,7 @@ def until(what, found, seconds=90):
         if value := found():
             return value
         time.sleep(1)
-    print(run(f"sudo journalctl -u {UNIT} -u spv-relayer-failure@light.service --no-pager"))
+    print(run(f"sudo journalctl -u {UNIT} -u spv-relayer-failure@light.service -u vault-deposit --no-pager"))
     raise SystemExit(f"Timed out waiting for {what}")
 
 
@@ -164,6 +167,32 @@ def step(name, *places):
     return {}
 
 
+def owner(address):
+    """What a depositor and somebody outside leave running, here without a node that answers."""
+    home = Path.home()
+    deposit, status = (json.loads(shown(heading, "json")[0])
+                       for heading in ("A deposit and its refund", "Watching from outside"))
+    deposit["key"].update(file=str(home / "owner.key.json"), passwordFile=str(home / "owner.password"), address=address)
+    (home / "deposit.json").write_text(json.dumps(deposit))
+    (home / "status.json").write_text(json.dumps(status))
+    run(WAITS)
+    journal = ["sudo", "journalctl", "--unit=vault-deposit", "--output=cat", "--no-pager"]
+    missed = "LIGHT_DEPOSIT_FAILED The Zenon node does not answer: "
+    until("the deposit's program to be started again",
+          lambda: subprocess.check_output(journal, text=True).count(missed) > 1, 240)
+    run(" ".join(journal) + "\nsudo systemctl stop vault-deposit")
+    # It ran as its owner, and leaves the name free for the next one.
+    assert run("systemctl show vault-deposit --property=LoadState --value") == "not-found\n"
+
+    schedule, command = re.fullmatch(r"((?:\S+ ){5})(.*)\n", CRON).groups()
+    assert schedule == "*/5 * * * * " and "%" not in command
+    # cron gives a command no more than this. With the program's own status nothing went to the monitor.
+    done = subprocess.run(["/bin/sh", "-c", command], env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, check=False)
+    said = (home / "status.log").read_text()
+    print("The watcher says:", said)
+    assert done.returncode == 1 and "\nLIGHT_STATUS_FAILED The Zenon node does not answer: " in f"\n{said}", done
+
+
 def main():
     prepare()
     member, = shown("Your nodes", "sh")
@@ -173,7 +202,7 @@ def main():
     assert install.startswith(CLONE)
     install = install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n")
     run(install)
-    address_of(run(owner_key))
+    owned = address_of(run(owner_key))
 
     relayer, hook = json.loads(json.dumps(RELAYER)), dict(HOOK)
     port, got, accepts = webhook()
@@ -237,6 +266,7 @@ def main():
     run(START)
     until("the relayer to miss its Zenon node again", lambda: len(got) > 1)
     assert got[1][2]["key"] == "failed", got
+    owner(owned)
 
 
 if __name__ == "__main__":
