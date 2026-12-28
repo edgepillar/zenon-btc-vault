@@ -192,10 +192,10 @@ CI does that on request.
    workflow](../../../.github/workflows/light-devnet.yml) picks a root four days
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
-   mainnet's tip, makes the room and keeps the client there for an hour. On 27
-   December 2026 it was [level after 35
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 70 million gas,
-   and the vault could take a deposit after 79 minutes and 143 million.
+   mainnet's tip, makes the room and keeps the client there for an hour. On 28
+   December 2026 it was [level after 36
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 73 million gas,
+   and the vault could take a deposit after 80 minutes and 142 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this

@@ -876,6 +876,12 @@ on mainnet's own blocks.
 [2026-12-27 light vault newcomer manifest](manifests/evidence-archive-manifest-2026-12-27-light-vault-newcomer.json) ·
 [2026-12-27 light vault newcomer checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-27-light-vault-newcomer)
 
+An eighty-fifth added the logs of two rehearsals on mainnet's own blocks. The
+first got a root that was four months old, and I stopped it. The second passed
+once a node that lags gave no root any more.
+[2026-12-28 light vault mainnet root manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-mainnet-root.json) ·
+[2026-12-28 light vault mainnet root checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-mainnet-root)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
