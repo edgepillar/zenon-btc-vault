@@ -273,13 +273,16 @@ export async function waiting<P>(
 // The height of a node's newest Momentum. A node that has lost its network goes
 // on to answer, and its Momentum stands. A program would then wait for one that
 // never comes and tell nobody. A node that still catches up shows an account and
-// a domain as they were long ago, or not at all.
+// a domain as they were long ago, or not at all. The age is by this machine's
+// clock, and one that is late would hide it.
 export function current({ height, timestamp }: { height: number; timestamp: number }, now = Date.now()): bigint {
   const age = now - 1_000 * timestamp
+  const minutes = Math.floor(Math.abs(age) / 60_000)
   if (age >= OLD_MS) {
-    const minutes = Math.floor(age / 60_000)
-    throw new Error(`The Zenon node has seen no Momentum for ${minutes} minutes. It has lost its network, or still catches up with it`)
+    throw new Error(`The Zenon node has seen no Momentum for ${minutes} minutes. It has lost its network, or still catches up with it, ` +
+      "or this machine's clock is wrong")
   }
+  if (age <= -OLD_MS) throw new Error(`This machine's clock is wrong: the newest Momentum lies ${minutes} minutes ahead of it`)
   return BigInt(height)
 }
 

@@ -115,10 +115,11 @@ test("waits for a call that is out while nobody answers, but not after a check t
   await assert.rejects(awaited("it", polled(new GatewayVerificationError("read", "receipt root"), "there"), quick), /receipt root failed/)
 })
 
-test("a node whose Momentum is old has lost its network or lags", () => {
+test("a node whose Momentum is old has lost its network or lags, unless the clock is wrong", () => {
   const at = 1_800_000_000
-  for (const late of [-60_000, 0, 599_999]) assert.equal(current({ height: 7, timestamp: at }, 1_000 * at + late), 7n)
+  for (const late of [-599_999, 0, 599_999]) assert.equal(current({ height: 7, timestamp: at }, 1_000 * at + late), 7n)
   assert.throws(() => current({ height: 7, timestamp: at }, 1_000 * at + 750_000), /has seen no Momentum for 12 minutes/)
+  assert.throws(() => current({ height: 7, timestamp: at }, 1_000 * at - 750_000), /the newest Momentum lies 12 minutes ahead/)
 })
 
 test("tells an error with its cause", () => {

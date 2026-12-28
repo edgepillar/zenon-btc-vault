@@ -9,7 +9,7 @@ Research into vaults and swaps that tie bitcoin to the Zenon network. Everything
 | [SPV-checked vault](research/zeno-multi-asset-vault/registrar-spv.md) | The older vault. Its calls bring the Bitcoin headers that they need | Takes no new features. The first one takes its place |
 | [Releases to a fixed recipient](#releases-to-a-fixed-recipient) | A Bitcoin spend that waits for a proof of a Zenon withdrawal | The first experiments, with their [archived evidence](docs/evidence-history.md) |
 
-- **To run the vault**, follow [its page](research/zeno-multi-asset-vault/contract-light-client/README.md): the nodes, the build, the deployment, the relayer, a deposit and its refund.
+- **To run the vault**, follow [its page](research/zeno-multi-asset-vault/contract-light-client/README.md#your-nodes): the nodes, the build, the deployment, the relayer, a deposit and its refund.
 - **To review it**, start with [what has to hold](research/zeno-multi-asset-vault/contract-light-client/README.md#what-has-to-hold), which names the code and the tests of each rule. The [design note](research/zeno-multi-asset-vault/light-vault-design.md) has the reasons, the costs and the price of a forgery.
 - **To try a swap**, follow [the guide for two machines](docs/lane-a-two-machines.md).
 - **To see what has run**, read the [devnet runs](research/zeno-multi-asset-vault/spv-devnet-runs.md), the [Signet pilots](docs/lane-a-signet-pilot.md) and the [evidence history](docs/evidence-history.md). The [permanent archive](docs/evidence-history.md#permanent-evidence-archive) keeps the cited logs and artifacts after GitHub deletes them.

@@ -175,7 +175,8 @@ CI does that on request.
 
 The programs below ask nodes of your own: Bitcoin Core, a Zenon node, or both.
 They have to be level with their networks first. If the newest Momentum of the
-Zenon node is ten minutes old, a program says so.
+Zenon node is ten minutes old, a program says so. It goes by the clock of its
+machine, so let that follow the time of the network, as `timedatectl` shows it.
 
 The examples expect Bitcoin Core as a service of the user `bitcoin`, with its
 data in `/var/lib/bitcoind`. Core writes the cookie for its commands there, for
@@ -522,13 +523,13 @@ An alert is posted once when it begins and once when it ends.
 | `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
 | `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
-| `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers. It answers from an old chain, so the client may miss the public one's blocks |
+| `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers, and whether the clock of the relayer's machine is right. A node without peers answers from an old chain, so the client may miss the public one's blocks |
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
