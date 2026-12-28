@@ -315,10 +315,11 @@ class Program:
 class Owner(Program):
     """The depositor, whose programs hand the deposit over and get it back."""
 
-    def __init__(self, world, way, node, held, rules):
+    def __init__(self, world, way, node, held, settled):
         super().__init__(world)
         # The decision that the program asks, the depositor's node, and what the decision takes besides the state.
-        self.way, self.node, self.held = way, node, {**held, "rules": rules}
+        self.way, self.node, self.held = way, node, {**held, "rules": {
+            "kept": KEPT, "settled": asdict(settled), "csvDelay": light_owner.CSV_DELAY, "room": world.sizes.rules.room}}
         self.key = light_owner.vault_key(world.vault.txid, 0).hex()
         self.calls, self.last, self.paid = [], None, False
         # Where the client's root was when the program last decided.
@@ -632,7 +633,7 @@ class World(Domain):
         node = OwnerNode(chain, 4, fixture.parts("admit")[1])
         self.owner = Owner(self, "deposit", lambda: node, {
             "terms": None, "deposit": {"txid": self.vault.txid[::-1].hex(), "authorize": self.authorizes},
-            "quiet": 2 * rules.patience + self.late}, {"room": rules.room})
+            "quiet": 2 * rules.patience + self.late}, light_owner.FUNDING)
         self.owner.start()
         while self.owner.process is not None:
             self.vault.momentum += 1
@@ -896,7 +897,7 @@ class World(Domain):
         proof = height.to_bytes(4, "big") + witness
         self.owner = Owner(self, "refund", lambda: OwnerNode(self.public, height, proof, coinbase), {
             "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}},
-            {"settled": asdict(self.sizes.refund)})
+            self.sizes.refund)
         self.owner.start()
         # A long coinbase takes many calls, and none goes out in a pause.
         while self.waited < self.sizes.waits:
