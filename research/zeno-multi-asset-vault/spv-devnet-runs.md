@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `06b20ef`, passed on 27 December 2026 in 86 minutes once the
+The latest run, at `e16acd9`, passed on 28 December 2026 in 84 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -83,15 +83,20 @@ reach the Zenon node by WebSocket, as the page configures them, through a
    for both. Core took them in block 126, and a refund could not have come
    before block 130. A last look from outside found nothing wrong.
 
-The relayer has the receipts of 64 calls, all of them successful, with
-44,976,028 gas and 1,084,341 for the dearest, of the 2 million that the flow
+Four of the programs first got a clock that ran eleven minutes ahead:
+`vault-receive.ts`, `light-deploy.ts`, `light-status.ts` and `light-deposit.ts`.
+To them the node looked like one that has lost its network or still catches up
+with it. Each said so and stopped before it did anything.
+
+The relayer has the receipts of 63 calls, all of them successful, with
+44,500,429 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Two more were on their way when the flow killed it. Its alerts
 went to a webhook, and it raised no others than those of the first Bitcoin node,
-which every start repeats, of the pause and of the gateway. It gave 73 signs of
+which every start repeats, of the pause and of the gateway. It gave 70 signs of
 life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52179703424/job/161353966019)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52241005327/job/161550230941)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -112,7 +117,7 @@ the devnet is up:
 | [`0ef0a64`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51933076536/job/160566315807) | 26 | 83 | A module of 53,599 bytes with code hash `371f5f89…`: room for the blocks to come, a fee, and the deposit and the bitcoin as two amounts |
 | [`c49fdd3`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52001152710/job/160781466150) | 26 | 85 | A module of 55,342 bytes with code hash `1892987a…`, whose calls [cost less to prove](light-vault-design.md#what-proving-a-call-costs) |
 | [`656484c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52035150830/job/160890693195) | 27 | 85 | Two deposits at once, and an executor and a gateway that stop while the call for one of them is on its way |
-| [`700827d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52063304908/job/160981102863) | 27 | 86 | Today's module of 54,526 bytes with code hash `21ca8117…`, whose client [catches up from far behind](light-vault-design.md#the-light-client) |
+| [`700827d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52063304908/job/160981102863) | 27 | 86 | A module of 54,526 bytes with code hash `21ca8117…`, whose client [catches up from far behind](light-vault-design.md#the-light-client) |
 | [`962692a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52068639341/job/160998079200) | 27 | 85 | The depositor's program looks at the account, the storage quota, Settlement and the most that a batch pays out before it asks for bitcoin |
 | [`6d54ef7`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52111999620/job/161136964057) | 27 | 87 | The release's program and the wallets ask whether the node has seen a block lately. This chain's blocks have times of 2011, so the flow allows a century |
 | [`b5595e1`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52146255225/job/161246482378) | 27 | 85 | The programs reach the node by WebSocket, and lose the connection twice right after a call. Until then they used HTTP |
@@ -121,6 +126,8 @@ the devnet is up:
 | [`a1a765d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52162365866/job/161298053829) | 27 | 86 | `light-deploy.ts` deploys the module and buys its storage. Until then the flow did both with the devnet's own code |
 | [`9d22833`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52177276365/job/161346199750) | 27 | 87 | A new account deploys the vault, with ZNN that it has to receive first. The account of the runs before had its ZNN from the start |
 | [`06b20ef`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52179703424/job/161353966019) | 27 | 86 | The program that deploys is killed after each of its sends, and makes neither of them twice |
+| [`10ec73c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52225945676/job/161502468924) | 28 | 88 | Four programs see a node that lags, and stop |
+| [`e16acd9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52241005327/job/161550230941) | 28 | 84 | Today's module of 54,523 bytes with code hash `f2b1c234…`. Its code is that of `700827d`, but [every machine](contract-light-client/README.md#building-the-module) builds the same bytes |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
@@ -208,26 +215,29 @@ outside have the configurations that the contract's page shows. Their
 ask of public nodes and check for their work. Nobody pays anything, so there is
 no deposit.
 
-The run at `c341dcc` passed on 28 December 2026 in 146 minutes once the devnet
-was up. It took block 981,329 as the root and built the module with the
+The latest run, at `19d561a`, passed on 28 December 2026 in 145 minutes once the
+devnet was up. It took block 981,360 as the root and built the module with the
 [commands on the vault's
 page](contract-light-client/README.md#building-the-module), in a folder that the
-system owns. [`light-deploy.ts`](light-deploy.ts) deployed the 54,578 bytes with
-code hash `68e7837e…`, and bought the storage in two steps. The relayer was a
-[service of systemd](contract-light-client/README.md#as-a-service). The client
-then lay 594 blocks behind mainnet, four days. The relayer handed eight blocks
-to a call and had the client level after 36 minutes and 76 calls with 73.2
-million gas, of the billion that its budget allows a day. Then it made the room
-for blocks to come. After 80 minutes in all, 203 calls and 142 million gas the
-vault had room for 2,500 blocks and would have taken a deposit. The relayer went
-on to 3,100, so that it need not call for every block, which made 159 calls of
-`fill` with 87.6 million gas.
+system owns. [`light-deploy.ts`](light-deploy.ts) deployed the 54,576 bytes with
+code hash `0fb115a6…`, and bought the storage in two steps. A Mac built the same
+bytes afterwards, from the root's height and the headers that a public explorer
+has there. The relayer was a [service of
+systemd](contract-light-client/README.md#as-a-service). The client then lay 592
+blocks behind mainnet, four days. The relayer handed eight blocks to a call and
+had the client level after 35 minutes and 75 calls with 72.4 million gas, of the
+billion that its budget allows a day. Then it made the room for blocks to come.
+After 79 minutes in all, 204 calls and 147 million gas the vault had room for
+2,500 blocks and would have taken a deposit. The relayer went on to 3,100, so
+that it need not call for every block, which made 159 calls of `fill` with 90.7
+million gas.
 
-In the hour after that six more blocks came. The relayer lets blocks wait until
-there are four for one call. So it made one, with 0.8 million gas, and the last
-three were waiting at the end. In the median Settlement held a block in the
-client 11 minutes after the node had it, and 19 minutes at most. The dearest of
-all 237 calls took 1,039,816 gas of the 2 million that an input may use.
+In the hour after that four more blocks came. The relayer lets blocks wait until
+there are four for one call. So it made one, with 0.8 million gas, for the block
+before them and the first three, and the last was waiting at the end. In the
+median Settlement held a block in the client 10 minutes after the node had it,
+and 22 minutes at most. The dearest of all 237 calls took 979,502 gas of the 2
+million that an input may use.
 
 Somebody outside looked five times, a quarter of an hour apart, and found
 nothing wrong. The relayer raised no alert. The root itself did not move, since
@@ -235,7 +245,13 @@ a block has to lie 576 deep for six hours before it can. A
 [test](../../tests/light_vault_history.py) plays that part with ten weeks of
 older blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
-[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52203288211/job/161429834424)
+[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52233683728/job/161527036412)
+
+The run at `c341dcc` passed on the same day in 146 minutes, with block 981,329
+as its root. Its client was level after 36 minutes, and the vault ready for a
+deposit after 80. Six blocks came in the hour after that, and Settlement held
+them 11 minutes after the node in the median and 19 at most.
+[At `c341dcc`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52203288211/job/161429834424)
 
 The one before it, at `91caf96`, I stopped after three and a half hours. Its
 node of headers had the first headers from a public node that stopped halfway,
