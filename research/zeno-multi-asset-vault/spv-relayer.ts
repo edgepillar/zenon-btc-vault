@@ -190,10 +190,15 @@ export class RevertedCall extends Error {
 }
 
 // An error's words, with what has caused it. Of a host that does not answer,
-// Node says only that the fetch has failed.
+// Node says only that the fetch has failed, and the Zenon node's client only
+// that the socket is not ready. That client's error then has a code of its
+// own, above those that JSON-RPC keeps for a node's answers.
 export function reasonOf(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
   const { message, cause } = error
+  if (error.name === "ZnnClientException" && Number((error as { code?: unknown }).code) > -32_000) {
+    return `The Zenon node does not answer: ${message}`
+  }
   if (!(cause instanceof Error)) return message
   // A failure at each of a host's addresses has a code and no words.
   const why = cause.message || String((cause as { code?: unknown }).code ?? "")
