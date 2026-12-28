@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Cargo's wrapper around rustc for the build of the module. Cargo tells rustc apart from which build a crate comes with a
-# hash that also holds the machine's kind. The names of the crate's functions follow from it, and from them their order in
-# the module. So the same source gives another module on another kind of machine, and nobody could compare their hashes.
-# Here a crate's name, version, kind and features take the hash's place.
+# Cargo's wrapper around rustc for the build of the module. Cargo gives rustc a hash for each crate, to tell its
+# builds apart, and that also holds the machine's kind. The names of the crate's functions follow from it, and from
+# them their order in the module. So the same source gives another module on another kind of machine, and nobody could
+# compare their hashes. Here a crate's name, version, kind and features take that hash's place.
 set -euo pipefail
 # Cargo also asks rustc about the target, which concerns no crate.
 if [[ " $* " == *" --target wasm32v1-none "* && " $* " == *" metadata="* ]]; then

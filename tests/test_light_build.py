@@ -25,7 +25,7 @@ class WrapperTests(unittest.TestCase):
         self.assertNotEqual(self.called(*module, **{**crate, "CARGO_PKG_VERSION": "0.10.9"}), expected)
 
     def test_other_builds_and_questions_stay_as_they_are(self):
-        question = ["-", "--crate-name", "___", "--print=file-names", "--target", "wasm32v1-none", "--crate-type", "lib"]
+        question = ["-", "--crate-name", "___", "--print=file-names", "--target", "wasm32v1-none"]
         for args in (CRATE, ["-vV"], question):
             self.assertEqual(self.called(*args), args)
 
