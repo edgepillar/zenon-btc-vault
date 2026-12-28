@@ -341,10 +341,14 @@ prices of 0.00001 ZNN a byte that is 0.55 and 13.1 ZNN. The module goes out in
 four chunks, each of which needs the plasma of some 500 fused QSR at the lowest
 price. An account with less does proof of work for many minutes instead.
 
-The program prints the contract's ID. Put it into `vault` as `contract` then,
-since without it the program would deploy another contract the next time. With
-it the program deploys nothing and buys only what the quota lacks of `storage`.
-So anybody can top a vault up with it, from an account of their own.
+The program prints the contract's ID. Put it into `vault` as `contract` then.
+With it the program deploys nothing and buys only what the quota lacks of
+`storage`. So anybody can top a vault up with it, from an account of their own.
+
+It waits for the batches with its calls for as long as they take. It can be
+stopped meanwhile. Started again it looks for a deployment of the same module
+that its account has made, and for its last purchase, and makes neither twice.
+A second contract of the same module takes another account.
 
 ## Running a relayer
 

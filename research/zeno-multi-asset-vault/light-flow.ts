@@ -133,11 +133,20 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     await writeFile(path, content, { flag: "wx", mode: 0o600 })
     return path
   }
-  // Runs a program that ends by itself and prints what it says. `said` gives what follows each of its markers.
-  const tool = async (name: string, args: string[], input = "") => {
+  // Runs a program that ends by itself, or is killed once it says `killAt`, and prints what it says. `said` gives what
+  // follows each of its markers.
+  const tool = async (name: string, args: string[], { input = "", killAt }: { input?: string; killAt?: string } = {}) => {
     const running = run(process.execPath, ["--import", "tsx", `flows/${name}.ts`, ...args])
     running.child.stdin?.end(input)
-    const { stdout } = await running
+    let heard = ""
+    running.child.stdout?.on("data", (text: string) => {
+      heard += text
+      if (killAt !== undefined && heard.includes(killAt)) running.child.kill("SIGKILL")
+    })
+    const { stdout } = await running.catch((error: Error & { signal?: string; stdout: string }) => {
+      if (killAt === undefined || error.signal !== "SIGKILL") throw error
+      return error
+    })
     console.log(stdout.trim())
     return <Said>(marker: string) => stdout.split("\n").filter((line) => line.startsWith(`${marker} `))
       .map((line) => JSON.parse(line.slice(marker.length)) as Said)
@@ -165,7 +174,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const deployer: KeyConfig = {
     file: join(files, "deployer.key.json"), passwordFile: await file("deployer.password", password), index: 0, address: "",
   }
-  const [made] = (await tool("vault-key", [deployer.file], password))<{ address: string }>("VAULT_KEY")
+  const [made] = (await tool("vault-key", [deployer.file], { input: password }))<{ address: string }>("VAULT_KEY")
   deployer.address = made?.address ?? ""
   const newcomer = Address.parse(deployer.address)
   await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(newcomer, FUSE_QSR))
@@ -180,21 +189,30 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     zenon, key: owner, network: "devnet", plasmaLimit: INPUT_GAS.toString(), storage: Number(bytes),
     vault: { module: `${artifact}.wasm`, interface: `${artifact}.interface.json`, codeHash, ...(contract !== undefined && { contract }) },
   } satisfies LightDeployConfig))
-  const runDeploy = async (configuration: string) => {
-    const said = await tool("light-deploy", [configuration])
+  const runDeploy = async (configuration: string, killAt?: string) => {
+    const said = await tool("light-deploy", [configuration], killAt === undefined ? {} : { killAt: `"what":"${killAt}"` })
     const [deployed] = said<{ contract: string }>("LIGHT_DEPLOY_CONTRACT")
     const [stored] = said<{ purchased: number }>("LIGHT_DEPLOY_STORAGE")
-    return { deployed: deployed?.contract, purchased: stored?.purchased }
+    const sent = said<{ what: string; sendHash: string }>("LIGHT_DEPLOY_SENT")
+    return { deployed: deployed?.contract, purchased: stored?.purchased, sent: sent.map(({ what, sendHash }) => `${what} ${sendHash}`) }
   }
   // Half of the storage comes with the deployment, and somebody else adds the rest.
   const first = await deployment("deploy.json", deployer, storage / 2n)
   const { holds, received } = await receive(first)
   assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: DUST })
   assert.deepEqual(received.map(({ token, amount, from }) => [token, amount, from]), [["ZNN", FUNDS.toString(), user.address.toString()]])
-  const { deployed: contract, purchased } = await runDeploy(first)
+  // The program is killed as soon as its deployment is out, and again once its purchase is. Started anew it finds the
+  // deployment and what it has bought, and makes neither a second time.
+  const stopped = [await runDeploy(first, "deployment"), await runDeploy(first, "purchase")]
+  const { deployed: contract, purchased, sent } = await runDeploy(first)
   assert.ok(contract !== undefined && purchased === Number(storage / 2n))
+  assert.deepEqual(stopped.map((each) => each.purchased), [undefined, undefined])
+  assert.equal(stopped[1]?.deployed, contract)
+  assert.equal(stopped[1]?.sent.length, 2)
+  assert.deepEqual([stopped[0]?.sent, stopped[1]?.sent.slice(0, 1)], [sent, sent])
+  assert.equal(sent.length, 1)
   const topped = await runDeploy(await deployment("storage.json", key, storage, contract))
-  assert.deepEqual(topped, { deployed: undefined, purchased: Number(storage) })
+  assert.deepEqual([topped.deployed, topped.purchased, topped.sent.length], [undefined, Number(storage), 1])
   const vault = Hash.parse(contract)
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))

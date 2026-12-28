@@ -6,16 +6,20 @@
 // configuration names, the one that the parties have agreed on.
 //
 // Before anything goes out it says what it costs, and it stops there if the account holds less. With --costs it says so and
-// ends. The module goes to Settlement in chunks of up to 15 KiB. A program that was stopped between two of them goes on
-// with the rest when it is started again.
+// ends. The module goes to Settlement in chunks of up to 15 KiB.
+//
+// A domain can take long for a batch, and its executor can be down. So the program waits for the batch with its deployment
+// and for that with its purchase for as long as it takes. It can be stopped at any time. Started again it goes on with the
+// chunks that are missing, finds a deployment of the same module that its account has made before, and reads the quota only
+// from a state that holds the account's last call. So it neither deploys nor buys twice.
 //
 //   tsx light-deploy.ts [--costs] deploy.json
 import { readFile } from "node:fs/promises"
 import { chainId, contractId, parseInterface, prepareDeploy, sha3, WASM_DEPLOYER } from "zeno-client"
 import { EMPTY_ADDRESS, Hash, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { HEAD_KEY, checkModule } from "./light-owner.js"
+import { HEAD_KEY, OwnCalls, checkModule } from "./light-owner.js"
 import {
-  checkCommon, ConfigError, isInteger, isText, loadKey, retried, VaultClient, type KeyConfig, type ZenonConfig,
+  checkCommon, ConfigError, isInteger, isText, loadKey, message, retried, TimedOut, VaultClient, type KeyConfig, type ZenonConfig,
 } from "./spv-client.js"
 import { isHash, runProgram } from "./spv-owner.js"
 
@@ -71,8 +75,40 @@ export function poor({ deploy, storage, held }: Costs): string | undefined {
     : `The account holds ${held} of the ${deploy + storage} units of ZNN that this takes. What it has not received yet does not count`
 }
 
+// What the program asks and does. A send is named by its hash.
+export interface DeployIO {
+  // The send of an earlier run with which the account deployed the same module.
+  earlier(): Promise<Hash | undefined>
+  deliver(): Promise<Hash>
+  // The contract of a deployment, once Settlement holds a batch with it, or undefined if the deployment failed.
+  deployed(sent: Hash): Promise<string | undefined>
+  // The bytes of the contract's quota, in a state that holds every call that the account has made.
+  quota(contract: string): Promise<number>
+  // What the module costs, unless it is deployed already, and so many bytes of quota.
+  costs(deploys: boolean, bytes: number): Promise<Costs>
+  buy(contract: string, bytes: number, price: bigint): Promise<void>
+}
+
+// Deploys the module unless there is a contract, and buys what its quota lacks of `storage` bytes. With `only` it says what
+// that costs and does nothing.
+export async function deploy(io: DeployIO, storage: number, named?: string, only = false): Promise<string | undefined> {
+  const before = named === undefined ? await io.earlier() : undefined
+  let contract = before === undefined ? named : await io.deployed(before)
+  const lacks = Math.max(storage - (contract === undefined ? 0 : await io.quota(contract)), 0)
+  const costs = await io.costs(contract === undefined, lacks)
+  if (only) return contract
+  const reason = poor(costs)
+  if (reason !== undefined) throw new Error(reason)
+  contract ??= await io.deployed(await io.deliver())
+  if (contract === undefined) throw new Error("The module is not deployed")
+  if (lacks > 0) await io.buy(contract, lacks, costs.storage)
+  return contract
+}
+
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 const shown = (value: object) => JSON.stringify(value, (_, each: unknown) => typeof each === "bigint" ? each.toString() : each)
+const say = (what: string, value: object) => console.log(`LIGHT_DEPLOY_${what}`, shown(value))
+const WAIT_MS = 10_000
 
 async function main(configPath: string, only: boolean): Promise<void> {
   const config = parseDeployConfig(await readFile(configPath, "utf8"))
@@ -84,52 +120,83 @@ async function main(configPath: string, only: boolean): Promise<void> {
   const connect = async (contract: string) =>
     await VaultClient.connect({ zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit) })
 
-  // The bytes of the quota that somebody has bought already.
-  const quota = async (client: VaultClient) => {
-    const found = await retried(async () => await (await client.snapshot("latest", `0x${HEAD_KEY}`)).quota())
-    if (found === undefined) throw new ConfigError("The domain keeps no storage quotas")
-    return found.purchased
-  }
   let client = await connect(vault.contract ?? WASM_DEPLOYER.toString())
   if (await client.chain() !== chainId(network).toString()) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
   const { interfaceEncodings } = (await client.source("latest")).contracts
   const forGood = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: EMPTY_ADDRESS }
   const payload = prepareDeploy(wasm, forGood, iface, { interfaceEncodings })
-  const prices = await client.zenon.embedded.settlement.getPeripheryConfig()
+  const api = client.zenon.embedded.settlement
+  const prices = await api.getPeripheryConfig()
   if (prices === null) throw new Error("Settlement names no prices")
   if (vault.contract !== undefined) await checkModule(client, network, vault.contract, vault.codeHash)
-  const lacks = Math.max(storage - (vault.contract === undefined ? 0 : await quota(client)), 0)
-  const { fee } = settlement.planChunkedInput(payload, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
-  const costs: Costs = {
-    deploy: vault.contract === undefined ? fee : 0n,
-    storage: BigInt(lacks) * prices.znnPerByteOfState,
-    held: await client.balance(ZNN_ZTS),
+  // Says each reason to wait once.
+  let told = ""
+  const waits = (reason: string) => {
+    if (reason !== told) say("WAITS", { reason })
+    told = reason
   }
-  console.log("LIGHT_DEPLOY_COSTS", shown({ caller: key.address.toString(), payloadBytes: payload.length, storageBytes: lacks, ...costs }))
-  if (only) return client.close()
-  const reason = poor(costs)
-  if (reason !== undefined) throw new Error(reason)
-
-  let contract = vault.contract
-  if (contract === undefined) {
-    const { receipt, globalInputIndex } = await client.receipt(await client.deliver(payload))
-    if (receipt.status !== "SUCCESS") throw new Error(`The deployment ended with ${receipt.status}`)
-    contract = receipt.contractId
-    // The ID follows from the account and the place of its input, so nobody else can have made another contract of it.
-    const expected = contractId(key.address, globalInputIndex, chainId(network)).toString()
-    if (contract !== expected) throw new Error(`The receipt names the contract ${contract}, not ${expected}`)
-    console.log("LIGHT_DEPLOY_CONTRACT", JSON.stringify({ contract, codeHash: vault.codeHash, gasUsed: Number(receipt.gasUsed) }))
-    client.close()
-    client = await connect(contract)
-    await retried(async () => await checkModule(client, network, contract ?? "", vault.codeHash))
+  const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
+  // The receipt of a call that is out, however long its batch takes.
+  const landed = async (what: string, hash: Hash) => {
+    say("SENT", { what, sendHash: hash.toString() })
+    for (;;) {
+      try {
+        const result = await client.receipt(hash)
+        const { receipt: { status }, globalInputIndex } = result
+        own.made({ sendHash: hash.toString(), globalInputIndex: Number(globalInputIndex) })
+        if (status !== "SUCCESS") say("FAILED", { what, status, gasUsed: Number(result.receipt.gasUsed) })
+        return status === "SUCCESS" ? result : undefined
+      } catch (error) {
+        if (!(error instanceof TimedOut)) throw error
+        waits(message(error))
+      }
+    }
   }
-  if (lacks > 0) {
-    const { settlement: api } = client.zenon.embedded
-    const bought = await client.publish(api.buyStorage(zenon.domainId, Hash.parse(contract), BigInt(lacks), costs.storage))
-    const { receipt } = await client.receipt(await client.accepted(bought))
-    if (receipt.status !== "SUCCESS") throw new Error(`The purchase of storage ended with ${receipt.status}`)
+  const quota = async () => {
+    for (;;) {
+      const state = await retried(async () => await client.snapshot("latest", `0x${HEAD_KEY}`))
+      const lacking = await own.lacking(async () => await retried(async () => await state.inputs()))
+      if (lacking === undefined) {
+        const found = await retried(async () => await state.quota())
+        if (found === undefined) throw new ConfigError("The domain keeps no storage quotas")
+        return found.purchased
+      }
+      waits(lacking)
+      await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
+    }
   }
-  console.log("LIGHT_DEPLOY_STORAGE", JSON.stringify({ contract, purchased: await quota(client) }))
+  const contract = await deploy({
+    earlier: async () => await client.handedOver(payload),
+    deliver: async () => await client.deliver(payload),
+    deployed: async (sent) => {
+      const result = await landed("deployment", sent)
+      if (result === undefined) return undefined
+      const { receipt: { contractId: made, gasUsed }, globalInputIndex } = result
+      // The ID follows from the account and the place of its input, so nobody else can have made another contract of it.
+      const expected = contractId(key.address, globalInputIndex, chainId(network)).toString()
+      if (made !== expected) throw new Error(`The receipt names the contract ${made}, not ${expected}`)
+      say("CONTRACT", { contract: made, codeHash: vault.codeHash, gasUsed: Number(gasUsed) })
+      client.close()
+      client = await connect(made)
+      await retried(async () => await checkModule(client, network, made, vault.codeHash))
+      return made
+    },
+    quota,
+    costs: async (deploys, bytes) => {
+      const costs: Costs = {
+        deploy: deploys ? settlement.planChunkedInput(payload, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0).fee : 0n,
+        storage: BigInt(bytes) * prices.znnPerByteOfState,
+        held: await client.balance(ZNN_ZTS),
+      }
+      say("COSTS", { caller: key.address.toString(), payloadBytes: payload.length, storageBytes: bytes, ...costs })
+      return costs
+    },
+    buy: async (made, bytes, price) => {
+      const bought = await client.publish(api.buyStorage(zenon.domainId, Hash.parse(made), BigInt(bytes), price))
+      if (await landed("purchase", await client.accepted(bought)) === undefined) throw new Error("The storage is not bought")
+    },
+  }, storage, vault.contract, only)
+  if (!only) say("STORAGE", { contract, purchased: await quota() })
   client.close()
 }
 
