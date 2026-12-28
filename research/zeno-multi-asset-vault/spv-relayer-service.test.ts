@@ -9,7 +9,7 @@ import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import { ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, proven } from "./spv-client.js"
 import {
-  AlertOutbox, Heartbeat, Standstill, callBytes, loadSpent, newestView, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
+  AlertOutbox, Heartbeat, Standstill, callBytes, loadKept, newestView, parseConfig, prepare, saveKept, sendAlert, type ServiceConfig,
   type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
@@ -244,7 +244,7 @@ test("checks what it starts with, and ends with exit status 78 when it cannot st
     interface_version: 1, encoding: "zeno-v1", code_hash: "00".repeat(32), methods: [], events: [], errors: [],
     storage: [], on_deposit: null,
   }))
-  saveSpent(config.budget.state, [{ at: 1, gas: 4_413_017 }])
+  saveKept(config.budget.state, { spent: [{ at: 1, gas: 4_413_017 }] })
   const path = join(dir, "relayer.json")
   await writeFile(path, JSON.stringify(config), { mode: 0o600 })
   const prepared = await prepare(path)
@@ -274,13 +274,18 @@ test("checks what it starts with, and ends with exit status 78 when it cannot st
   await assert.rejects(prepare(path), configError(/ENOENT/))
 })
 
-test("keeps the budget's spent gas across restarts", async () => {
+test("keeps the budget's spent gas and the open alerts across restarts", async () => {
   const path = join(await directory(), "budget.json")
-  assert.deepEqual(await loadSpent(path), [])
-  saveSpent(path, [{ at: 1, gas: 4_413_017 }, { at: 2, gas: 2_173_410 }])
-  assert.deepEqual(await loadSpent(path), [{ at: 1, gas: 4_413_017 }, { at: 2, gas: 2_173_410 }])
-  await writeFile(path, JSON.stringify({ spent: [{ at: 1 }] }))
-  await assert.rejects(loadSpent(path), /malformed/)
+  assert.deepEqual(await loadKept(path), { spent: [], raised: [] })
+  const spent = [{ at: 1, gas: 4_413_017 }, { at: 2, gas: 2_173_410 }]
+  saveKept(path, { spent })
+  assert.deepEqual(await loadKept(path), { spent, raised: [] })
+  saveKept(path, { spent, raised: ["failed"] })
+  assert.deepEqual(await loadKept(path), { spent, raised: ["failed"] })
+  for (const broken of [{ spent: [{ at: 1 }] }, { spent, raised: "failed" }, { spent, raised: [1] }]) {
+    await writeFile(path, JSON.stringify(broken))
+    await assert.rejects(loadKept(path), /malformed/)
+  }
 })
 
 test("hands each alert to the operator's command", async () => {

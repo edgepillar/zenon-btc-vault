@@ -3,8 +3,8 @@ A rehearsal on mainnet's blocks also builds the module with the page's commands.
 
 The commands run as they stand, but for the checkout, which takes the place of the clone, and the webhook's token, which
 nobody is there to type. No Zenon node and no gateway answers here, so the service gets as far as asking for its node,
-and systemd has it wait for the next try. With a configuration that it cannot start with it stays down, and its
-failure unit tells the operator's webhook.
+tells the operator's webhook and goes on asking. With a configuration that it cannot start with it stays down, and its
+failure unit tells the webhook.
 
 A run on the devnet lets the same commands install its relayer, step by step, with light-service.ts:
 
@@ -69,7 +69,7 @@ def run(commands):
 
 
 def state():
-    asked = ["systemctl", "show", UNIT, "--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus"]
+    asked = ["systemctl", "show", UNIT, "--property=ActiveState,Result,ExecMainCode,ExecMainStatus"]
     return dict(line.split("=", 1) for line in run(" ".join(asked)).splitlines())
 
 
@@ -187,14 +187,20 @@ def main():
     assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(UNITS)
 
     run(START)
-    failure = until("the relayer to miss its Zenon node", lambda: re.search(
-        r"LIGHT_RELAYER_FAILED (.*)", run(f"sudo journalctl -u {UNIT} --no-pager -o cat")))
-    print("The relayer says:", failure[1])
-    until("systemd to try again later", lambda: state()["SubState"] == "auto-restart", 20)
+    until("the relayer to miss its Zenon node", lambda: got)
+    print("The webhook got:", got[0][2])
+    assert {**got[0][2], "message": "", "text": ""} == {
+        "source": "light", "key": "failed", "state": "raised", "message": "", "text": ""}
+    assert got[0][2]["message"].startswith("The Zenon node does not answer: ")
+    assert state()["ActiveState"] == "active"
     run(f"sudo systemctl stop {UNIT}")
     now = state()
-    assert (now["ActiveState"], now["ExecMainCode"], now["ExecMainStatus"]) == ("inactive", "1", "1"), now
-    assert got == [], got
+    assert (now["ActiveState"], now["ExecMainCode"], now["ExecMainStatus"]) == ("inactive", "1", "0"), now
+    # The next one can tell the end of this alert.
+    kept = json.loads(run(f"sudo cat {relayer['budget']['state']}"))
+    assert kept == {"spent": [], "raised": ["failed"]}, kept
+    assert len(got) == 1, got
+    got.clear()
 
     # A configuration that it cannot start with. systemd does not try that again, and the operator hears of it.
     relayer["key"]["index"] = 1

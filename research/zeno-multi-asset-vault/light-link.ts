@@ -8,6 +8,8 @@ import { setTimeout as sleep } from "node:timers/promises"
 export interface Link {
   // The node's address through this link.
   url: string
+  // Cuts every connection. Nobody reaches the node until what it returns is called.
+  cut(): () => Promise<void>
   // Cuts every connection once the node has taken the next call, and keeps its answer back. Nobody reaches the node for so
   // long then. Resolves once the link is back, with the hash of the call's block.
   cutAtCall(ms: number): Promise<string>
@@ -69,20 +71,22 @@ export async function openLink(node: string): Promise<Link> {
     return (server.address() as AddressInfo).port
   }
   const at = await listen(0)
+  const cut = () => {
+    server.close()
+    for (const socket of sockets) socket.destroy()
+    return async () => { await listen(at) }
+  }
   return {
     url: `ws://127.0.0.1:${at}`,
+    cut,
     cutAtCall: async (ms) => {
       const hash = await new Promise<string>((resolve) => { armed = resolve })
       armed = call = undefined
-      server.close()
-      for (const socket of sockets) socket.destroy()
+      const back = cut()
       await sleep(ms)
-      await listen(at)
+      await back()
       return hash
     },
-    close: () => {
-      server.close()
-      for (const socket of sockets) socket.destroy()
-    },
+    close: () => { cut() },
   }
 }

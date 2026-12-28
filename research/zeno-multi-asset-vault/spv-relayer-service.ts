@@ -178,29 +178,38 @@ export class Standstill {
   }
 }
 
-// The gas that the budget spent, from the state file, or none yet.
-export async function loadSpent(path: string): Promise<GasBudget["spent"]> {
+// What a relayer keeps over a restart: the gas that its budget spent and, for
+// the vault that holds a light client, the alerts whose end its operator has
+// not heard of.
+export interface Kept {
+  spent: GasBudget["spent"]
+  raised?: string[]
+}
+
+// What the state file holds, or nothing yet.
+export async function loadKept(path: string): Promise<Required<Kept>> {
   let text: string
   try {
     text = await readFile(path, "utf8")
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { spent: [], raised: [] }
     throw error
   }
-  const { spent } = JSON.parse(text) as { spent: unknown }
-  if (!Array.isArray(spent) || !spent.every((entry) => isInteger(entry?.at, 0) && isInteger(entry?.gas, 0))) {
+  const { spent, raised = [] } = JSON.parse(text) as { spent: unknown; raised?: unknown }
+  if (!Array.isArray(spent) || !spent.every((entry) => isInteger(entry?.at, 0) && isInteger(entry?.gas, 0)) ||
+    !Array.isArray(raised) || !raised.every(isText)) {
     throw new ConfigError(`The budget state ${path} is malformed`)
   }
-  return spent as GasBudget["spent"]
+  return { spent, raised }
 }
 
 // Replaces the state file in one rename, so a crash leaves the old or the
 // new state. The new one is on the disk before that, or a power cut could
 // leave an empty file, with which the relayer does not start again.
-export function saveSpent(path: string, spent: GasBudget["spent"]): void {
+export function saveKept(path: string, kept: Kept): void {
   const file = openSync(`${path}.next`, "w", 0o600)
   try {
-    writeFileSync(file, JSON.stringify({ spent }) + "\n")
+    writeFileSync(file, JSON.stringify(kept) + "\n")
     fsyncSync(file)
   } finally {
     closeSync(file)
@@ -318,7 +327,7 @@ export async function prepare(configPath: string, env: NodeJS.ProcessEnv = proce
     const config = parseConfig(await readFile(configPath, "utf8"))
     const key = await loadKey(config.key, env)
     const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
-    const spent = await loadSpent(config.budget.state)
+    const { spent } = await loadKept(config.budget.state)
     return { config, key, iface, spent }
   } catch (error) {
     if (error instanceof ConfigError) throw error
@@ -494,7 +503,7 @@ async function service(configPath: string): Promise<void> {
     // The budget's state is saved after each round, before the round is
     // reported, so a restart keeps every call that a reported round made.
     log: (round: Round) => {
-      saveSpent(config.budget.state, budget.spent)
+      saveKept(config.budget.state, { spent: budget.spent })
       console.log("SPV_RELAYER_ROUND", JSON.stringify(round))
     },
     alert: async (alert) => {
@@ -510,7 +519,7 @@ async function service(configPath: string): Promise<void> {
     refresh: config.refresh, vault: config.vault.parameters, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
     keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert, standby: config.standby,
   })
-  saveSpent(config.budget.state, budget.spent)
+  saveKept(config.budget.state, { spent: budget.spent })
   client.close()
   if (outbox.pending.length > 0) await deliver()
   console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
