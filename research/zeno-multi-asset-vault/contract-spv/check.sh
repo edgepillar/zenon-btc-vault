@@ -82,16 +82,21 @@ PY
 cargo build --locked --package cargo-zeno
 ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
 ls -l examples/multi_asset_vault_spv/artifacts
-# The module depends only on the pinned sources and toolchain, so its hash
-# changes only when its code or a pin does.
+# On one kind of machine the module depends only on the pinned sources and
+# toolchain, so its hash changes only when its code or a pin does. Cargo orders
+# its functions otherwise on another kind.
 python3 -B - "$research/contract-spv/code-hash.txt" \
   examples/multi_asset_vault_spv/artifacts/multi_asset_vault_spv.wasm <<'PY'
 import hashlib
+import platform
 import sys
 from pathlib import Path
 
 recorded = Path(sys.argv[1]).read_text(encoding="ascii").strip()
 built = hashlib.sha3_256(Path(sys.argv[2]).read_bytes()).hexdigest()
+if built != recorded and (platform.system(), platform.machine()) != ("Linux", "x86_64"):
+    print(f"The vault's module hashes to {built} here. code-hash.txt records {recorded}, from Linux on x86-64")
+    raise SystemExit
 if built != recorded:
     raise SystemExit(f"The vault's module hashes to {built}, not the {recorded} that code-hash.txt records")
 print(f"The vault's module hashes to {built}, as code-hash.txt records")

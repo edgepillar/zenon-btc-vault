@@ -9,6 +9,9 @@ NODE_SHA=1622f4339e3aa6729714234dab002cdc5d946d0c
 # Its sources.txt names the three above.
 DEVNET_SHA=ffe87b4ec856555fd342afb264598480bea71b1b
 
+# macOS comes without this one.
+command -v timeout > /dev/null || timeout() { shift; "$@"; }
+
 # fetch_source <dir> <repository> <commit>
 fetch_source() {
   [[ -d "$1/.git" ]] && [[ "$(git -C "$1" rev-parse HEAD)" == "$3" ]] && return
