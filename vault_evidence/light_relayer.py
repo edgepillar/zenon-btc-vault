@@ -306,8 +306,9 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
     if sent is not None and known.height < sent[0] <= node.height and node.hash(sent[0]) == sent[1]:
         known = Place(sent[1], sent[0], known.work + work(known.height, sent[0]))
     waiting, flying = node.height - known.height, known.height - shown.height
-    # The root moves in an input only once it has its depth in blocks, and then an input takes fewer.
-    most = rules.steps if tip.height - root.height >= rules.depth else rules.most
+    # The root moves in an input only once it has its depth in blocks, and then an input takes fewer. Those that the
+    # client does not show yet count too: while the domain's executor is down, the root may have moved on them long ago.
+    most = rules.steps if max(tip.height, known.height) - root.height >= rules.depth else rules.most
 
     def passes(height):
         """Whether the next input's clock lets the root pass the block."""
