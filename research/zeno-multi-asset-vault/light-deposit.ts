@@ -18,6 +18,7 @@
 //   tsx light-deposit.ts deposit.json
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
+import { readRules } from "./light-rules.js"
 import { ConfigError, isInteger, isText, type CallRecord } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
@@ -51,8 +52,6 @@ interface Step extends LightStep {
 }
 
 const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
-// The regtest fixture's fees, in contract-light-client/src/regtest.rs.
-export const FEES = { ZNN: 100_000_000, QSR: 1_000_000_000 }
 
 function fail(message: string): never {
   throw new ConfigError(`The deposit's configuration ${message}`)
@@ -63,12 +62,8 @@ export function parseDepositConfig(text: string): LightDepositConfig {
   const config = JSON.parse(text) as LightDepositConfig
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkLightOwner(config, fail)
-  const { vault: { codeHash, rules }, deposit } = config
+  const { vault: { codeHash }, deposit } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
-  if (rules !== undefined && !(isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff && isInteger(rules.room, 0) &&
-    isInteger(rules.fee, 0))) {
-    fail("needs the module's CSV delay, from 1 to 65,535 blocks, its room and its fee beside its other rules")
-  }
   if (!isText(config.network)) fail("needs the name of the domain's network")
   if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 1) ||
     !isInteger(deposit.sats, 330)) {
@@ -99,7 +94,8 @@ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 async function main(configPath: string): Promise<void> {
   const { config, key, client } = await open(configPath, parseDepositConfig)
-  const { vault: { contract, codeHash, rules }, deposit } = config
+  const { vault: { contract, codeHash }, deposit } = config
+  const rules = await readRules(config.vault.rules, codeHash)
   const chain = await checkModule(client, config.network, contract, codeHash)
   const token = TOKENS[deposit.asset]
   const asset = settlement.assetIdFromZts(token)
@@ -111,14 +107,14 @@ async function main(configPath: string): Promise<void> {
   const txid = deposit.txid ?? null
   console.log("LIGHT_DEPOSIT_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid }))
   const held = { txid, authorize: deposit.authorize ?? false }
-  const amount = BigInt(deposit.amount) + BigInt(rules?.fee ?? FEES[deposit.asset])
+  const amount = BigInt(deposit.amount) + BigInt(rules.fees[deposit.asset])
   const lacking = async () => short(await client.balance(token), amount, deposit.asset)
   // Why no bitcoin may go out yet, whatever the vault's state says.
   const early = async () => {
     const { closed } = (await client.domain()).domain
     return closed === undefined ? await lacking() : `Settlement takes no deposit: ${closed.reason}`
   }
-  const io = lightIO(client, config, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
+  const io = lightIO(client, config, rules, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
   const last = await follow<LightState, Step>({
     ...io,
     decide: async (state) => {

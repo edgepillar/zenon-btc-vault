@@ -6,19 +6,17 @@
 import { createHash } from "node:crypto"
 import { chainId } from "zeno-client"
 import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
+import type { ModuleRules } from "./light-rules.js"
 import {
-  checkCommon, checkNode, ConfigError, isInteger, retried, type CallRecord, type KeyConfig, type NodeConfig, type Snapshot,
+  checkCommon, checkNode, ConfigError, isInteger, isText, retried, type CallRecord, type KeyConfig, type NodeConfig, type Snapshot,
   type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 
 export interface LightOwnerConfig {
   zenon: ZenonConfig
-  // rules are those of the contract's module that shape the owner's calls, the regtest fixture's by default: how many
-  // final blocks share a kept hash, how deep and for how long a block has to have been, and for a deposit how many blocks
-  // after its funding the owner alone can take the bitcoin back, for how many blocks to come the vault has to have room, and
-  // the fee that it takes, in the asset's smallest unit.
-  vault: { contract: string; interface: string; rules?: LightRules }
+  // The rules are the file that the module's build writes.
+  vault: { contract: string; interface: string; rules: string }
   // The key of the account that the deposit belongs to.
   key: KeyConfig
   // The checkout whose `vault_evidence` decides each step.
@@ -32,14 +30,6 @@ export interface LightOwnerConfig {
   // After how many Momentums without an input nobody seems to keep the client running, 720 by default. Then no bitcoin
   // and no deposit goes out.
   quiet?: number
-}
-
-export interface LightRules {
-  kept: number
-  settled: { depth: number; delay: number }
-  csvDelay?: number
-  room?: number
-  fee?: number
 }
 
 export interface LightStep extends OwnerStep {
@@ -68,10 +58,7 @@ export function recordKey(txid: string, vout = 0): string {
 export function checkLightOwner(config: LightOwnerConfig, fail: (message: string) => never): void {
   checkCommon(config, fail)
   checkNode(config.bitcoin, fail)
-  const { rules } = config.vault
-  if (rules !== undefined && !(isInteger(rules.kept, 1) && isInteger(rules.settled?.depth, 1) && isInteger(rules.settled?.delay, 1))) {
-    fail("needs how many blocks share a kept hash, and the depth and the delay that a block has to have been")
-  }
+  if (!isText(config.vault.rules)) fail("needs the file with the module's rules")
   if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
     fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
@@ -143,11 +130,10 @@ export class OwnCalls {
 // the decision, `input` holds the deposit as the decision takes it, and `key` is the key of the vault's record, once the
 // output is there.
 export function lightIO(
-  client: VaultClient, config: LightOwnerConfig, way: "deposit" | "refund", input: object, key: string | null,
+  client: VaultClient, config: LightOwnerConfig, rules: ModuleRules, way: "deposit" | "refund", input: object, key: string | null,
 ): Pick<OwnerIO<LightState, LightStep>, "read" | "decide" | "lacks" | "wait"> & { own: OwnCalls } {
   // The batch that the last round read, from which its decision reads more.
   let batch: Snapshot | undefined
-  const { rules } = config.vault
   const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
   return {
     own,
@@ -173,7 +159,10 @@ export function lightIO(
       ], JSON.stringify({
         ...input, momentum: Number(state.vault.momentum), values: known, from: config.from ?? 0,
         ...(state.vault.spare === undefined ? {} : { spare: state.vault.spare }),
-        ...(rules === undefined ? {} : { rules }), ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
+        rules: {
+          kept: rules.client.kept, settled: way === "deposit" ? rules.funding : rules.refund, csvDelay: rules.csvDelay, room: rules.room,
+        },
+        ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
       })), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
     },
     wait: waiter(client),

@@ -20,10 +20,10 @@ from collections import deque
 from pathlib import Path
 from random import Random
 
-from tests.light_vault_world import HEAD, INPUT_GAS, Domain, LightVault, Relayer
+from tests.light_vault_world import HEAD, INPUT_GAS, Domain, LightVault, Relayer, followed, mainnet_rules
 from tests.spv_vault_history import Recorded, shown_configuration
 from tests.spv_vault_world import MOMENTUM, RELAYER
-from vault_evidence.light_relayer import LEVEL, Rules
+from vault_evidence.light_relayer import LEVEL
 
 DAY = 86_400 // MOMENTUM
 # For the room, for the blocks above the root, and for the kept hashes of two months. And what holds some 1,200 blocks.
@@ -39,7 +39,7 @@ class Documented(Relayer):
 
     def __init__(self, world, config):
         super().__init__(world, RELAYER, config["intervalMs"] // (1_000 * MOMENTUM), 2,
-                         Rules(**config["vault"]["rules"], margin=config["margin"]))
+                         followed(mainnet_rules(), config["margin"]))
         self.config, self.limit = config, int(config["plasmaLimit"])
         self.seen, self.heard = world.public.tip, []
 
@@ -147,7 +147,7 @@ def main():
         return History(args.program, args.contract, chain, *more)
 
     # The relayer comes when the root is as deep as it has to be.
-    world = world_from(config["vault"]["rules"]["depth"], config)
+    world = world_from(mainnet_rules()["client"]["depth"], config)
     relayer = world.relayer
     assert relayer.limit == INPUT_GAS
     try:

@@ -29,7 +29,7 @@ import sys
 import time
 
 from regtest import BitcoinRPC, RegtestError, require
-from vault_evidence.light_owner import CSV_DELAY, FUNDING, REFUNDED, REGISTERED, Node, Vault, agreed, missing_payment
+from vault_evidence.light_owner import REFUNDED, REGISTERED, Node, Vault, agreed, missing_payment
 from vault_evidence.spv_owner import Wait, hash_of, known
 
 
@@ -108,9 +108,9 @@ def main():
     parser.add_argument("--cookie", type=Path, required=True)
     args = parser.parse_args()
     asked = json.load(sys.stdin)
-    rules = asked.get("rules", {})
-    terms, txid = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY)), hash_of(asked["txid"])[::-1]
-    depth, blocks, age = rules.get("depth", FUNDING.depth), asked["blocks"], asked.get("age", AGE)
+    depth, csv_delay = (asked["rules"][name] for name in ("depth", "csvDelay"))
+    terms, txid = agreed(asked["terms"], csv_delay), hash_of(asked["txid"])[::-1]
+    blocks, age = asked["blocks"], asked.get("age", AGE)
     require(blocks > 0 and depth + blocks < terms.csv_delay, "The CSV delay leaves no time for such a payout")
     require(age > 0, "Expected for how many minutes the node may have seen no block")
     try:

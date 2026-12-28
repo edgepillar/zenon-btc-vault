@@ -92,6 +92,8 @@ PY
 cargo build --locked --package cargo-zeno
 # With this wrapper every machine builds the same module.
 RUSTC_WRAPPER="$here/harness/rustc-any-host.sh" ZENO_EXEC="$work/zeno-exec-today" target/debug/cargo-zeno build
+# What the programs have to know of each module.
+PYTHONPATH="$research/../.." python3 -B -m vault_evidence.light_rules "$contract"
 ls -l "$contract/artifacts"
 ZENO_FRESH="$(fresh_artifacts "$contract/artifacts")"
 export ZENO_FRESH

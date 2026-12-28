@@ -503,7 +503,7 @@ jobs:
       # The page's own commands type-check and test the programs of both vaults and the devnet flows on the way.
       - name: Install the programs and the light vault's relayer as its page says
         shell: bash
-        run: python3 -B tests/install_light_relayer.py
+        run: python3 -B -m tests.install_light_relayer
 
   spv-worlds:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world && inputs.worlds_of == 'spv'

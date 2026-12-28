@@ -11,8 +11,7 @@ import { ConfigError } from "./spv-client.js"
 const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
   vault: {
-    contract: "ab".repeat(32), interface: "btc_vault_light_mainnet.interface.json",
-    rules: { kept: 8, settled: { depth: 144, delay: 2_160 } },
+    contract: "ab".repeat(32), interface: "btc_vault_light_mainnet.interface.json", rules: "btc_vault_light_mainnet.rules.json",
   },
   key: { file: "owner.key.json", passwordFile: "owner.password", index: 0, address: `z1q${"q".repeat(37)}` },
   repository: "/opt/zenon-btc-vault",
@@ -21,7 +20,7 @@ const COMMON = {
 }
 const DEPOSIT: LightDepositConfig = {
   ...COMMON,
-  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008, room: 2_500, fee: 100_000_000 } },
+  vault: { ...COMMON.vault, codeHash: "01".repeat(32) },
   network: "example",
   deposit: {
     asset: "ZNN", amount: 700_000_000, sats: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32),
@@ -35,9 +34,7 @@ const WRONG: object[] = [
   { plasmaLimit: "1999999" }, { plasmaLimit: "2e6" }, { intervalMs: 0 }, { from: -1 }, { from: 0.5 }, { repository: "" },
   { quiet: 0 },
   { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
-  ...[
-    { kept: 0 }, { settled: { depth: 0, delay: 2_160 } }, { settled: { depth: 144, delay: 0 } }, { settled: undefined },
-  ].map((change) => ({ vault: { ...DEPOSIT.vault, rules: { ...DEPOSIT.vault.rules, ...change } } })),
+  { vault: { ...DEPOSIT.vault, rules: undefined } },
 ]
 
 test("both programs take a whole configuration and refuse a wrong one", () => {
@@ -49,9 +46,6 @@ test("both programs take a whole configuration and refuse a wrong one", () => {
     }
     assert.throws(() => parse("null"), ConfigError)
   }
-  // The regtest fixture's rules need no mention.
-  const { rules: _, ...vault } = DEPOSIT.vault
-  assert.equal(parseDepositConfig(JSON.stringify({ ...DEPOSIT, vault })).vault.rules, undefined)
 })
 
 test("no bitcoin goes out before the account holds the deposit and its fee", () => {
@@ -66,10 +60,9 @@ test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const [, , , deposit, refund, release, status] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
-  const { csvDelay, room, fee } = parseDepositConfig(deposit ?? "").vault.rules ?? {}
-  assert.deepEqual([csvDelay, room, fee], [1_008, 2_500, 100_000_000])
+  assert.equal(parseDepositConfig(deposit ?? "").deposit.sats, 1_250_000)
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
-  assert.equal(parseReleaseConfig(release ?? "").vault.rules?.csvDelay, 1_008)
+  assert.equal(parseReleaseConfig(release ?? "").blocks, 144)
   assert.equal(parseStatusConfig(status ?? "").limits.silent, 360)
 })
 
@@ -79,9 +72,6 @@ test("a deposit names its module, network and terms", () => {
   assert.deepEqual(parseDepositConfig(JSON.stringify(paid)), paid)
   for (const change of [
     { vault: { ...vault, codeHash: "01" } }, { network: "" },
-    // Without the module's CSV delay the bitcoin would go into an output that the vault does not take.
-    ...[undefined, 0, 65_536].map((csvDelay) => ({ vault: { ...vault, rules: { ...vault.rules, csvDelay } } })),
-    ...[{ room: undefined }, { fee: -1 }].map((part) => ({ vault: { ...vault, rules: { ...vault.rules, ...part } } })),
     ...[
       { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { sats: undefined }, { recipient: "42" }, { refundKey: deposit.cooperativeKey },
       { txid: "cc" }, { authorize: "yes" },
@@ -93,17 +83,16 @@ test("a deposit names its module, network and terms", () => {
 
 test("a release names what the parties have agreed on, and needs no key", () => {
   const { key: _, vault, ...rest } = DEPOSIT
-  const { contract, codeHash } = vault
   const config: LightReleaseConfig = {
     zenon: rest.zenon, network: rest.network, repository: rest.repository, bitcoin: rest.bitcoin, from: 979_000, intervalMs: 60_000,
-    vault: { contract, codeHash, interface: vault.interface, rules: { depth: 144, csvDelay: 1_008 } },
+    vault,
     deposit: { ...DEPOSIT.deposit, owner: COMMON.key.address, txid: "cc".repeat(32) }, blocks: 144,
   }
   assert.deepEqual(parseReleaseConfig(JSON.stringify(config)), config)
   for (const change of [
     { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { age: 0 },
     { from: -1 }, { intervalMs: 0 },
-    ...[{ codeHash: "01" }, { rules: { depth: 0, csvDelay: 1_008 } }, { rules: { depth: 144, csvDelay: 65_536 } }]
+    ...[{ codeHash: "01" }, { rules: { depth: 144, csvDelay: 1_008 } }]
       .map((part) => ({ vault: { ...config.vault, ...part } })),
     ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { recipient: "42" }, { txid: undefined }]
       .map((part) => ({ deposit: { ...config.deposit, ...part } })),

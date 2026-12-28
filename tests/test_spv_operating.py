@@ -10,7 +10,7 @@ import subprocess
 import unittest
 
 from tests import signet_light_vault
-from vault_evidence import spv_alert
+from vault_evidence import light_rules, spv_alert
 
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
@@ -23,15 +23,18 @@ CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
                      "spv-refund.ts", "light-relayer-service.ts", "light-owner.ts", "light-deposit.ts",
                      "light-refund.ts", "light-release.ts", "light-status.ts", "light-deploy.ts")}
+# The rules that the build of the light vault writes for its programs, for mainnet and for Signet.
+RULES, SIGNET_RULES = (light_rules.read((VAULT / f"contract-light-client/src/{name}.rs").read_text(encoding="utf-8"))
+                       for name in ("mainnet", "signet"))
 # Each configuration, its program with the function that checks it, its interface, and that of the vault's parameters.
 SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("parameters", "VaultParameters")),
          (DEPOSIT, "spv-deposit", "parseConfig", "DepositConfig", ("parameters", "DepositParameters")),
          (REFUND, "spv-refund", "parseConfig", "RefundConfig", ("parameters", "RefundParameters")),
          (LIGHT_DEPLOY, "light-deploy", "parseDeployConfig", "LightDeployConfig", None),
-         (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", ("rules", "ClientRules")),
-         (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", ("rules", "LightRules")),
-         (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")),
-         (LIGHT_RELEASE, "light-release", "parseReleaseConfig", "LightReleaseConfig", ("rules", "ReleaseRules")),
+         (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", None),
+         (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", None),
+         (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", None),
+         (LIGHT_RELEASE, "light-release", "parseReleaseConfig", "LightReleaseConfig", None),
          (LIGHT_STATUS, "light-status", "parseStatusConfig", "LightStatusConfig", None))
 
 
@@ -41,12 +44,6 @@ def fields(interface):
         rf"^export interface {interface}(?: extends (\w+))? \{{\n(.*?)^\}}", source, re.M | re.S)]
     own = {name: optional == "?" for name, optional in re.findall(r"^  (\w+)(\??): ", body, re.M)}
     return {**(fields(base) if base else {}), **own}
-
-
-def numbers(source, *names):
-    """The module's constants of these names."""
-    found = (re.search(rf"^pub const {name}: u\d+ = ([\d_]+);$", source, re.M)[1] for name in names)
-    return [int(number.replace("_", "")) for number in found]
 
 
 class OperatingTests(unittest.TestCase):
@@ -85,7 +82,7 @@ class OperatingTests(unittest.TestCase):
         rows = re.findall(r"^\| (`.*?`) \|", LIGHT_PAGE.split("| Finding |")[1].split("\n\n")[0], re.M)
         self.assertEqual(sorted(key for row in rows for key in re.findall(r"`(\w+)`", row)), sorted(found))
         # A watcher is no stricter than the relayer, whose clock stands after its patience.
-        self.assertEqual(LIGHT_STATUS["limits"]["silent"], LIGHT_RELAYER["vault"]["rules"]["patience"])
+        self.assertEqual(LIGHT_STATUS["limits"]["silent"], RULES["client"]["patience"])
         self.assertEqual(LIGHT_STATUS["limits"]["storage"], LIGHT_RELAYER["storageAlert"])
 
     def test_the_configurations_have_the_programs_fields(self):
@@ -124,6 +121,10 @@ class OperatingTests(unittest.TestCase):
             self.assertEqual(config["alert"][-1], f"/etc/spv-relayer/{name}/webhook.json")
             self.assertRegex(config["vault"]["interface"], rf"^{work}/\w+\.interface\.json$")
             self.assertTrue(all(node["cookie"].startswith("/") for node in config["bitcoin"]))
+        # The build writes both under the module's name.
+        for config in (LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE):
+            self.assertEqual(config["vault"]["interface"], LIGHT_RELAYER["vault"]["interface"])
+            self.assertEqual(config["vault"]["rules"], config["vault"]["interface"].replace(".interface.", ".rules."))
         self.assertIn(f"\nLoadCredentialEncrypted={LIGHT_WEBHOOK['tokenCredential']}:/etc/spv-relayer/", template)
         self.assertEqual(spv_alert.load_config(json.dumps(LIGHT_WEBHOOK)), LIGHT_WEBHOOK)
 
@@ -140,43 +141,16 @@ class OperatingTests(unittest.TestCase):
         self.assertNotIn(None, found[len(SHOWN):])
 
     def test_the_light_vaults_page_has_the_rules_of_its_module(self):
-        source = (VAULT / "contract-light-client/src/mainnet.rs").read_text(encoding="utf-8")
-        rules, funding = (
-            {name: int(value.replace("_", "")) for name, value in re.findall(r"^    (\w+): ([\d_]+),$", body, re.M)}
-            for body in re.findall(r"^pub const (?:RULES|FUNDING): \w+ = \w+ \{\n(.*?)^\};", source, re.M | re.S))
-        self.assertIn("pub const REFUND: Settled = FUNDING;", source)
-        csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
-        self.assertEqual(LIGHT_RELAYER["vault"]["rules"],
-                         {**{name: rules[name] for name in ("depth", "delay", "patience", "steps")}, "room": room})
-        settled = {"kept": rules["kept"], "settled": funding}
-        self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"],
-                         {**settled, "csvDelay": csv_delay, "room": room, "fee": fee})
-        self.assertEqual(LIGHT_STATUS["limits"]["room"], room)
-        self.assertEqual(LIGHT_REFUND["vault"]["rules"], settled)
-        self.assertEqual(LIGHT_RELEASE["vault"]["rules"], {"depth": funding["depth"], "csvDelay": csv_delay})
+        self.assertEqual(LIGHT_STATUS["limits"]["room"], RULES["room"])
+        self.assertLess(LIGHT_RELAYER["margin"], RULES["client"]["patience"])
+        self.assertEqual(set(re.findall(r"--csv-delay (\S+)", LIGHT_PAGE)), {str(RULES["csvDelay"])})
+        self.assertLess(LIGHT_RELEASE["blocks"] + RULES["funding"]["depth"], RULES["csvDelay"])
         # The one who releases the bitcoin has agreed on what the depositor names.
         self.assertEqual({**LIGHT_DEPOSIT["deposit"], "owner": LIGHT_DEPOSIT["key"]["address"],
                           "txid": LIGHT_REFUND["deposit"]["txid"]}, LIGHT_RELEASE["deposit"])
 
     def test_the_signet_run_has_the_rules_of_its_module(self):
-        source = (VAULT / "contract-light-client/src/signet.rs").read_text(encoding="utf-8")
-        rules, funding, refund = (
-            {name: int(value) for name, value in re.findall(r"^    (\w+): (\d+),$", body, re.M)}
-            for body in re.findall(r"^pub const (?:RULES|FUNDING|REFUND): \w+ = \w+ \{\n(.*?)^\};", source,
-                                   re.M | re.S))
-        csv_delay, room, fee = numbers(source, "CSV_DELAY", "ROOM", "FEE_ZNN")
-        shown = lambda fields: ", ".join(f"{name}: {value}" for name, value in fields.items())  # noqa: E731
-        run = (VAULT / "light-signet.ts").read_text(encoding="utf-8")
-        relayer = {**{name: rules[name] for name in ("depth", "delay", "patience", "steps")}, "room": room}
-        for line in (
-                f"relayer: {{ {shown(relayer)} }},",
-                f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay}, room: {room}, "
-                f"fee: {fee:_} }},",
-                f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},",
-                f"release: {{ depth: {funding['depth']}, csvDelay: {csv_delay} }},"):
-            self.assertIn(line, run)
-        self.assertIn(f"export const KEPT = {rules['kept']}\n", (VAULT / "light-flow.ts").read_text(encoding="utf-8"))
-        self.assertEqual(csv_delay, signet_light_vault.CSV_DELAY)
+        self.assertEqual(SIGNET_RULES["csvDelay"], signet_light_vault.CSV_DELAY)
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
         for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):

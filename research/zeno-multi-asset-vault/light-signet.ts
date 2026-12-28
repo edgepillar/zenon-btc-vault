@@ -3,7 +3,7 @@
 // there. The module has the rules of contract-light-client/src/signet.rs, with a root that tests.signet_light_vault has
 // just pinned.
 //
-// The relayer runs with the configuration that the contract's page shows for mainnet, but for the module's rules. The
+// The relayer runs with the configuration that the contract's page shows for mainnet, but for the limits below. The
 // depositor's program says what to pay, tests.signet_light_vault pays it with the pilot's coins, and the program
 // registers the deposit and takes the one authorization. With LIGHT_SIGNET_WAY=payout light-release.ts, the program of
 // whoever holds the cooperative key, then says that the payout may go out, and that key sends it. Otherwise no payout
@@ -19,7 +19,7 @@ import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { flow, type Ctx } from "./lib.js"
 import { waitFor } from "../src/devnet.js"
-import { KEPT, bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, watchBlocks } from "./light-flow.js"
+import { bitcoinRpc, bitcoinVersion, openVault, python, saveReceipt, watchBlocks } from "./light-flow.js"
 import type { NodeConfig } from "./spv-client.js"
 
 const [artifact, work, repo, ...places] = process.argv.slice(2)
@@ -29,12 +29,6 @@ const { LANE_A_SIGNET_FUNDING: funding, ...environment } = process.env
 delete process.env.LANE_A_SIGNET_FUNDING
 const pays = process.env.LIGHT_SIGNET_WAY === "payout"
 
-const RULES = {
-  relayer: { depth: 9, delay: 180, patience: 120, steps: 4, room: 200 },
-  deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 12, room: 200, fee: 100_000_000 },
-  refund: { kept: KEPT, settled: { depth: 4, delay: 60 } },
-  release: { depth: 2, csvDelay: 12 },
-}
 // How many blocks the payout has to have for itself.
 const PAYOUT_BLOCKS = 3
 // Sats for a virtual byte, more than for the payment, since the payout has to confirm before a refund could.
@@ -51,10 +45,10 @@ async function lightSignet(ctx: Ctx) {
   assert.ok(node !== undefined && funding, "Expected a Signet node and the key of the pilot's coins")
   const from = await bitcoinRpc<number>(node, "getblockcount")
   const vault = await openVault(ctx, {
-    artifact, work, repo, storage: STORAGE, rules: RULES, relayer: { ...RELAYER, bitcoin: nodes },
+    artifact, work, repo, storage: STORAGE, relayer: { ...RELAYER, bitcoin: nodes },
     owner: { intervalMs: 30_000, from, bitcoin: node },
   })
-  const { contract, peek, roomFor, relayer, runDeposit, runRelease, paidBack } = vault
+  const { contract, peek, roomFor, relayer, rules, runDeposit, runRelease, paidBack } = vault
   const bitcoin = async <T>(command: string, ...args: string[]) => await python<T>(repo, [
     "tests.signet_light_vault", command, "--rpc-port", String(node.rpcPort), "--cookie", node.cookie, "--contract", contract, ...args,
   ], { ...environment, LANE_A_SIGNET_FUNDING: funding })
@@ -75,7 +69,7 @@ async function lightSignet(ctx: Ctx) {
     await waitFor("the client to be level with the node", 60 * 60_000, async () =>
       (await peek())?.tip === await bitcoinRpc<number>(node, "getblockcount") ? true : undefined)
 
-    await roomFor(RULES.deposit.room)
+    await roomFor(rules.room)
 
     const terms = await bitcoin<Terms>("terms")
     const deposit = { asset: "ZNN", amount: DEPOSIT, ...terms } as const

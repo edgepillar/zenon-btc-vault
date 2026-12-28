@@ -15,20 +15,15 @@
 import { Address, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkModule, recordKey } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
+import { readRules } from "./light-rules.js"
 import {
   checkNode, checkPlace, ConfigError, isInteger, isText, retried, VaultClient, type NodeConfig, type PlaceConfig,
 } from "./spv-client.js"
 import { follow, isHash, prepare, runProgram, waiter, type OwnerStep } from "./spv-owner.js"
 
-// The depth of the module's FUNDING, and its CSV_DELAY.
-export interface ReleaseRules {
-  depth: number
-  csvDelay: number
-}
-
 export interface LightReleaseConfig extends PlaceConfig {
-  // codeHash is the hash of the module that the holder has reviewed. Its rules are the regtest fixture's by default.
-  vault: { contract: string; interface: string; codeHash: string; rules?: ReleaseRules }
+  // codeHash is the hash of the module that the holder has reviewed, and its rules are the file that the build writes.
+  vault: { contract: string; interface: string; codeHash: string; rules: string }
   // The name of the domain's network, from which its chain ID follows.
   network: string
   // The holder's own node.
@@ -82,9 +77,7 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
   checkNode(config.bitcoin, fail)
   const { vault: { codeHash, rules }, deposit, blocks, age } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
-  if (rules !== undefined && !(isInteger(rules.depth, 1) && isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff)) {
-    fail("needs the depth of a payment and the CSV delay as the module has them")
-  }
+  if (!isText(rules)) fail("needs the file with the module's rules")
   if (!isText(config.network)) fail("needs the name of the domain's network")
   if (!deposit || !/^z1[0-9a-z]{38}$/.test(deposit.owner) || !Object.hasOwn(TOKENS, deposit.asset) ||
     !isInteger(deposit.amount, 1) || !isInteger(deposit.sats, 330)) {
@@ -102,7 +95,8 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
 
 async function main(configPath: string): Promise<void> {
   const { config, iface } = await prepare(configPath, parseReleaseConfig)
-  const { zenon, vault: { contract, codeHash, rules }, deposit, bitcoin: { rpcPort, cookie } } = config
+  const { zenon, vault: { contract, codeHash }, deposit, bitcoin: { rpcPort, cookie } } = config
+  const { funding, csvDelay } = await readRules(config.vault.rules, codeHash)
   const client = await VaultClient.connect({ zenon, contract, iface })
   const chain = await checkModule(client, config.network, contract, codeHash)
   const { txid, asset, amount, sats, recipient, refundKey, cooperativeKey } = deposit
@@ -123,7 +117,7 @@ async function main(configPath: string): Promise<void> {
     decide: async ({ deposit: { record } }) => await python<Step>(config.repository, [
       "vault_evidence.light_release", "--rpc-port", String(rpcPort), "--cookie", cookie,
     ], JSON.stringify({
-      record, terms, txid, blocks: config.blocks, from: config.from ?? 0, ...(rules === undefined ? {} : { rules }),
+      record, terms, txid, blocks: config.blocks, from: config.from ?? 0, rules: { depth: funding.depth, csvDelay },
       ...(config.age === undefined ? {} : { age: config.age }),
     })),
     // It calls nothing.

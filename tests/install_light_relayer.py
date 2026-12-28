@@ -8,14 +8,15 @@ failure unit tells the operator's webhook.
 
 A run on the devnet lets the same commands install its relayer, step by step, with light-service.ts:
 
-    python3 -m tests.install_light_relayer key DEVNET INTERFACE
+    python3 -m tests.install_light_relayer key DEVNET MODULE
     python3 -m tests.install_light_relayer units
     python3 -m tests.install_light_relayer start
 
-Before the first one DEVNET holds the programs, and INTERFACE is the module's. Before the second one relayer.json and
-webhook.json are in the home directory. This one builds the module for mainnet in ~/vault-build, with a root from the
-Bitcoin node at PORT, and prints what the commands print while they run. Then it builds the module again in ~/again as
-somebody else would, with that root's height and the node at OTHER_PORT, and compares the two:
+Before the first one DEVNET holds the programs, and MODULE is the module's file without its ending, beside which its
+interface and its rules lie. Before the second one relayer.json and webhook.json are in the home directory. This one
+builds the module for mainnet in ~/vault-build, with a root from the Bitcoin node at PORT, and prints what the commands
+print while they run. Then it builds the module again in ~/again as somebody else would, with that root's height and the
+node at OTHER_PORT, and compares the two:
 
     python3 -m tests.install_light_relayer build PORT COOKIE OTHER_PORT OTHER_COOKIE
 """
@@ -31,13 +32,18 @@ import sys
 import threading
 import time
 
+from vault_evidence import light_rules
+
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "research/zeno-multi-asset-vault/contract-light-client/README.md").read_text(encoding="utf-8")
 UNIT = "spv-relayer@light.service"
 TOKEN = os.environ.get("ALERT_TOKEN", "token-of-this-run")
 CLONE = "sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault\n"
+# What the build leaves beside a module, for one that nobody has built.
 INTERFACE = {"interface_version": 1, "encoding": "zeno-v1", "code_hash": "00" * 32, "methods": [], "events": [],
              "errors": [], "storage": [], "on_deposit": None}
+RULES = {"codeHash": "00" * 32, **light_rules.read(
+    (ROOT / "research/zeno-multi-asset-vault/contract-light-client/src/mainnet.rs").read_text(encoding="utf-8"))}
 
 
 def shown(heading, language):
@@ -112,6 +118,12 @@ def check_out():
     run(f"[[ -e /opt/zenon-btc-vault ]] || sudo cp -R '{ROOT}' /opt/zenon-btc-vault")
 
 
+def install_module(built):
+    """Puts what the programs need of a module where the relayer's configuration has it."""
+    vault = RELAYER["vault"]
+    run("\n".join(f"sudo install -m 0644 '{built}.{part}.json' {vault[part]}" for part in ("interface", "rules")))
+
+
 def with_root(height):
     """The commands with which somebody builds the module again, in a directory of their own."""
     asked, = re.findall(r"^python3 .*\n", BUILD, re.M)
@@ -137,13 +149,13 @@ def build(port, cookie, other_port, other_cookie):
 def step(name, *places):
     """One of the steps for a run on the devnet."""
     if name == "key":
-        devnet, interface = places
+        devnet, module = places
         prepare()
         check_out()
         # A devnet that runs keeps more there than the programs need.
         run(f"sudo install -d /opt/spv-relayer\n"
-            f"sudo cp -R '{devnet}'/{{package.json,node_modules,flows,src}} /opt/spv-relayer/\n"
-            f"sudo install -m 0644 '{interface}' {RELAYER['vault']['interface']}")
+            f"sudo cp -R '{devnet}'/{{package.json,node_modules,flows,src}} /opt/spv-relayer/")
+        install_module(module)
         return {"address": address_of(run(SERVICE_KEY)), "relayer": RELAYER, "hook": HOOK}
     printed = run({"units": UNITS, "start": START}[name])
     assert name == "start" or "\nLIGHT_RELAYER_CHECKED {" in f"\n{printed}"
@@ -168,9 +180,9 @@ def main():
     home = Path.home()
     (home / "relayer.json").write_text(json.dumps(relayer))
     (home / "webhook.json").write_text(json.dumps(hook))
-    # The configuration names the module's interface.
-    (home / "interface.json").write_text(json.dumps(INTERFACE))
-    run(f"sudo install -m 0644 '{home}/interface.json' {relayer['vault']['interface']}")
+    for part, content in (("interface", INTERFACE), ("rules", RULES)):
+        (home / f"module.{part}.json").write_text(json.dumps(content))
+    install_module(home / "module")
     checked = {"caller": address, "contract": relayer["vault"]["contract"], "spent": 0}
     assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(UNITS)
 

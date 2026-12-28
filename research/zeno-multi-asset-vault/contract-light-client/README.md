@@ -296,12 +296,15 @@ it builds a module with the same hash. To change to it, remove
 `/opt/zenon-btc-vault` and `/opt/spv-relayer`, install both again and restart
 the relayer, whose key, configuration and budget lie elsewhere.
 
-The configurations name the module's interface, and the one for a deployment the
-module too. Both come from [the build](#building-the-module):
+The configurations name the module's interface and its rules: the depths, the
+delays, the room and the fees that [`mainnet.rs`](src/mainnet.rs) gives it. The
+configuration for a deployment names the module too. All of them come from [the
+build](#building-the-module):
 
 ```sh
 cd "$HOME/vault-build/sdk/examples/btc_vault_light/artifacts"
-sudo install -m 0644 btc_vault_light_mainnet.wasm btc_vault_light_mainnet.interface.json /opt/spv-relayer/
+sudo install -m 0644 btc_vault_light_mainnet.wasm btc_vault_light_mainnet.interface.json \
+  btc_vault_light_mainnet.rules.json /opt/spv-relayer/
 ```
 
 A program that calls the vault has an account of its own.
@@ -396,7 +399,7 @@ mainnet's rules a configuration looks like this:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
-    "rules": { "depth": 576, "delay": 2160, "patience": 360, "steps": 4, "room": 2500 }
+    "rules": "/opt/spv-relayer/btc_vault_light_mainnet.rules.json"
   },
   "key": {
     "file": "/etc/spv-relayer/light/key.json", "passwordCredential": "relayer-password", "index": 0,
@@ -524,8 +527,8 @@ An alert is posted once when it begins and once when it ends.
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
-| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
+| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. With `fetch failed` the domain's gateway does not answer, and without another one or an executor of its own the relayer sees nothing and sends nothing. If the Zenon node has seen no Momentum for minutes, see whether it has peers. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
@@ -554,12 +557,10 @@ wallet has to pay, once the client follows the node's chain, somebody keeps it
 running, the vault has storage for a deposit, Settlement takes one, and the
 owner's account holds it with the fee. With the payment's `txid` in the
 configuration it waits until the client has settled the payment's block, and
-then registers the deposit. `rules.settled` is the module's `FUNDING`,
-`csvDelay` its `CSV_DELAY`, `room` its `ROOM`, and `fee` what it takes for a
-deposit in this asset. With another delay the vault does not take the deposit,
-and the bitcoin comes back only after the delay that the owner has named.
+then registers the deposit. `rules` is the file that the build writes beside the
+module, with the module's hash. The program ends if that is not `codeHash`.
 `amount` is the deposit in the asset's smallest unit, which comes back in full,
-and `sats` the bitcoin. The program attaches the fee to the deposit.
+and `sats` the bitcoin. The program attaches the module's fee to the deposit.
 
 The bitcoin can be paid out to a Taproot address only, one that starts with
 `bc1p`. `recipient` is that address as the `witness_program` that
@@ -573,7 +574,7 @@ The other two keys come from [the wallets](#sharing-the-releases-key):
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
     "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
-    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 }, "csvDelay": 1008, "room": 2500, "fee": 100000000 }
+    "rules": "/opt/spv-relayer/btc_vault_light_mainnet.rules.json"
   },
   "network": "example",
   "key": {
@@ -598,8 +599,8 @@ refund's block, sends a long coinbase ahead in pieces, and gets the deposit
 back. Once the vault has paid, the domain's executor sends the deposit on to the
 owner's account after the domain's withdrawal delay, and the owner receives it
 there with `vault-receive.ts` or any wallet. A deposit that the vault refuses
-comes back in the same way. `rules.settled` is the module's `REFUND`, `txid` the
-payment, and `refunds` every refund of it that the owner has signed:
+comes back in the same way. `txid` is the payment, and `refunds` every refund of
+it that the owner has signed:
 
 ```json
 {
@@ -607,7 +608,7 @@ payment, and `refunds` every refund of it that the owner has signed:
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
-    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+    "rules": "/opt/spv-relayer/btc_vault_light_mainnet.rules.json"
   },
   "key": {
     "file": "/home/owner/owner.key.json", "passwordFile": "/home/owner/owner.password", "index": 0,
@@ -668,7 +669,7 @@ and needs none:
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
     "interface": "/opt/spv-relayer/btc_vault_light_mainnet.interface.json",
-    "rules": { "depth": 144, "csvDelay": 1008 }
+    "rules": "/opt/spv-relayer/btc_vault_light_mainnet.rules.json"
   },
   "network": "example",
   "repository": "/opt/zenon-btc-vault",
@@ -726,10 +727,10 @@ between the two rounds of a signature.
    wallet join 0 --csv-delay 1008 --refund "$refund" "$release1" "$release2"
    ```
 
-   All of them have to see the same `address`, `cooperativeKey` and `refundKey`
-   before anybody pays. The two keys go into the configurations above. The
-   wallet needs a new backup now. Keep this command too: with an older backup,
-   call it again before anything else.
+   The delay is `csvDelay` in the module's rules. All of them have to see the
+   same `address`, `cooperativeKey` and `refundKey` before anybody pays. The two
+   keys go into the configurations above. The wallet needs a new backup now. Keep
+   this command too: with an older backup, call it again before anything else.
 3. The depositor keeps the payment that `light-deposit.ts` prints after
    `LIGHT_DEPOSIT_PAYMENT` in a file and pays it with
    `wallet pay payment.json --feerate 5`. With a higher rate the same command

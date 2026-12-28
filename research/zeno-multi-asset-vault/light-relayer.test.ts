@@ -331,16 +331,14 @@ test("the service takes the configuration that its page shows, and refuses a wro
   const [, , shown] = page.split("```json\n").map((block) => block.split("```")[0])
   assert.ok(shown !== undefined)
   const config = parseLightConfig(shown)
-  assert.deepEqual([config.vault.rules?.steps, config.vault.rules?.room, config.margin], [4, 2_500, 30])
+  assert.deepEqual([config.vault.rules, config.margin], ["/opt/spv-relayer/btc_vault_light_mainnet.rules.json", 30])
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
-    { margin: 360 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
+    { margin: -1 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
     { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
     { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { ageAlert: 0 }, { storageAlert: 0 },
-    { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 9, room: 2_500 } } },
-    { vault: { ...config.vault, rules: { depth: 576, delay: 360, patience: 360, steps: 4, room: 2_500 } } },
-    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 4, room: 2_500 } } },
-    { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 4 } } },
+    { vault: { ...config.vault, rules: undefined } },
+    { vault: { ...config.vault, rules: { depth: 576, delay: 2_160, patience: 360, steps: 4, room: 2_500 } } },
   ]
   for (const change of wrong) {
     assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
