@@ -14,9 +14,10 @@ A run on the devnet lets the same commands install its relayer, step by step, wi
 
 Before the first one DEVNET holds the programs, and INTERFACE is the module's. Before the second one relayer.json and
 webhook.json are in the home directory. This one builds the module for mainnet in ~/vault-build, with a root from the
-Bitcoin node at PORT, and prints what the commands print while they run:
+Bitcoin node at PORT, and prints what the commands print while they run. Then it builds the module again in ~/again as
+somebody else would, with that root's height and the node at OTHER_PORT, and compares the two:
 
-    python3 -m tests.install_light_relayer build PORT COOKIE
+    python3 -m tests.install_light_relayer build PORT COOKIE OTHER_PORT OTHER_COOKIE
 """
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -45,7 +46,7 @@ def shown(heading, language):
     return re.findall(rf"```{language}\n(.*?)```", section, re.S)
 
 
-BUILD, = shown("Building the module", "sh")
+BUILD, AGAIN = shown("Building the module", "sh")
 SERVICE_KEY, UNITS, START = shown("As a service", "sh")
 RELAYER, HOOK = (json.loads(shown(heading, "json")[0]) for heading in ("Running a relayer", "As a service"))
 
@@ -111,11 +112,26 @@ def check_out():
     run(f"[[ -e /opt/zenon-btc-vault ]] || sudo cp -R '{ROOT}' /opt/zenon-btc-vault")
 
 
-def build(port, cookie):
-    node = " 8332 /var/lib/bitcoind/.cookie "
-    assert BUILD.count(node) == 1
+def with_root(height):
+    """The commands with which somebody builds the module again, in a directory of their own."""
+    asked, = re.findall(r"^python3 .*\n", BUILD, re.M)
+    assert AGAIN.count(" 981360 ") == 1
+    return BUILD.replace(asked, AGAIN.replace(" 981360 ", f" {height} ")).replace("$HOME/", "$HOME/again/")
+
+
+def build(port, cookie, other_port, other_cookie):
+    def run_with(commands, port, cookie):
+        node = " 8332 /var/lib/bitcoind/.cookie "
+        assert commands.count(node) == 1
+        subprocess.run(["bash", "-euxo", "pipefail", "-c", commands.replace(node, f" {port} '{cookie}' ")], check=True)
+
+    home = Path.home()
     check_out()
-    subprocess.run(["bash", "-euxo", "pipefail", "-c", BUILD.replace(node, f" {port} '{cookie}' ")], check=True)
+    run_with(BUILD, port, cookie)
+    (home / "again").mkdir()
+    run_with(with_root(json.loads((home / "root.json").read_text())["root"]), other_port, other_cookie)
+    module = "vault-build/sdk/examples/btc_vault_light/artifacts/btc_vault_light_mainnet.wasm"
+    assert (home / module).read_bytes() == (home / "again" / module).read_bytes(), "Two builds from one root differ"
 
 
 def step(name, *places):

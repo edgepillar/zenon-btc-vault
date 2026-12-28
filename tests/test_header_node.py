@@ -17,9 +17,9 @@ from vault_evidence.spv_evidence import hash256
 GENESIS = hash256(FIRST[0])
 
 
-def header(made):
-    """A header that says when it was made and nothing else."""
-    return bytes(68) + made.to_bytes(4, "little") + bytes(8)
+def header(made, number=0):
+    """A header that says when it was made and has a number, and nothing else."""
+    return bytes(68) + made.to_bytes(4, "little") + bytes(4) + number.to_bytes(4, "little")
 
 
 class HeaderTests(unittest.TestCase):
@@ -68,7 +68,7 @@ class HeaderTests(unittest.TestCase):
             self.assertLessEqual(root - ABOVE_FIRST, root - root % 2_016)
         tip = 2_016 * 471 + 1_990
         calls = {"getblockcount": lambda: tip, "getblockhash": lambda height: f"{height:064x}",
-                 "getblockheader": lambda block, _: header(1_800_000_000).hex()}
+                 "getblockheader": lambda block, _: header(1_800_000_000, int(block, 16)).hex()}
         rpc = SimpleNamespace(call=lambda method, *params: calls[method](*params))
         with TemporaryDirectory() as directory:
             file = Path(directory, "headers.bin")
@@ -81,6 +81,16 @@ class HeaderTests(unittest.TestCase):
                 found = pick(rpc, file)
             self.assertEqual((found["root"], found["first"]), (tip - DEEP, tip - DEEP - ABOVE_FIRST))
             self.assertEqual(len(file.read_bytes()), 80 * (DEEP + ABOVE_FIRST + 1))
+            # Somebody else gets the same headers for that root later, but not for one that no deployment would have.
+            kept, tip = file.read_bytes(), tip + 5_000
+            with mock.patch("time.time", lambda: 1_800_000_000):
+                self.assertEqual(pick(rpc, file, found["root"]), {**found, "tip": tip})
+                self.assertEqual(file.read_bytes(), kept)
+                self.assertEqual(pick(rpc, file, tip - DEEP)["root"], tip - DEEP)
+                for root, reason in ((tip - DEEP + 1, "lies 589 blocks below the node's tip, and a root at least 590"),
+                                     (2_016 * 472 + ABOVE_FIRST + 1, "too late in its difficulty period")):
+                    with self.assertRaisesRegex(RegtestError, f"Block {root} .*{reason}"):
+                        pick(rpc, file, root)
 
     def test_it_asks_one_node_after_another(self):
         waits, dialed = [], []

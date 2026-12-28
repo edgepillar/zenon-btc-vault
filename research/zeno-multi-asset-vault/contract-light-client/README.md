@@ -203,10 +203,12 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    as a root that settles sooner than a refund. `ROOM` says for how many blocks
    to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a deposit pays
    for its storage. Set them at least at what 260 bytes of quota cost.
-2. Pin a recent block as the client's root. The module trusts it without a
-   proof, so take one that is at least a day old, from a node that you trust.
+2. Pin a block four days below the tip as the client's root, where the rules
+   keep it later too. The module trusts it without a proof, so take it from a
+   node that you trust. The commands below pick one.
 3. [Build the module](#building-the-module) with that root, which also runs its
-   tests. Let somebody else do the same and compare the hashes.
+   tests. Let somebody else build it with the same root, from a node of their
+   own, and compare the hashes.
 4. Rehearse it. With `network` set to `mainnet` the [devnet
    workflow](../../../.github/workflows/light-devnet.yml) picks a root four days
    below the tip, builds the module with the commands below and deploys it on an
@@ -218,8 +220,8 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
-   repository, `headers.bin` and `root.json`. Then anybody can build the module
-   again and compare, and knows which programs fit it.
+   repository and the root's height. Then anybody can [build the module
+   again](#building-the-module) and compare, and knows which programs fit it.
 6. The same program buys storage quota for it: 650 KB for the room, up to 180 KB
    for the blocks above the root, some 630 KB for each year of kept hashes, and
    260 bytes for each deposit. With less than the first two the client may stand
@@ -253,14 +255,21 @@ bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$HOME/vault
 cat "$HOME/vault-build/sdk/examples/btc_vault_light/artifacts/btc_vault_light_mainnet.hashes.json"
 ```
 
-`code_hash` in the last file is the module's hash. Somebody else gets the same
-one from `headers.bin` and `root.json` with the last two commands, on Linux or
-macOS and on any processor. By itself Cargo gives each kind of machine another
-order of the module's functions, so `check.sh` calls rustc through a
+`code_hash` in the last file is the module's hash, and `root` in `root.json` the
+root's height. Before others trust a vault they build its module again, from the
+same commit and with a node of their own. They put the root's height, here
+981360, at the end of the third command, and run the others as they are:
+
+```sh
+python3 -B -m tests.header_node root 8332 /var/lib/bitcoind/.cookie "$HOME/headers.bin" 981360 | tee "$HOME/root.json"
+```
+
+They get the same hash only if the root is a block of the chain that their node
+follows, and if nobody has changed the contract. The machine makes no
+difference. By itself Cargo gives each kind another order of the module's
+functions, so `check.sh` calls rustc through a
 [wrapper](harness/rustc-any-host.sh). CI builds the module on three kinds of
-machines and compares the hashes. Everybody checks the root with a node of their
-own: `bitcoin-cli getblockhash` and the root's height give the `hash` in
-`root.json`.
+machines, Linux and macOS among them, and compares the hashes.
 
 ## Installing the programs
 

@@ -181,11 +181,12 @@ jobs:
             until [[ -s "$nodes/$port.cookie" ]]; do sleep 5; done
             tail -n 1 "$nodes/$port.log"
           done
-      # As the vault's page builds it, in a checkout that belongs to root.
+      # As the vault's page builds it, in a checkout that belongs to root. Then once more with the other node.
       - name: Pick a root, build and test the vault with it, then check its flow
         shell: bash
         run: |
-          timeout 40m python3 -B -m tests.install_light_relayer build 38332 "$NODES/38332.cookie"
+          timeout 40m python3 -B -m tests.install_light_relayer build \
+            38332 "$NODES/38332.cookie" 38432 "$NODES/38432.cookie"
           printf 'LIGHT_WORK=%s\n' "$HOME/vault-build" >> "$GITHUB_ENV"
           bash research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-build"
       - name: Run the vault on the devnet and mainnet's blocks
