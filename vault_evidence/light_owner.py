@@ -138,7 +138,9 @@ def _follows(client, node, momentum, quiet):
     """Waits for a client that follows the node's chain, and that has had an input within `quiet` Momentums. The state
     that the caller reads can lie some minutes behind."""
     tip = client.tip
-    if node.height < tip.height or node.hash(tip.height) != tip.hash:
+    if node.height < tip.height:
+        raise Wait(f"The node's chain ends at block {node.height} and the client's at {tip.height}, so the node lags")
+    if node.hash(tip.height) != tip.hash:
         raise Wait(f"The client's tip {tip.height} is not on the node's chain")
     if momentum - client.last > quiet:
         raise Wait(f"No input has reached the client since Momentum {client.last}, so no relayer seems to keep it")

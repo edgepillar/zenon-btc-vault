@@ -121,6 +121,8 @@ async function main(configPath: string, only: boolean): Promise<void> {
     await VaultClient.connect({ zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit) })
 
   let client = await connect(vault.contract ?? WASM_DEPLOYER.toString())
+  // A node that lags would show less ZNN than the account has, and no deployment of an earlier run.
+  await client.momentum()
   if (await client.chain() !== chainId(network).toString()) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
   const { interfaceEncodings } = (await client.source("latest")).contracts
   const forGood = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: EMPTY_ADDRESS }
@@ -148,7 +150,7 @@ async function main(configPath: string, only: boolean): Promise<void> {
         return status === "SUCCESS" ? result : undefined
       } catch (error) {
         if (!(error instanceof TimedOut)) throw error
-        waits(message(error))
+        waits(await client.momentum().then(() => message(error), message))
       }
     }
   }

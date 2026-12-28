@@ -293,7 +293,10 @@ works with the configuration of each program that has a key. Run it while no
 other program of the same account sends something.
 
 The programs start from `/opt/spv-relayer`, each with a configuration of its
-own, in which every path is absolute. The next sections show them all:
+own, in which every path is absolute. Your Zenon node and your Bitcoin node have
+to be level with their networks first. If the newest Momentum of the Zenon node
+is ten minutes old, a program says so. The next sections show the
+configurations:
 
 ```sh
 cd /opt/spv-relayer

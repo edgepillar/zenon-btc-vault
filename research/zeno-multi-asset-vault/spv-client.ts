@@ -272,11 +272,13 @@ export async function waiting<P>(
 
 // The height of a node's newest Momentum. A node that has lost its network goes
 // on to answer, and its Momentum stands. A program would then wait for one that
-// never comes and tell nobody.
+// never comes and tell nobody. A node that still catches up shows an account and
+// a domain as they were long ago, or not at all.
 export function current({ height, timestamp }: { height: number; timestamp: number }, now = Date.now()): bigint {
   const age = now - 1_000 * timestamp
   if (age >= OLD_MS) {
-    throw new Error(`The Zenon node has seen no Momentum for ${Math.floor(age / 60_000)} minutes. Has it lost its network?`)
+    const minutes = Math.floor(age / 60_000)
+    throw new Error(`The Zenon node has seen no Momentum for ${minutes} minutes. It has lost its network, or still catches up with it`)
   }
   return BigInt(height)
 }
@@ -429,6 +431,8 @@ export class VaultClient {
   // Settlement has finalized, from which it also pays withdrawals.
   async snapshot(tag: Source["tag"] | "finalized", first: string): Promise<Snapshot> {
     const { contract, iface, zenon: { domainId } } = this.options
+    // Settlement's word on a batch comes from the node, so a node that lags proves nothing.
+    await this.momentum()
     const own = tag === "pending"
     const { gateway, contracts } = await this.source(own ? tag : "latest")
     const read = async (name: string, keys: Args, at: Tag) => {
@@ -468,6 +472,7 @@ export class VaultClient {
   // The hash of the contract's module as it was deployed, and whether nobody
   // can change it, proven like the state.
   async module(): Promise<{ codeHash: string | null; immutable: boolean }> {
+    await this.momentum()
     const { contracts } = await this.source("latest")
     const { result } = proven(await retried(() => contracts.contract(this.options.contract, "latest")), 5, "the module")
     return { codeHash: result.sourceCodeHash, immutable: result.upgradePolicy === "IMMUTABLE" }

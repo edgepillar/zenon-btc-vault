@@ -10,7 +10,7 @@ import { readFile } from "node:fs/promises"
 import { AccountBlockTemplate, QSR_ZTS, Zenon, ZNN_ZTS, type Hash } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher } from "./spv-account.js"
 import {
-  checkKey, ConfigError, isInteger, isText, loadKey, settle, waiting, type KeyConfig, type ZenonConfig,
+  checkKey, ConfigError, current, isInteger, isText, loadKey, settle, waiting, type KeyConfig, type ZenonConfig,
 } from "./spv-client.js"
 import { runProgram } from "./spv-owner.js"
 
@@ -57,6 +57,8 @@ async function main(configPath: string): Promise<void> {
   Zenon.setNetworkID(chainId)
   const zenon = Zenon.getInstance()
   await zenon.initialize(node)
+  // A node that lags does not know every payment yet.
+  current(await zenon.ledger.getFrontierMomentum())
   const publisher = new AccountPublisher(accountNode(zenon, key), key, settle)
   let left = 0
   const page = async (index: number) => await zenon.ledger.getUnreceivedBlocksByAddress(key.address, index)
