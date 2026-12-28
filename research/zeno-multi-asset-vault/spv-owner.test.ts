@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited, current } from "./spv-client.js"
+import { awaited, current, renewed } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -139,4 +139,20 @@ test("tells an error with its cause", () => {
   assert.equal(told("socket not ready", -1), "The Zenon node does not answer: socket not ready")
   assert.equal(told("fetch failed", 7979), "The Zenon node does not answer: fetch failed")
   assert.equal(told("not enough plasma", -32000), "not enough plasma")
+})
+
+test("makes a client anew after its time, and goes on with the last one while it cannot", async () => {
+  let [at, made, down] = [0, 0, true]
+  const get = renewed(async () => {
+    if (down) throw new Error("the gateway is down")
+    return await Promise.resolve(made += 1)
+  }, 100, () => at)
+  await assert.rejects(get, /the gateway is down/)
+  down = false
+  const seen = []
+  for (const [time, fails] of [[10, false], [109, false], [110, true], [150, true], [160, false], [259, false], [260, false]] as const) {
+    [at, down] = [time, fails]
+    seen.push(await get())
+  }
+  assert.deepEqual(seen, [1, 1, 1, 1, 2, 2, 3])
 })
