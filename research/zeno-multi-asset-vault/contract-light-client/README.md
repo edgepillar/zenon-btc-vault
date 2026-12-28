@@ -281,7 +281,8 @@ into its `flows` directory, installs the packages from GitHub and npm, and runs
 the type check and the programs' tests. It starts no devnet. What the programs
 decide is Python in a checkout of this repository, which each configuration
 names as its `repository` and which needs nothing but Python itself. CI runs all
-of it on Ubuntu 24.04 with Python 3.12 and Node.js 24.17:
+of it on Ubuntu 24.04 with Python 3.12 and Node.js 24.17. The services look for
+that at `/usr/bin/node`:
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
@@ -651,6 +652,23 @@ it that the owner has signed:
 }
 ```
 
+Both programs wait for more than a day, and in a terminal they end with it. So
+let systemd run them. It starts them again if a node was not up yet, and once
+they are done they end by themselves:
+
+```sh
+sudo systemd-run --collect --unit=vault-deposit -p User="$USER" -p WorkingDirectory=/opt/spv-relayer \
+  -p Restart=on-failure -p RestartSec=60 -p RestartPreventExitStatus=78 \
+  /usr/bin/node --import tsx flows/light-deposit.ts "$HOME/deposit.json"
+```
+
+For a refund it is `light-refund.ts` with `refund.json`, as the unit
+`vault-refund`. `journalctl -u vault-deposit` has what the program says. Look at
+it every day, and give the command again after a restart of the machine. If
+nobody does, the vault never takes the deposit, and the bitcoin comes back only
+after a week. Before you change the configuration, stop the program with
+`sudo systemctl stop vault-deposit`.
+
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
 plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a
 long coinbase. With less it does proof of work, which takes minutes for each
@@ -768,16 +786,20 @@ between the two rounds of a signature.
    wallet pay "$HOME/payment.json" --feerate 5
    ```
 
+   The `txid` that the last command prints goes into `deposit.json`, and with it
+   the program [runs on](#a-deposit-and-its-refund) until the vault has the
+   deposit. The other signers need it for their `release.json`.
+
    With a higher rate the last command replaces the payment while no block has
-   it. Another wallet can pay as well, since Core's `send` takes the `outputs`
-   and `options` as they are. Then first compare the address in it with the one
-   from step 2, as `pay` does by itself. With a typing error in a key of the
-   configuration it is another one, and none of the wallets could take the
-   bitcoin back from there. A wallet that has joined counts the deposits'
-   outputs among its own coins, although it cannot sign for them alone. `pay`
-   and `send` lock them in the wallet, so that it pays for nothing with them.
-   Until then a payment from the same wallet can fail, so give the vault a
-   wallet of its own.
+   it, and the new `txid` takes the place of the old one everywhere. Another
+   wallet can pay as well, since Core's `send` takes the `outputs` and `options`
+   as they are. Then first compare the address in it with the one from step 2,
+   as `pay` does by itself. With a typing error in a key of the configuration it
+   is another one, and none of the wallets could take the bitcoin back from
+   there. A wallet that has joined counts the deposits' outputs among its own
+   coins, although it cannot sign for them alone. `pay` and `send` lock them in
+   the wallet, so that it pays for nothing with them. Until then a payment from
+   the same wallet can fail, so give the vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints. Its `address` has to be the recipient's. Then the
    first one signs, and the PSBT goes round until it is `complete`, which takes
@@ -849,12 +871,13 @@ it report to a monitor elsewhere each time that all is well. This line in
 `crontab -e` does both:
 
 ```crontab
-*/5 * * * * cd /opt/spv-relayer && timeout 4m node --import tsx flows/light-status.ts "$HOME/status.json" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
+*/5 * * * * cd /opt/spv-relayer && timeout 4m node --import tsx flows/light-status.ts "$HOME/status.json" > "$HOME/status.log" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
 ```
 
-Let the monitor alert you after a quarter of an hour without a report. It then
-also notices if the watching machine is down. Run the program by hand to see
-what it has found.
+See that the first report arrives, since many monitors wait for it before they
+alert anybody. Let yours alert you after a quarter of an hour without a report.
+It then also notices if the watching machine is down. `status.log` has what the
+program found the last time.
 
 | Finding | What it says |
 | --- | --- |
