@@ -882,6 +882,12 @@ once a node that lags gave no root any more.
 [2026-12-28 light vault mainnet root manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-mainnet-root.json) ·
 [2026-12-28 light vault mainnet root checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-mainnet-root)
 
+An eighty-sixth added the logs of three runs of the light vault. In the first
+one four programs met a node that lags. The other two ran the module that every
+machine builds alike, on the devnet and on mainnet's own blocks.
+[2026-12-28 light vault any machine manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-any-machine.json) ·
+[2026-12-28 light vault any machine checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-any-machine)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
