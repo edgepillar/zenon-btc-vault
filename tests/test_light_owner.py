@@ -16,7 +16,7 @@ from tests.test_light_relayer import GENESIS, RAW, grow, learned as stored
 from tests.test_spv_evidence import MAIN
 from vault_evidence import light_owner
 from vault_evidence.light_owner import (
-    AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, LightTerms, Vault, deposit, refund, vault_key)
+    AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, REGISTERED, LightTerms, Vault, deposit, refund, vault_key)
 from vault_evidence.light_relayer import PIECE, Client
 from vault_evidence.spv_evidence import hash256
 
@@ -208,6 +208,44 @@ class RefundTests(unittest.TestCase):
         node = Node(chain, {}, unspent=False)
         node.low = 25
         self.assertIn("It has looked from block 25 on", ask(320, record(), node, [REFUND_TX]).reason)
+
+    def test_it_says_when_nobody_keeps_the_client_running(self):
+        chain = grow(GENESIS, 30)
+        node, waits = Node(chain, {REFUND_TX: (20, None)}), Node(chain, {}, mempool={REFUND_TX: PAID})
+        # The client has had its last input at Momentum 0.
+        for clock, node, reason in ((300, node, "deep enough for 40 of the 60"), (300, waits, "A refund waits")):
+            client = Client(learned(chain, GENESIS, 0, clock))
+            steps = [refund(client, record(), node, TERMS.owner, FUNDING_TX, [REFUND_TX], momentum, 20)
+                     for momentum in (20, 21)]
+            self.assertEqual([step.step for step in steps], ["wait", "wait"])
+            self.assertIn(reason, steps[0].reason)
+            self.assertNotIn("no relayer", steps[0].reason)
+            self.assertTrue(steps[1].reason.startswith(steps[0].reason + ". No input has reached the client since "
+                                                       "Momentum 0. "), steps[1].reason)
+            self.assertIn("no relayer", steps[1].reason)
+        # What the client has settled is paid back all the same.
+        client = Client(learned(chain, GENESIS, 0, 320))
+        settled = Node(chain, {REFUND_TX: (20, None)})
+        self.assertEqual(refund(client, record(), settled, TERMS.owner, FUNDING_TX, [REFUND_TX], 21, 20).step, "refund")
+
+    def test_reads_the_refund_from_json(self):
+        chain = grow(GENESIS, 30)
+        values = {**learned(chain, GENESIS, 0, 300), vault_key(FUNDING_TX, 0): written(TERMS, REGISTERED)}
+        asked = {
+            "momentum": 721, "owner": TERMS.owner.hex(),
+            "values": {key.hex(): value.hex() for key, value in values.items()},
+            "rules": {"kept": 8, "settled": {"depth": 7, "delay": 60}, "csvDelay": 22, "room": 96},
+            "deposit": {"txid": FUNDING_TX[::-1].hex(), "refunds": [REFUND_TX[::-1].hex()]}}
+        # Two hours without an input are too many, unless the configuration says otherwise.
+        for quiet, silent in (({}, True), ({"quiet": 721}, False)):
+            argv = ["light_owner", "--rpc-port", "8332", "--cookie", ".cookie", "refund"]
+            with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**asked, **quiet}))), \
+                    mock.patch.object(light_owner, "Node", lambda *_: Node(chain, {REFUND_TX: (20, None)})):
+                light_owner.main()
+            answer = json.loads(output.getvalue())
+            self.assertEqual((answer["step"], answer["wakeAt"]), ("wait", "741"))
+            self.assertEqual("no relayer" in answer["reason"], silent, answer)
 
     def test_a_long_coinbase_goes_first_in_pieces(self):
         chain = grow(GENESIS, 30)
