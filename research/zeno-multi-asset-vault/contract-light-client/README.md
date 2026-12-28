@@ -673,6 +673,20 @@ nobody does, the vault never takes the deposit, and the bitcoin comes back only
 after a week. Before you change the configuration, stop the program with
 `sudo systemctl stop vault-deposit`.
 
+Nobody but the owner can get a deposit back, so a lost machine must not take it
+along. Keep a copy of these elsewhere, best before you pay:
+
+- the account's key file and its password;
+- the wallet's backup and the `join` command from [step
+  2](#sharing-the-releases-key);
+- `deposit.json`, in which the contract and the keys stand, and later the `txid`
+  of the payment and of each refund;
+- `/opt/zenon-btc-vault` and `/opt/spv-relayer`. To install them again, all of
+  their sources on GitHub and npm would have to be there still.
+
+The programs keep nothing else. So another machine of the same kind, with these
+and nodes of its own, goes on where this one stopped.
+
 The vault pays a deposit back only while somebody keeps its client running. If
 nobody does, the refund's program says that no input has reached the client, and
 waits. The owner depends on nobody for that. Until the deposit is back, a
