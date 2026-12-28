@@ -3,9 +3,12 @@
 from contextlib import redirect_stdout
 from decimal import Decimal
 import io
+import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
+from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
@@ -150,6 +153,11 @@ class PayoutTests(unittest.TestCase):
             {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
         self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
 
+    def test_pays_no_address_that_it_has_not_joined(self):
+        with self.assertRaisesRegex(RegtestError, "has not joined this deposit"):
+            light_wallet.pay(wallet(getaddressinfo={"ismine": False}),
+                             {"outputs": [{"bc1p": "0.01"}], "options": {}}, 5)
+
     def test_a_payment_takes_the_coins_of_the_one_before(self):
         own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
         more = {**own, "fee": Decimal("-0.2")}
@@ -221,11 +229,28 @@ class PageTests(unittest.TestCase):
         own = steps.Wallet.return_value
         own.share.assert_called_once_with(0)
         steps.join.assert_called_once_with(own, 0, ["$release1", "$release2"], "$refund", 1_008)
-        steps.pay.assert_called_once_with(own, "payment.json", 5)
+        steps.pay.assert_called_once_with(own, "$HOME/payment.json", 5)
         self.assertEqual(steps.sign.call_args_list, [
-            mock.call(own, "payout.json", 144, psbt, light_wallet.AGE) for psbt in (None, "$psbt")])
-        steps.send.assert_called_once_with(own, "payout.json", "$psbt", 5)
+            mock.call(own, "$HOME/payout.json", 144, psbt, light_wallet.AGE) for psbt in (None, "$psbt")])
+        steps.send.assert_called_once_with(own, "$HOME/payout.json", "$psbt", 5)
         steps.back.assert_called_once_with(own, "$txid", 1_008, 5)
+
+    def test_the_files_hold_what_the_programs_print(self):
+        page = PAGE.read_text(encoding="utf-8")
+        found = re.findall(r'^ *node --import tsx flows/(\S+) \S+ \| tee "\$HOME/(\S+)"\n'
+                           r' *(sed .+ > "\$HOME/(\S+)")$', page, re.M)
+        self.assertEqual([(program, name) for program, _, _, name in found],
+                         [("light-deposit.ts", "payment.json"), ("light-release.ts", "payout.json")])
+        for program, log, command, name in found:
+            marks = re.findall(r'console\.log\("(\w+)", JSON', (PAGE.parents[1] / program).read_text(encoding="utf-8"))
+            with self.subTest(program=program), TemporaryDirectory() as home:
+                home = Path(home)
+                (home / log).write_text("".join(f'{mark} {{"mark": "{mark}"}}\n' for mark in marks), encoding="utf-8")
+                subprocess.run(["sh", "-c", command], env={**os.environ, "HOME": str(home)}, check=True)
+                self.assertEqual(light_wallet.read(home / name, "file"), {"mark": marks[-1]})
+                (home / name).write_text("", encoding="utf-8")
+                with self.assertRaisesRegex(RegtestError, "does not hold the payment"):
+                    light_wallet.read(home / name, "payment")
 
 
 if __name__ == "__main__":

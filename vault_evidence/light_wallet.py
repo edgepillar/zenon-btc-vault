@@ -289,6 +289,14 @@ def back(wallet, txid, csv_delay, feerate):
     return {"txid": checked["txid"], "sent": True, "sats": sats - fee}
 
 
+def read(path, name):
+    """What light-deposit.ts or light-release.ts has printed. The file is empty if the program printed no such line."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise RegtestError(f"{path} does not hold the {name} that the program prints") from error
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--rpc-port", type=int, required=True)
@@ -316,9 +324,8 @@ def main():
         each[name].add_argument("--feerate", type=float, required=True, help="sats for a virtual byte")
     args = parser.parse_args()
     wallet = Wallet(BitcoinRPC(args.rpc_port, args.cookie), args.wallet)
-    payment, payout = (json.loads(vars(args)[name].read_text(encoding="utf-8")) if name in args else None
-                       for name in ("payment", "payout"))
     try:
+        payment, payout = (read(vars(args)[name], name) if name in args else None for name in ("payment", "payout"))
         answer = {
             "share": lambda: wallet.share(args.index),
             "join": lambda: join(wallet, args.index, args.keys, args.refund, args.csv_delay),

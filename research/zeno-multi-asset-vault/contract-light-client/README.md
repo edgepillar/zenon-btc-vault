@@ -732,23 +732,37 @@ between the two rounds of a signature.
    same `address`, `cooperativeKey` and `refundKey` before anybody pays. The two
    keys go into the configurations above. The wallet needs a new backup now. Keep
    this command too: with an older backup, call it again before anything else.
-3. The depositor keeps the payment that `light-deposit.ts` prints after
-   `LIGHT_DEPOSIT_PAYMENT` in a file and pays it with
-   `wallet pay payment.json --feerate 5`. With a higher rate the same command
-   replaces the payment while no block has it. Another wallet can pay as well,
-   since Core's `send` takes the `outputs` and `options` as they are. A wallet
-   that has joined counts the deposits' outputs among its own coins, although it
-   cannot sign for them alone. `pay` and `send` lock them in the wallet, so that
-   it pays for nothing with them. Until then a payment from the same wallet can
-   fail, so give the vault a wallet of its own.
-4. Every signer runs `light-release.ts` against a node of their own and keeps
-   the payout that it prints after `LIGHT_RELEASE_PAYOUT` in a file. Its
-   `address` has to be the recipient's. Then the first one signs, and the PSBT
-   goes round until it is `complete`, which takes each of them twice:
+3. The depositor runs `light-deposit.ts`, keeps the payment that it prints in a
+   file, and pays it:
 
    ```sh
-   wallet sign payout.json --blocks 144
-   wallet sign payout.json --blocks 144 --psbt "$psbt"
+   cd /opt/spv-relayer
+   node --import tsx flows/light-deposit.ts "$HOME/deposit.json" | tee "$HOME/deposit.log"
+   sed -n 's/^LIGHT_DEPOSIT_PAYMENT //p' "$HOME/deposit.log" > "$HOME/payment.json"
+   wallet pay "$HOME/payment.json" --feerate 5
+   ```
+
+   With a higher rate the last command replaces the payment while no block has
+   it. Another wallet can pay as well, since Core's `send` takes the `outputs`
+   and `options` as they are. Then first compare the address in it with the one
+   from step 2, as `pay` does by itself. With a typing error in a key of the
+   configuration it is another one, and none of the wallets could take the
+   bitcoin back from there. A wallet that has joined counts the deposits'
+   outputs among its own coins, although it cannot sign for them alone. `pay`
+   and `send` lock them in the wallet, so that it pays for nothing with them.
+   Until then a payment from the same wallet can fail, so give the vault a
+   wallet of its own.
+4. Every signer runs `light-release.ts` against a node of their own and keeps
+   the payout that it prints. Its `address` has to be the recipient's. Then the
+   first one signs, and the PSBT goes round until it is `complete`, which takes
+   each of them twice:
+
+   ```sh
+   cd /opt/spv-relayer
+   node --import tsx flows/light-release.ts "$HOME/release.json" | tee "$HOME/release.log"
+   sed -n 's/^LIGHT_RELEASE_PAYOUT //p' "$HOME/release.log" > "$HOME/payout.json"
+   wallet sign "$HOME/payout.json" --blocks 144
+   wallet sign "$HOME/payout.json" --blocks 144 --psbt "$psbt"
    ```
 
    `sign` takes no other transaction than that payout, none that comes too late,
@@ -756,10 +770,10 @@ between the two rounds of a signature.
    the minutes that `--age` allows. The nonces of the first round lie in the
    node's memory. If a node restarts before the second one, start again without
    a PSBT.
-5. Anybody with a confirmed coin sends the payout with `wallet send payout.json
-   "$psbt" --feerate 5`. The recipient gets the whole deposit, and a second
-   transaction pays for both. To raise the fee, send it again with a higher
-   rate. Nobody has to sign again.
+5. Anybody with a confirmed coin sends the payout with
+   `wallet send "$HOME/payout.json" "$psbt" --feerate 5`. The recipient gets the
+   whole deposit, and a second transaction pays for both. To raise the fee, send
+   it again with a higher rate. Nobody has to sign again.
 6. If no payout came, the depositor takes the bitcoin back with
    `wallet back "$txid" --csv-delay 1008 --feerate 5`. Before that delay is over
    it sends nothing and prints with `from` the first block that can have the
