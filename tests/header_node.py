@@ -3,14 +3,15 @@
 A whole mainnet node needs hundreds of gigabytes and days. The light vault's relayer asks its node for heights, hashes
 and headers only, and this answers those questions as Bitcoin Core does. It takes the headers from public nodes, which
 need no trust: each header has to follow a known block and to carry the work of its target, and the target may change
-only as the rules say. It looks for new blocks every half a minute, with another node each time, and keeps the chain
-with the most work.
+only as the rules say. It answers once it is level with the network. Then it looks for new blocks every half a minute,
+with another node each time, and keeps the chain with the most work.
 
     python3 -m tests.header_node serve <port> <cookie file> <first height> <hash of the block before>
     python3 -m tests.header_node root <port> <cookie file> <headers file>
 
 `root` picks a block for the vault to start from, some 590 blocks below the tip as for a deployment, and writes the
-headers that `contract-light-client/check.sh` needs for it. It prints the first one's height and the root's.
+headers that `contract-light-client/check.sh` needs for it. It prints the first one's height and the root's. It takes no
+root from a node that still catches up with the network, since that one would lie too deep.
 """
 
 import argparse
@@ -36,6 +37,13 @@ DEEP = 590
 # How far below the tip a look for new blocks starts, so that it sees another branch too.
 BACK = 10
 LOOK_SECONDS = 30
+# With an older block at its tip a node is behind the network. The light vault's programs allow as much.
+AGE_SECONDS = 180 * 60
+
+
+def age(header):
+    """How long ago a header was made, by its own word."""
+    return time.time() - int.from_bytes(header[68:72], "little")
 
 
 class Headers:
@@ -98,10 +106,12 @@ class Headers:
         raise LookupError("Method not found")
 
 
-def follow(headers, addresses, wait=time.sleep):
-    """Looks for new blocks for good, with one node after another."""
+def follow(headers, addresses, wait=time.sleep, level=False):
+    """Looks for new blocks with one node after another, for good or until the chain is `level` with the network."""
     while True:
         for address in addresses():
+            if level and age(headers.headers[-1]) < AGE_SECONDS:
+                return
             try:
                 with socket.create_connection(address, timeout=15) as connection:
                     if headers.look(Peer(connection)):
@@ -111,7 +121,7 @@ def follow(headers, addresses, wait=time.sleep):
                 print(f"HEADER_NODE a node did not help: {error}", flush=True)
                 wait(LOOK_SECONDS / 10)
                 continue
-            wait(LOOK_SECONDS)
+            wait(0 if level else LOOK_SECONDS)
         wait(LOOK_SECONDS)
 
 
@@ -155,6 +165,8 @@ def serve(port, cookie_file, first, parent):
             break
         raw.clear()
     require(headers.headers, "No node gave any headers")
+    # That node may have stopped halfway.
+    follow(headers, nodes, level=True)
     print(f"HEADER_NODE tip {headers.tip} {headers.hashes[-1][::-1].hex()}", flush=True)
     cookie = f"__cookie__:{secrets.token_hex(32)}"
     with server(headers, port, cookie) as listener:
@@ -171,12 +183,16 @@ def root_below(tip):
 
 
 def pick(rpc, file):
+    def header(height):
+        return bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False))
+
     tip = rpc.call("getblockcount")
+    behind = age(header(tip))
+    require(behind < AGE_SECONDS, f"The node's newest block, {tip}, is {behind / 3_600:.0f} hours old. Wait until the "
+            "node has caught up with the network")
     root = root_below(tip)
     first = root - ABOVE_FIRST
-    file.write_bytes(b"".join(
-        bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False))
-        for height in range(first, tip + 1)))
+    file.write_bytes(b"".join(map(header, range(first, tip + 1))))
     return {"first": first, "root": root, "tip": tip, "hash": rpc.call("getblockhash", root)}
 
 

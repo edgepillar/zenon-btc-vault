@@ -9,12 +9,17 @@ from unittest import mock
 
 from regtest import BitcoinRPC, RegtestError
 from tests import header_node
-from tests.header_node import ABOVE_FIRST, DEEP, Headers, pick, root_below, server
+from tests.header_node import ABOVE_FIRST, AGE_SECONDS, DEEP, Headers, pick, root_below, server
 from tests.test_mainnet_headers import FIRST
 from vault_evidence.light_relayer import Node, look
 from vault_evidence.spv_evidence import hash256
 
 GENESIS = hash256(FIRST[0])
+
+
+def header(made):
+    """A header that says when it was made and nothing else."""
+    return bytes(68) + made.to_bytes(4, "little") + bytes(8)
 
 
 class HeaderTests(unittest.TestCase):
@@ -63,10 +68,17 @@ class HeaderTests(unittest.TestCase):
             self.assertLessEqual(root - ABOVE_FIRST, root - root % 2_016)
         tip = 2_016 * 471 + 1_990
         calls = {"getblockcount": lambda: tip, "getblockhash": lambda height: f"{height:064x}",
-                 "getblockheader": lambda block, _: f"{int(block, 16):0160x}"}
+                 "getblockheader": lambda block, _: header(1_800_000_000).hex()}
+        rpc = SimpleNamespace(call=lambda method, *params: calls[method](*params))
         with TemporaryDirectory() as directory:
             file = Path(directory, "headers.bin")
-            found = pick(SimpleNamespace(call=lambda method, *params: calls[method](*params)), file)
+            # A node that still catches up would give a root from long ago.
+            with mock.patch("time.time", lambda: 1_800_000_000 + AGE_SECONDS), \
+                    self.assertRaisesRegex(RegtestError, f"newest block, {tip}, is 3 hours old. Wait until the "):
+                pick(rpc, file)
+            self.assertFalse(file.exists())
+            with mock.patch("time.time", lambda: 1_800_000_000 + AGE_SECONDS - 1):
+                found = pick(rpc, file)
             self.assertEqual((found["root"], found["first"]), (tip - DEEP, tip - DEEP - ABOVE_FIRST))
             self.assertEqual(len(file.read_bytes()), 80 * (DEEP + ABOVE_FIRST + 1))
 
@@ -88,6 +100,23 @@ class HeaderTests(unittest.TestCase):
         with mock.patch.object(header_node.socket, "create_connection", dial), self.assertRaises(Enough):
             header_node.follow(None, lambda: [("a", 1), ("b", 1)], wait)
         self.assertEqual((dialed, waits), ([("a", 1), ("b", 1)], [3, 3, 30]))
+
+    def test_it_catches_up_before_it_answers(self):
+        now = 1_800_000_000
+        chain = SimpleNamespace(tip=0, headers=[header(now - 10 * AGE_SECONDS)], hashes=[bytes(32)])
+        waits = []
+
+        def look(_):
+            chain.tip += 1
+            chain.headers.append(header(now - (4 - chain.tip) * AGE_SECONDS))
+            return True
+
+        chain.look = look
+        with mock.patch.object(header_node.socket, "create_connection"), mock.patch.object(header_node, "Peer"), \
+                mock.patch("time.time", lambda: now):
+            header_node.follow(chain, lambda: [("a", 1), ("b", 1)], waits.append, level=True)
+        # The fourth look brings a block of now, and nobody waits between two of them but after a round.
+        self.assertEqual((chain.tip, waits), (4, [0, 0, 30, 0, 0, 30]))
 
 
 if __name__ == "__main__":
