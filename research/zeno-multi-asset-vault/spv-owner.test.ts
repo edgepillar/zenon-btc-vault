@@ -107,10 +107,11 @@ test("waits for a call that is out while nobody answers, but not after a check t
   const early = [new NotFoundError("no receipt", -32004), new StaleAnswerError("receipt", "a batch behind")]
   assert.equal(await awaited("it", polled(down, undefined, ...early, down, "there"), quick), "there")
   await assert.rejects(awaited("it", polled(undefined), quick), /^Error: Timed out waiting for it$/)
-  await assert.rejects(awaited("it", polled(undefined, down), quick), /for it: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:35999$/)
+  await assert.rejects(awaited("it", polled(undefined, down), quick),
+    /for it: The gateway does not answer: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:35999$/)
   // A host that stays silent ends it before the time is over, but not one that answers in between.
   const patient = { timeoutMs: Number.POSITIVE_INFINITY, silentMs: 40, pollMs: 1 }
-  await assert.rejects(awaited("it", polled(down), patient), /for it: fetch failed/)
+  await assert.rejects(awaited("it", polled(down), patient), /for it: The gateway does not answer: fetch failed/)
   assert.equal(await awaited("it", polled(...Array(60).fill([down, undefined]).flat(), "there"), patient), "there")
   await assert.rejects(awaited("it", polled(new GatewayVerificationError("read", "receipt root"), "there"), quick), /receipt root failed/)
 })
@@ -126,9 +127,12 @@ test("tells an error with its cause", () => {
   const both = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" })
   assert.deepEqual([
     new Error("no quota"), new TypeError("fetch failed", { cause: new Error("other side closed") }),
-    new TypeError("fetch failed", { cause: both }), new Error("it is down: no", { cause: new Error("down") }), "a word",
+    new TypeError("fetch failed", { cause: both }), new TypeError("fetch failed"),
+    new Error("it is down: no", { cause: new Error("down") }), new Error("it is up", { cause: new Error("no") }), "a word",
   ].map(reasonOf), [
-    "no quota", "fetch failed: other side closed", "fetch failed: ECONNREFUSED", "it is down: no", "a word",
+    "no quota", "The gateway does not answer: fetch failed: other side closed",
+    "The gateway does not answer: fetch failed: ECONNREFUSED", "The gateway does not answer: fetch failed",
+    "it is down: no", "it is up: no", "a word",
   ])
   // The Zenon node's client, without an answer over a WebSocket and over HTTP, and with the node's own error.
   const told = (words: string, code: number) => reasonOf(Object.assign(new Error(words), { name: "ZnnClientException", code }))
