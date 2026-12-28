@@ -219,9 +219,12 @@ class DecisionTests(unittest.TestCase):
         # Somebody else may keep the clock running, and then a block need not wait for others.
         alone = Rules(depth=20, delay=60, patience=10, steps=4, least=1)
         self.assertEqual(asked(storage(client), grow(client, 1), alone)[0].kind, "follow")
-        # Before the root has its depth an input takes more.
-        young = grow(GENESIS, 19)
-        self.assertEqual(len(asked(storage(young), grow(young, 30))[0].headers), 8)
+        # Before the root has its depth an input takes more. The blocks on their way count for it too.
+        young = grow(GENESIS, 11)
+        node = grow(young, 30)
+        for sent, expected in ((None, 8), (19, 8), (20, 4), (23, 4)):
+            action, _ = asked(storage(young), node, sent=sent and (sent, node.hash(sent)))
+            self.assertEqual((action.height, len(action.headers)), (sent or 11, expected))
 
     def test_it_keeps_the_clock_running(self):
         client = grow(GENESIS, 30)
