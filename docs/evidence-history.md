@@ -894,6 +894,12 @@ blocks.
 [2026-12-28 light vault built rules manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-built-rules.json) ·
 [2026-12-28 light vault built rules checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-built-rules)
 
+An eighty-eighth added the logs of two more on the devnet. The relayer loses its
+Zenon node, tells its operator, and says when that is over even if it was
+started again in between.
+[2026-12-28 light vault node outages manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-node-outages.json) ·
+[2026-12-28 light vault node outages checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-node-outages)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
