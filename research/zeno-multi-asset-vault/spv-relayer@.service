@@ -53,6 +53,7 @@
 # 78 or after five starts in ten minutes, OnFailure= starts
 # spv-relayer-failure@NAME.service, which posts one alert to the same
 # webhook. Each instance has its own, so two that fail together both alert.
+# Start it by hand once, and see that its alert arrives.
 #
 # Check the configuration, the credential and the key before enabling an
 # instance, as a transient unit with the same user, directory and credential:

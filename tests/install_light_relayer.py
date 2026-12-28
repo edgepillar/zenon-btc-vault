@@ -53,7 +53,7 @@ def shown(heading, language):
 
 
 BUILD, AGAIN = shown("Building the module", "sh")
-SERVICE_KEY, UNITS, START = shown("As a service", "sh")
+SERVICE_KEY, UNITS, TRY, START = shown("As a service", "sh")
 RELAYER, HOOK = (json.loads(shown(heading, "json")[0]) for heading in ("Running a relayer", "As a service"))
 
 
@@ -84,14 +84,16 @@ def until(what, found, seconds=90):
 
 
 def webhook():
-    """An operator's webhook on this machine, and what it has got."""
-    got = []
+    """An operator's webhook on this machine, what it has got, and whether it takes the token."""
+    got, accepts = [], threading.Event()
+    accepts.set()
 
     class Hook(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            got.append((self.path, self.headers["Authorization"], json.loads(body)))
-            self.send_response(204)
+            if accepts.is_set():
+                got.append((self.path, self.headers["Authorization"], json.loads(body)))
+            self.send_response(204 if accepts.is_set() else 401)
             self.end_headers()
 
         def log_message(self, *_):
@@ -99,7 +101,7 @@ def webhook():
 
     server = HTTPServer(("127.0.0.1", 0), Hook)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server.server_port, got
+    return server.server_port, got, accepts
 
 
 def address_of(printed):
@@ -174,7 +176,7 @@ def main():
     address_of(run(owner_key))
 
     relayer, hook = json.loads(json.dumps(RELAYER)), dict(HOOK)
-    port, got = webhook()
+    port, got, accepts = webhook()
     address = address_of(run(SERVICE_KEY))
     relayer["key"]["address"] = address
     hook["url"] = f"http://127.0.0.1:{port}/hooks/relayer"
@@ -186,6 +188,16 @@ def main():
     install_module(home / "module")
     checked = {"caller": address, "contract": relayer["vault"]["contract"], "spent": 0}
     assert f"LIGHT_RELAYER_CHECKED {json.dumps(checked, separators=(',', ':'))}\n" in run(UNITS)
+
+    # The command ends once the webhook has taken the alert, and fails if it does not take it.
+    run(TRY)
+    (_, authorization, alert), = got
+    print("The webhook got:", alert)
+    assert (authorization, alert["key"], alert["state"]) == (f"Bearer {TOKEN}", "unit-failed", "raised")
+    got.clear()
+    accepts.clear()
+    assert run(f"if {TRY.strip()}; then echo taken; else echo refused; fi") == "refused\n"
+    accepts.set()
 
     run(START)
     until("the relayer to miss its Zenon node", lambda: got)
