@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited, current, renewed } from "./spv-client.js"
+import { awaited, current, frontier, renewed, type Chain } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -122,6 +122,28 @@ test("a node whose Momentum is old has lost its network or lags, unless the cloc
   for (const late of [-599_999, 0, 599_999]) assert.equal(current({ height: 7, timestamp: at }, 1_000 * at + late), 7n)
   assert.throws(() => current({ height: 7, timestamp: at }, 1_000 * at + 750_000), /has seen no Momentum for 12 minutes/)
   assert.throws(() => current({ height: 7, timestamp: at }, 1_000 * at - 750_000), /the newest Momentum lies 12 minutes ahead/)
+})
+
+test("a node that does not know a spork of its network stands right below it", async () => {
+  const at = 1_800_000_000
+  let asked = 0
+  const node = (sporks: [string, boolean, number][] | undefined): Chain => ({
+    ledger: { getFrontierMomentum: async () => ({ height: 99, timestamp: at }) },
+    embedded: { spork: { getAll: async () => {
+      asked += 1
+      if (sporks === undefined) throw new Error("no sporks")
+      return { list: sporks.map(([name, activated, enforcementHeight]) => ({ name, activated, enforcementHeight })) }
+    } } },
+  })
+  // As long as Momentums come, nobody asks for them.
+  assert.equal(await frontier(node(undefined), 1_000 * at), 99n)
+  assert.equal(asked, 0)
+  const late = 1_000 * at + 750_000
+  await assert.rejects(frontier(node([["old", true, 7], ["new", true, 100]]), late), /stands at Momentum 99, .* spork "new", .* a newer one/)
+  // One that is planned, one in force and one further on do not stop a node there.
+  for (const others of [[], [["planned", false, 100], ["old", true, 99], ["next", true, 101]] as [string, boolean, number][], undefined]) {
+    await assert.rejects(frontier(node(others), late), /has seen no Momentum for 12 minutes/)
+  }
 })
 
 test("tells an error with its cause", () => {

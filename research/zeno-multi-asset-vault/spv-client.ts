@@ -307,6 +307,29 @@ export function current({ height, timestamp }: { height: number; timestamp: numb
   return BigInt(height)
 }
 
+// What tells whether a node is up to date.
+export interface Chain {
+  ledger: { getFrontierMomentum(): Promise<{ height: number; timestamp: number }> }
+  embedded: { spork: { getAll(): Promise<{ list: { name: string; activated: boolean; enforcementHeight: number }[] }> } }
+}
+
+// The same from the node itself. The network changes its rules with a spork, at a
+// Momentum that the chain names shortly before. A node whose version does not
+// know the spork stands right below that Momentum for good and goes on to answer,
+// so neither its peers nor the clock are to blame then.
+export async function frontier(node: Chain, now = Date.now()): Promise<bigint> {
+  const momentum = await node.ledger.getFrontierMomentum()
+  try {
+    return current(momentum, now)
+  } catch (error) {
+    const { list } = await node.embedded.spork.getAll().catch(() => ({ list: [] }))
+    const spork = list.find(({ activated, enforcementHeight }) => activated && enforcementHeight === momentum.height + 1)
+    if (spork === undefined) throw error
+    throw new Error(`The Zenon node stands at Momentum ${momentum.height}, since the network has gone on with the spork "${spork.name}", ` +
+      "which this version of the node does not know. Install a newer one")
+  }
+}
+
 // What Settlement says about the domain, from its record and the pause for
 // all domains at the node's frontier. A submit pause refuses every input and
 // ends by itself, unless the administrator lifts it before. A paused status
@@ -463,7 +486,7 @@ export class VaultClient {
   }
 
   async momentum(): Promise<bigint> {
-    return current(await this.zenon.ledger.getFrontierMomentum())
+    return await frontier(this.zenon)
   }
 
   // Settlement's word on the domain, and how many inputs it has taken.
