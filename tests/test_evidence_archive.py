@@ -287,6 +287,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-29-light-vault-spork-and-runtime.json":
         ("422208fa5558f9395b47ba92e86c867c4dd616aa3085724913d96ce5dc5302fa",
          "manifest-2026-12-29-light-vault-spork-and-runtime.json", "SHA256SUMS-2026-12-29-light-vault-spork-and-runtime"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-29-light-vault-own-executor.json":
+        ("852f1e84eed8e07071155e452b23b744c41814d39022d23e7cd87bfbfcc973fa",
+         "manifest-2026-12-29-light-vault-own-executor.json", "SHA256SUMS-2026-12-29-light-vault-own-executor"),
 }
 
 
