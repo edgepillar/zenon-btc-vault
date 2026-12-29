@@ -8,7 +8,8 @@
 // only to a vault whose client follows the node's chain and that somebody keeps running, and only once the owner's account
 // holds the deposit and the vault's fee, and Settlement takes deposits. The owner alone can take the bitcoin back after the
 // CSV delay, with the refund key. A deposit above what the domain pays out in one batch would never come back, so the
-// program hands none over.
+// program hands none over. And while a change of the domain's runtime is announced, neither the bitcoin nor the deposit goes
+// out unless the configuration names that change: a deposit may not come back before it.
 //
 // With `authorize` it also takes the deposit's one authorization, which allows the payout of the bitcoin. An owner who wants
 // to wait with that starts it again later.
@@ -19,7 +20,7 @@
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
 import { readRules } from "./light-rules.js"
-import { ConfigError, isInteger, isText, type CallRecord } from "./spv-client.js"
+import { changing, ConfigError, isInteger, isText, type CallRecord, type RuntimeChange } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
 export interface LightDepositConfig extends LightOwnerConfig {
@@ -27,6 +28,8 @@ export interface LightDepositConfig extends LightOwnerConfig {
   vault: LightOwnerConfig["vault"] & { codeHash: string }
   // The name of the domain's network, from which its chain ID follows.
   network: string
+  // The hash of an announced change of the domain's runtime that the owner has looked at and takes.
+  knownChange?: string
   deposit: {
     asset: "ZNN" | "QSR"
     // The deposit, which comes back with the bitcoin's refund, in the asset's smallest unit. The vault's fee goes along.
@@ -65,6 +68,7 @@ export function parseDepositConfig(text: string): LightDepositConfig {
   const { vault: { codeHash }, deposit } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
   if (!isText(config.network)) fail("needs the name of the domain's network")
+  if (config.knownChange !== undefined && !isHash(config.knownChange)) fail("needs the hash of an announced change, or none")
   if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 1) ||
     !isInteger(deposit.sats, 330)) {
     fail("needs the deposit's asset, ZNN or QSR, its amount, and the bitcoin in at least 330 satoshis")
@@ -81,6 +85,12 @@ export function parseDepositConfig(text: string): LightDepositConfig {
 export function short(held: bigint, needed: bigint, asset: string): string | undefined {
   return held >= needed ? undefined : `The account holds ${held} of the ${needed} units of ${asset} that the deposit and its fee take. ` +
     "What it has not received yet does not count"
+}
+
+// Why nothing goes out while a change of the domain's runtime waits, unless the owner knows it.
+export function unknown(change: RuntimeChange | undefined, known?: string): string | undefined {
+  return change === undefined || change.hash === known ? undefined : `${changing(change)}. The deposit may not come back before it. ` +
+    "Look at what changes. To go on all the same, name that hash as knownChange"
 }
 
 // Why the vault could not pay the deposit back, if it could not. A domain bounds what its contracts may pay out in one batch,
@@ -119,11 +129,11 @@ async function main(configPath: string): Promise<void> {
     ...io,
     decide: async (state) => {
       const step = await io.decide(state) as Step
-      const kept = step.step === "pay" || step.step === "register"
-        ? stuck(BigInt(deposit.amount), await client.mostPaid(asset), deposit.asset) : undefined
+      if (step.step !== "pay" && step.step !== "register") return step
+      const kept = stuck(BigInt(deposit.amount), await client.mostPaid(asset), deposit.asset)
       if (kept !== undefined) return { ...step, step: "refused", method: null, reason: kept, payment: null }
-      const reason = step.step === "pay" ? await early() : undefined
-      return reason === undefined ? step : { ...step, step: "wait", reason, payment: null }
+      const reason = unknown(await client.change(), config.knownChange) ?? (step.step === "pay" ? await early() : undefined)
+      return reason === undefined ? step : { ...step, step: "wait", method: null, reason, payment: null }
     },
     pays: ({ step }) => step === "register",
     submit: async (step) => {

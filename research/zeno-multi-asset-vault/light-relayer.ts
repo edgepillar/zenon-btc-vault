@@ -20,9 +20,9 @@
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
 // or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the vault runs out
-// of `storage`, Settlement has `paused` and takes no calls, the contract `refused` a call, no batch held one for long
-// (`unsettled`), or a round has `failed`. While Settlement takes no calls the loop sends none, and it goes on once the pause
-// ends.
+// of `storage`, Settlement has `paused` and takes no calls, a `change` of the domain's runtime is announced, the contract
+// `refused` a call, no batch held one for long (`unsettled`), or a round has `failed`. While Settlement takes no calls the
+// loop sends none, and it goes on once the pause ends.
 //
 // Where the client lies far behind, the blocks alone could use up a day's budget within hours. Then its clock would stand for
 // the rest of the day, and its root with it. So the last tenth of the budget is for the clock: blocks go only when that needs
@@ -87,6 +87,8 @@ export interface LightView {
   storageLeft?: number
   // Why Settlement takes no calls now, if the caller asks it, and the Momentum at which that ends at the latest.
   closed?: { reason: string; until?: bigint }
+  // What the administrator has announced for the domain's runtime, if the caller asks and there is something.
+  change?: string
 }
 
 // What a decision takes besides the state: when the last input went out and the last block in calls, the most blocks of a
@@ -188,6 +190,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       await set("storage", storageLeft !== undefined && storageLeft < storageAlert
         ? `The vault has ${storageLeft} bytes of storage quota left` : undefined)
       await set("paused", closed === undefined ? undefined : `Settlement takes no calls: ${closed.reason}`)
+      await set("change", view.change)
       await set("unsettled", unsettled)
       await set("refused", refused)
       refused = undefined

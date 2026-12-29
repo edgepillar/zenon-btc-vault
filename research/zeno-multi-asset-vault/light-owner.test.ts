@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { parseDepositConfig, short, stuck, type LightDepositConfig } from "./light-deposit.js"
+import { parseDepositConfig, short, stuck, unknown, type LightDepositConfig } from "./light-deposit.js"
 import { decided, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
-import { ConfigError } from "./spv-client.js"
+import { ConfigError, runtimeChange } from "./spv-client.js"
 
 const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
@@ -56,6 +56,25 @@ test("no bitcoin goes out before the account holds the deposit and its fee", () 
   assert.match(stuck(701n, 700n, "ZNN") ?? "", /at most 700 units of ZNN in a batch, so a deposit of 701 would stay/)
 })
 
+test("an announced change of the runtime keeps the bitcoin and the deposit back until the owner knows it", () => {
+  type Announced = Parameters<typeof runtimeChange>[0][0]
+  const announced = (methodName: string, isExpired = false) =>
+    ({ methodName, isExpired, dueHeight: 9_000, paramsHash: { toString: () => "cd".repeat(32) } }) as Announced
+  // Other domains, other settings and what has lapsed are none.
+  const others = [
+    announced("RegisterDomain/12"), announced("SetDomainConfig/1"), announced("RegisterDomain/1", true), announced("RegisterVerifyingKey"),
+  ]
+  assert.equal(runtimeChange(others, 1), undefined)
+  const change = runtimeChange([...others, announced("RegisterDomain/1")], 1)
+  assert.deepEqual(change, { at: 9_000, hash: "cd".repeat(32) })
+  assert.equal(unknown(undefined), undefined)
+  assert.equal(unknown(change, "cd".repeat(32)), undefined)
+  for (const known of [undefined, "ab".repeat(32)]) {
+    assert.match(unknown(change, known) ?? "",
+      /^The domain's runtime changes at Momentum 9000 at the earliest, as announced under the hash (cd){32}\. /)
+  }
+})
+
 test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
@@ -68,10 +87,10 @@ test("the contract's page shows a configuration of each program", async () => {
 
 test("a deposit names its module, network and terms", () => {
   const { deposit, vault } = DEPOSIT
-  const paid = { ...DEPOSIT, deposit: { ...deposit, txid: "cc".repeat(32), authorize: true } }
+  const paid = { ...DEPOSIT, knownChange: "cd".repeat(32), deposit: { ...deposit, txid: "cc".repeat(32), authorize: true } }
   assert.deepEqual(parseDepositConfig(JSON.stringify(paid)), paid)
   for (const change of [
-    { vault: { ...vault, codeHash: "01" } }, { network: "" },
+    { vault: { ...vault, codeHash: "01" } }, { network: "" }, { knownChange: "cd" },
     ...[
       { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { sats: undefined }, { recipient: "42" }, { refundKey: deposit.cooperativeKey },
       { txid: "cc" }, { authorize: "yes" },
@@ -107,12 +126,13 @@ test("a status needs limits, and no key", () => {
   const { contract, codeHash } = DEPOSIT.vault
   const config: LightStatusConfig = {
     zenon: COMMON.zenon, vault: { contract, codeHash, interface: COMMON.vault.interface }, repository: COMMON.repository,
-    bitcoin: COMMON.bitcoin, limits: LIMITS, txid: "cc".repeat(32),
+    bitcoin: COMMON.bitcoin, limits: LIMITS, txid: "cc".repeat(32), knownChange: "cd".repeat(32),
   }
   assert.deepEqual(parseStatusConfig(JSON.stringify(config)), config)
   for (const change of [
     { zenon: undefined }, { bitcoin: undefined }, { repository: "" }, { limits: undefined }, { limits: { ...LIMITS, behind: -1 } },
     { limits: { ...LIMITS, storage: undefined } }, { limits: { ...LIMITS, room: -1 } }, { txid: "cc" },
+    { knownChange: "cd" },
     { vault: { ...config.vault, codeHash: "01" } },
   ]) {
     assert.throws(() => parseStatusConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
@@ -120,14 +140,16 @@ test("a status needs limits, and no key", () => {
 })
 
 test("a status finds what is wrong around the client", () => {
-  const well = { momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, waitingSince: 820 }
+  const well = { momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, change: null, waitingSince: 820 }
   assert.deepEqual(around(well, LIMITS, "01"), {})
   assert.deepEqual(around({ ...well, quotaLeft: null, waitingSince: null }, LIMITS), {})
-  for (const [change, key] of [
+  const change = { at: 9_000, hash: "cd".repeat(32) }
+  assert.deepEqual(around({ ...well, change }, LIMITS, "01", change.hash), {})
+  for (const [wrong, key] of [
     [{ codeHash: "02" }, "module"], [{ immutable: false }, "module"], [{ closed: "a pause" }, "closed"], [{ waitingSince: 819 }, "waiting"],
-    [{ quotaLeft: 262_143 }, "storage"],
+    [{ quotaLeft: 262_143 }, "storage"], [{ change }, "change"],
   ] as const) {
-    assert.deepEqual(Object.keys(around({ ...well, ...change }, LIMITS, "01")), [key])
+    assert.deepEqual(Object.keys(around({ ...well, ...wrong }, LIMITS, "01", "ab".repeat(32))), [key])
   }
 })
 

@@ -15,7 +15,7 @@ import { parseInterface } from "zeno-client"
 import { relayLight, type LightDecision, type LightIO, type NodeAlert } from "./light-relayer.js"
 import { checkRules, readRules } from "./light-rules.js"
 import {
-  awaited, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
+  awaited, changing, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
   type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
 import { AlertOutbox, Heartbeat, loadKept, saveKept, sendAlert } from "./spv-relayer-service.js"
@@ -200,6 +200,7 @@ async function service(configPath: string): Promise<void> {
       const momentum = await client.momentum()
       // Every call of the relayer fits one send, which a paused status lets pass.
       const { closed } = (await client.domain()).domain
+      const change = await client.change()
       void heart?.beat().then((error) => {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
@@ -207,6 +208,7 @@ async function service(configPath: string): Promise<void> {
         momentum, inputs: held, read: async (raw) => await leaf(`0x${raw}`),
         ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
         ...(closed === undefined || closed.short ? {} : { closed }),
+        ...(change === undefined ? {} : { change: changing(change) }),
       }
     },
     decide: async (values, momentum, { last, sent, cap, filling, spare, hold }) => {

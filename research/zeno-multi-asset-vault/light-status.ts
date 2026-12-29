@@ -10,7 +10,9 @@
 //   tsx light-status.ts status.json
 import { decided, HEAD_KEY, recordKey } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
-import { checkNode, checkPlace, ConfigError, isInteger, retried, VaultClient, type NodeConfig, type PlaceConfig } from "./spv-client.js"
+import {
+  changing, checkNode, checkPlace, ConfigError, isInteger, retried, VaultClient, type NodeConfig, type PlaceConfig, type RuntimeChange,
+} from "./spv-client.js"
 import { isHash, prepare, runProgram } from "./spv-owner.js"
 
 export interface LightStatusConfig extends PlaceConfig {
@@ -24,6 +26,8 @@ export interface LightStatusConfig extends PlaceConfig {
   limits: { behind: number; silent: number; waiting: number; storage: number; room?: number; age?: number }
   // The txid of a payment, to see what the vault holds for it.
   txid?: string
+  // The hash of an announced change of the domain's runtime that is no news any more.
+  knownChange?: string
 }
 
 interface Survey {
@@ -47,13 +51,14 @@ export function parseStatusConfig(text: string): LightStatusConfig {
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkPlace(config, fail)
   checkNode(config.bitcoin, fail)
-  const { vault: { codeHash }, limits, txid } = config
+  const { vault: { codeHash }, limits, txid, knownChange } = config
   if (codeHash !== undefined && !isHash(codeHash)) fail("needs the hash of the vault's module, or none")
   if (!limits || ![limits.behind, limits.silent, limits.waiting, limits.storage, limits.room ?? 0].every((limit) => isInteger(limit, 0))) {
     fail("needs limits for the blocks behind, the Momentums without an input or a batch, and the storage quota")
   }
   if (limits.age !== undefined && !isInteger(limits.age, 1)) fail("needs for how many minutes the node may see no block, or no such limit")
   if (txid !== undefined && !isHash(txid)) fail("needs a payment's txid, or none")
+  if (knownChange !== undefined && !isHash(knownChange)) fail("needs the hash of an announced change, or none")
   return config
 }
 
@@ -65,16 +70,20 @@ export interface Around {
   immutable: boolean
   quotaLeft: number | null
   closed: string | null
+  change: RuntimeChange | null
   waitingSince: number | null
 }
 
-export function around(seen: Around, limits: LightStatusConfig["limits"], codeHash?: string): Record<string, string> {
-  const { momentum, waitingSince, closed, quotaLeft } = seen
+export function around(
+  seen: Around, limits: LightStatusConfig["limits"], codeHash?: string, knownChange?: string,
+): Record<string, string> {
+  const { momentum, waitingSince, closed, change, quotaLeft } = seen
   const findings: Record<string, string> = {}
   if (codeHash !== undefined && (seen.codeHash !== codeHash || !seen.immutable)) {
     findings.module = "The contract has another module, or one that its owner can change"
   }
   if (closed !== null) findings.closed = `Settlement takes no calls: ${closed}`
+  if (change !== null && change.hash !== knownChange) findings.change = changing(change)
   if (waitingSince !== null && momentum - waitingSince > limits.waiting) {
     findings.waiting = `The domain's oldest input has waited for a batch for ${momentum - waitingSince} Momentums`
   }
@@ -84,13 +93,13 @@ export function around(seen: Around, limits: LightStatusConfig["limits"], codeHa
 
 async function main(configPath: string): Promise<void> {
   const { config, iface } = await prepare(configPath, parseStatusConfig)
-  const { zenon, vault: { contract, codeHash }, bitcoin: { rpcPort, cookie }, limits, repository, txid } = config
+  const { zenon, vault: { contract, codeHash }, bitcoin: { rpcPort, cookie }, limits, repository, txid, knownChange } = config
   const client = await VaultClient.connect({ zenon, contract, iface })
   const batch = await client.snapshot("latest", `0x${HEAD_KEY}`)
   const values: Record<string, string | null> = { [HEAD_KEY]: await batch.leaf(`0x${HEAD_KEY}`) }
   if (txid !== undefined) values[recordKey(txid)] = await batch.leaf(`0x${recordKey(txid)}`)
-  const [kept, module, { domain }, momentum] = await Promise.all([
-    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number),
+  const [kept, module, { domain }, momentum, change] = await Promise.all([
+    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number), client.change(),
   ])
   const survey = await decided<Survey>(values, async (known) => await python(repository, [
     "vault_evidence.light_status", "--rpc-port", String(rpcPort), "--cookie", cookie,
@@ -103,9 +112,10 @@ async function main(configPath: string): Promise<void> {
   const { closed, waitingSince } = domain
   const seen = {
     momentum, ...module, quotaLeft: kept === undefined ? null : kept.purchased - kept.used, closed: closed?.reason ?? null,
+    change: change ?? null,
     waitingSince: waitingSince === undefined ? null : Number(waitingSince),
   }
-  const findings = { ...around(seen, limits, codeHash), ...survey.findings }
+  const findings = { ...around(seen, limits, codeHash, knownChange), ...survey.findings }
   console.log("LIGHT_STATUS", JSON.stringify({ ...survey, ...seen, findings }))
   if (Object.keys(findings).length > 0) throw new Error(Object.values(findings).join(". "))
 }

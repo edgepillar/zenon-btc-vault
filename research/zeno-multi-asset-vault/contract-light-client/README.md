@@ -571,6 +571,7 @@ meanwhile. Nothing posts the end of `unit-failed`.
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
+| `change` | Settlement's administrator has announced another runtime for the domain | See what changes, and whether this repository has a version of the programs for it. The relayer goes on meanwhile. The alert ends once the change is in force or has lapsed |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
 | `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. If the gateway does not answer, the relayer sees nothing and sends nothing until it does, or until you name another one or an executor of your own. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. If that node does not answer, start it. The relayer waits for it, also after a restart of the machine. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
@@ -731,6 +732,13 @@ input for `quiet` Momentums, 720 by default. And no deposit follows a payment
 that something has spent, or that the owner can take back by now, since nobody
 would let a payout out any more. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
+
+Settlement's administrator can give the domain another runtime, and has to
+announce that two days ahead at least. While such a change waits, neither the
+bitcoin nor the deposit goes out, and the program says when it can come and
+under which hash. Look at what changes. If you take it, add `"knownChange"` with
+that hash to the configuration, beside `network`. Otherwise the program goes on
+once the change is in force or has lapsed.
 
 ## A payout
 
@@ -928,6 +936,7 @@ program found the last time.
 | `old` | The node has seen no block for `limits.age` minutes, so it may have lost its network |
 | `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
 | `closed` | Settlement takes no calls |
+| `change` | The administrator has announced another runtime for the domain. With its hash as `knownChange` in the configuration it is no finding any more |
 | `storage` | The vault has less storage quota left than `limits.storage` |
 | `room` | The vault has room for fewer than `limits.room` blocks to come, so it takes no deposit |
 | `module` | The contract does not hold the module of `codeHash`, or its owner can change it |
@@ -968,7 +977,9 @@ program found the last time.
   [older note](../registrar-spv.md#what-remains-trusted) describes. A change of
   the runtime is announced two days ahead at least. Without a payout a deposit
   comes back more than eight days after the payment, so its owner cannot get out
-  before such a change and has to trust that address.
+  before such a change and has to trust that address. A change that is announced
+  already keeps the owner's program from [asking for the
+  bitcoin](#a-deposit-and-its-refund).
 - The fee is a part of the module, so it cannot follow the price of quota. The
   contract keeps the fees, since no call pays them out.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
