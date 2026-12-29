@@ -2,11 +2,11 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { parseDepositConfig, short, stuck, unknown, type LightDepositConfig } from "./light-deposit.js"
-import { decided, OwnCalls, recordKey } from "./light-owner.js"
+import { decided, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
-import { ConfigError, runtimeChange } from "./spv-client.js"
+import { ConfigError, runtimeChange, type Snapshot } from "./spv-client.js"
 
 const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
@@ -36,6 +36,31 @@ const WRONG: object[] = [
   { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
   { vault: { ...DEPOSIT.vault, rules: undefined } },
 ]
+
+test("beside an executor of the owner's own they go by the batch with more inputs, or by the one that is there", async () => {
+  const seen = async (latest: bigint | undefined, pending?: bigint) => {
+    const asked: string[] = []
+    const batch = await newestBatch({
+      beside: pending !== undefined,
+      snapshot: async (tag) => {
+        asked.push(tag)
+        const inputs = tag === "latest" ? latest : pending
+        if (inputs === undefined || inputs < 0n) throw new Error(`${tag} is down`)
+        return { inputs: async () => inputs, leaf: async () => tag, quota: async () => undefined } satisfies Snapshot
+      },
+    })
+    return [await batch.leaf("head"), asked.sort()]
+  }
+  assert.deepEqual(await seen(7n), ["latest", ["latest"]])
+  const both = ["latest", "pending"]
+  assert.deepEqual(await seen(7n, 8n), ["pending", both])
+  assert.deepEqual(await seen(7n, 7n), ["pending", both])
+  // One that stands still, one that is down, and a gateway that is down.
+  assert.deepEqual(await seen(7n, 6n), ["latest", both])
+  assert.deepEqual(await seen(7n, -1n), ["latest", both])
+  assert.deepEqual(await seen(undefined, 6n), ["pending", both])
+  await assert.rejects(seen(undefined, -1n), /^Error: latest is down$/)
+})
 
 test("both programs take a whole configuration and refuse a wrong one", () => {
   const programs: [(text: string) => object, object][] = [[parseDepositConfig, DEPOSIT], [parseRefundConfig, REFUND]]

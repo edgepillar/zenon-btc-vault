@@ -34,7 +34,8 @@
 //
 // Then the operator runs an executor of its own, and the relayer looks at that one too. The domain's executor and its
 // gateway stop once more, and now the relayer still sees that the client has the blocks that it hands over. When the
-// operator's own executor stops, it goes by what Settlement holds. It tells its operator of both.
+// operator's own executor stops, it goes by what Settlement holds. It tells its operator of both. The depositor's program,
+// with the same executor in its configuration, sees its deposit both times as well.
 //
 // At last the network goes on with a spork that no node here knows. All of them have to stand right below it and still
 // answer, and a program has to name the spork. Nothing can follow that.
@@ -393,6 +394,10 @@ async function lightVault(ctx: Ctx) {
     const mined = await wallets<{ tip: number }>("mine", "4")
     const alone = await waitFor("the relayer to see its call in its own executor", 600_000, async () =>
       vault.relayed.slice(unseen).find(({ method }) => method === "relay"))
+    // The depositor's program finds its deposit in the state of that executor.
+    const beside = { zenon: { ...vault.zenon, executor: GATEWAY_DEV2_URL } }
+    const inOwn = await runDeposit("beside-1.json", { ...second.terms, authorize: true }, undefined, beside)
+    assert.deepEqual([inOwn.ended, acted(inOwn.steps), inOwn.made], [0, ["authorized"], []])
     await docker("start", domainGateway)
     await startExecutor(ctx.executor)
     await told(heard, "cleared", "", "gateway")
@@ -401,6 +406,8 @@ async function lightVault(ctx: Ctx) {
     heard = relayer.alerts.length
     await docker("stop", ownExecutor)
     await told(heard, "raised", "The own executor shows no newer state: ", "executor")
+    const inSettled = await runDeposit("beside-2.json", { ...second.terms, authorize: true }, undefined, beside)
+    assert.deepEqual([inSettled.ended, acted(inSettled.steps), inSettled.made], [0, ["authorized"], []])
     await startOwn()
     await told(heard, "cleared", "", "executor")
 

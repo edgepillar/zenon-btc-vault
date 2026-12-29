@@ -353,7 +353,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   const own = { ...common, key, ...owner }
   const runDeposit = async (
-    name: string, deposit: LightDepositConfig["deposit"], seen?: Seen, more: Pick<LightDepositConfig, "knownChange"> = {},
+    name: string, deposit: LightDepositConfig["deposit"], seen?: Seen,
+    more: Partial<Pick<LightDepositConfig, "knownChange" | "zenon">> = {},
   ) => await runOwner("deposit", name, { ...own, vault: { ...own.vault, codeHash }, network: "devnet", deposit, ...more }, seen)
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
     ...own, deposit,
@@ -442,7 +443,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     }
   }
   return {
-    contract, chainId, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, proved,
+    contract, chainId, zenon, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, proved,
     paidBack, receipt, links, late: async (name: string, marker: string, configuration: string, reason?: string) =>
       await late(name, marker, [join(files, configuration)], reason),
   }

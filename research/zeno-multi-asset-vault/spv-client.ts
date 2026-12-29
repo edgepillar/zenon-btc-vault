@@ -558,25 +558,28 @@ export class VaultClient {
   }
 
   // The hash of the contract's module as it was deployed, and whether nobody
-  // can change it, proven like the state. While the domain's gateway shows none,
-  // the operator's own executor has to do.
+  // can change it, proven like the state.
   async module(): Promise<{ codeHash: string | null; immutable: boolean }> {
     await this.momentum()
-    const from = async (tag: Source["tag"]) => {
-      const { contracts } = await this.source(tag)
-      return proven(await retried(() => contracts.contract(this.options.contract, tag)), 5, "the module", tag === "pending")
-    }
-    const { result } = await from("latest").catch(async (error: unknown) => {
-      if (!this.beside) throw error
-      return await from("pending")
-    })
+    const { result } = await this.either(async ({ contracts, tag }) =>
+      proven(await retried(() => contracts.contract(this.options.contract, tag)), 5, "the module", tag === "pending"))
     return { codeHash: result.sourceCodeHash, immutable: result.upgradePolicy === "IMMUTABLE" }
   }
 
   // The chain ID that the domain's gateway names.
   async chain(): Promise<string | null> {
-    const { gateway } = await this.source("latest")
-    return (await gateway.chainInfo(this.options.zenon.domainId)).unverified.chain_id
+    return await this.either(async ({ gateway }) => (await gateway.chainInfo(this.options.zenon.domainId)).unverified.chain_id)
+  }
+
+  // What the domain's gateway shows or, while it shows nothing, the gateway
+  // beside the operator's own executor.
+  private async either<T>(read: (source: Source) => Promise<T>): Promise<T> {
+    try {
+      return await read(await this.source("latest"))
+    } catch (error) {
+      if (!this.beside) throw error
+      return await read(await this.source("pending"))
+    }
   }
 
   // The account's newest call to Settlement, if one of its last blocks is one,
