@@ -604,6 +604,8 @@ class World(Domain):
         self.owner, self.pause, self.until, self.pauses, self.forged = None, 0, 0, 0, False
         # For how long the contract has been off the node's chain, by how, and what is enough for the relayer.
         self.off = {}
+        # The miner's block with which the relayer's last answer only tied.
+        self.tied = None
         # The client's clock whenever the relayer's node had a heavier chain than the miner, and when that lead began.
         self.ahead, self.led = [], None
         self.longest, self.mining = 0, True
@@ -829,10 +831,16 @@ class World(Domain):
             if not off:
                 self.off.pop(name, None)
                 continue
-            if name not in self.off:
-                place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
+            lighter = name == "on a lighter chain"
+            place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
+            # The relayer has answered, but the miner's next block came before that, and of two chains with the same work the
+            # client keeps the first. The relayer hears of it once the state shows it, and then answers again.
+            tied = lighter and place.height >= client.tip.height and client.tip.hash != self.tied
+            if tied:
+                self.tied = client.tip.hash
+            if name not in self.off or tied:
                 self.off[name] = 0, self.needed(client, self.seen - place.height)
-            if name == "on a lighter chain" and self.passing():
+            if lighter and self.passing():
                 # The branch has led for the client's whole delay, so the public chain comes too late. The miner's next
                 # input settles that.
                 assert self.call(STRANGER, "tick")["status"] == "SUCCESS" and self.lost(), "The root did not move"
