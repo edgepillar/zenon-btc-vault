@@ -143,6 +143,8 @@ class Node:
             return self.height
         if method == "getblockhash":
             return self.hash(params[0])[::-1].hex()
+        if method == "getblockchaininfo":
+            return {"warnings": []}
         assert method == "getblockheader", method
         height = self.chain.height_of(bytes.fromhex(params[0])[::-1])
         if params[1:] == (False,):
