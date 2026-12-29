@@ -27,8 +27,8 @@ const RECENT_BLOCKS = 50
 // How old a node's newest Momentum may be. The network makes one every ten seconds.
 const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
-// apart, which passes.
-const READ_ATTEMPTS = 5
+// apart, which passes. Together that is for two Momentums.
+export const READ_ATTEMPTS = 10
 // For how long a program uses one client of a gateway. As long as such a client
 // lives, `zeno-client` keeps the roots of every batch that it has read, and they
 // keep the pieces of Node's buffer pool in which they lie, 16 KB for a batch. A
@@ -212,12 +212,20 @@ class RecutError extends Error {}
 const passes = (error: unknown) =>
   error instanceof StaleAnswerError || error instanceof NotFoundError || error instanceof RecutError
 
+// The errors that a read has given up on. A read can be a part of another one,
+// which then does not start all over for the same reason.
+const givenUp = new WeakSet<object>()
+
 export async function retried<T>(read: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await read()
     } catch (error) {
-      if (attempt === READ_ATTEMPTS || !passes(error)) throw error
+      if (!passes(error) || givenUp.has(error as object)) throw error
+      if (attempt === READ_ATTEMPTS) {
+        givenUp.add(error as object)
+        throw error
+      }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS))
     }
   }
