@@ -6,6 +6,10 @@ the [light client](../light-client/README.md) that it keeps in its own storage.
 Every call fits the 2 million gas that Zeno's specification gives an input on
 mainnet, at the starting values of a gas table that is not final.
 
+If the bitcoin goes to the agreed recipient instead, the vault keeps the deposit
+for good. No refund can be proven any more, and no other call pays a deposit to
+anybody.
+
 It is a prototype that nobody has audited. The
 [design note](../light-vault-design.md) has the
 costs and compares it with the vault in [`contract-spv`](../contract-spv). It
@@ -780,6 +784,11 @@ The bitcoin can go to the agreed recipient while the depositor cannot take it
 back yet. The depositor allows that with the vault's one authorization. With
 `"authorize": true` in the `deposit` of its configuration its program takes that
 too, right after the deposit or when it is started again later.
+
+Once the payout has confirmed, the deposit stays in the vault, and neither the
+depositor nor anybody else gets it. So whoever authorizes a payout gives up the
+deposit along with the bitcoin. If no payout comes, the authorization costs
+nothing: the depositor takes the bitcoin back as before, and then the deposit.
 
 Whoever signs with the key of the cooperative release cannot take a payout back,
 so each signer has to look first. [`light-release.ts`](../light-release.ts) does

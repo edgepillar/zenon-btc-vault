@@ -220,7 +220,8 @@ def deposit(client, record, node, terms, txid, momentum, quiet, settled=FUNDING,
         if not authorize:
             return Step("registered", "The vault holds the deposit")
         if record.state == AUTHORIZED:
-            return Step("authorized", "The vault has the owner's authorization of the payout")
+            return Step("authorized", "The vault has the owner's authorization. If the payout comes, it keeps the "
+                        "deposit for good")
         if record.state == REFUNDED:
             return Step("refused", "The vault has paid the deposit back, so it authorizes no payout")
         return Step("authorize", "The vault holds the deposit", "authorize")
