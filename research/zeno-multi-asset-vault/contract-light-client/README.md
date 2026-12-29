@@ -394,7 +394,8 @@ its chain ID is made from. The program ends if the gateway has another one:
 The account pays for each byte of the module and of the quota. At the devnet's
 prices of 0.00001 ZNN a byte that is 0.55 and 13.1 ZNN. The module goes out in
 four chunks, each of which needs the plasma of some 530 fused QSR at the lowest
-price. An account with less does proof of work for many minutes instead.
+price. An account with less does proof of work for some 20 minutes for each of
+them.
 
 The program prints the contract's ID. Put it into `vault` as `contract` then.
 With it the program deploys nothing and buys only what the quota lacks of
@@ -474,9 +475,9 @@ some.
 Each of its calls fits one send, so it costs no ZNN. The longest has about 400
 bytes, for which the account needs some 45 fused QSR at the lowest price of
 plasma. QSR is not spent, and others can push that price up, so fuse many times
-as much. An account with less does proof of work for each call. Count only what
-you have fused yourself, since others can fuse QSR for the account and take it
-back.
+as much. An account with less does proof of work for each call, which takes some
+two minutes for such a one. Count only what you have fused yourself, since
+others can fuse QSR for the account and take it back.
 
 The relayer takes less than 300 MB of memory. On the devnet that did not grow in
 1,500 rounds. An executor of its own and a sign of life are set up [as for the
@@ -743,8 +744,10 @@ checks each message against the batch that Settlement holds.
 
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
 plasma of some 95 to 195 fused QSR at the lowest price, and 300 for a piece of a
-long coinbase. With less it does proof of work, which takes minutes for each
-call.
+long coinbase. With less it does proof of work for each call, and shows nothing
+else until that is done. On GitHub's runners, at some 1.2 million tries a
+second, that takes four to eight minutes. It is a matter of chance, and one in
+twenty takes three times as long.
 
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
