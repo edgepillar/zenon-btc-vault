@@ -907,6 +907,13 @@ the newest 24,462 blocks of mainnet.
 [2026-12-28 light vault renewed gateway manifest](manifests/evidence-archive-manifest-2026-12-28-light-vault-renewed-gateway.json) ·
 [2026-12-28 light vault renewed gateway checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-28-light-vault-renewed-gateway)
 
+A ninetieth added the logs of six more on the devnet. The domain gets another
+runtime, which its administrator announces before. The depositor brings the
+refund to Zenon while no executor runs. And at last the network goes on with a
+spork that no version of the node knows.
+[2026-12-29 light vault spork and runtime manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-spork-and-runtime.json) ·
+[2026-12-29 light vault spork and runtime checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-spork-and-runtime)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
