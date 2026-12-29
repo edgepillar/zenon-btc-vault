@@ -11,7 +11,8 @@
 import { decided, HEAD_KEY, recordKey } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
 import {
-  changing, checkNode, checkPlace, ConfigError, isInteger, retried, VaultClient, type NodeConfig, type PlaceConfig, type RuntimeChange,
+  changing, checkNode, checkPlace, ConfigError, isInteger, retried, unpaying, VaultClient, type NodeConfig, type PlaceConfig,
+  type RuntimeChange,
 } from "./spv-client.js"
 import { isHash, prepare, runProgram } from "./spv-owner.js"
 
@@ -70,6 +71,7 @@ export interface Around {
   immutable: boolean
   quotaLeft: number | null
   closed: string | null
+  unpaid: string | null
   change: RuntimeChange | null
   waitingSince: number | null
 }
@@ -77,12 +79,13 @@ export interface Around {
 export function around(
   seen: Around, limits: LightStatusConfig["limits"], codeHash?: string, knownChange?: string,
 ): Record<string, string> {
-  const { momentum, waitingSince, closed, change, quotaLeft } = seen
+  const { momentum, waitingSince, closed, unpaid, change, quotaLeft } = seen
   const findings: Record<string, string> = {}
   if (codeHash !== undefined && (seen.codeHash !== codeHash || !seen.immutable)) {
     findings.module = "The contract has another module, or one that its owner can change"
   }
   if (closed !== null) findings.closed = `Settlement takes no calls: ${closed}`
+  if (unpaid !== null) findings.unpaid = unpaying(unpaid)
   if (change !== null && change.hash !== knownChange) findings.change = changing(change)
   if (waitingSince !== null && momentum - waitingSince > limits.waiting) {
     findings.waiting = `The domain's oldest input has waited for a batch for ${momentum - waitingSince} Momentums`
@@ -109,10 +112,10 @@ async function main(configPath: string): Promise<void> {
   })),
   async (missing) => await batch.leaf(`0x${missing}`))
   client.close()
-  const { closed, waitingSince } = domain
+  const { closed, unpaid, waitingSince } = domain
   const seen = {
     momentum, ...module, quotaLeft: kept === undefined ? null : kept.purchased - kept.used, closed: closed?.reason ?? null,
-    change: change ?? null,
+    unpaid: unpaid?.toString() ?? null, change: change ?? null,
     waitingSince: waitingSince === undefined ? null : Number(waitingSince),
   }
   const findings = { ...around(seen, limits, codeHash, knownChange), ...survey.findings }

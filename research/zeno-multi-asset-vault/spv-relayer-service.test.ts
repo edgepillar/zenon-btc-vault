@@ -177,6 +177,10 @@ test("tells why Settlement takes no calls and since when inputs wait", () => {
     waitingSince: 290n, closed: { reason: "the domain's status is paused", short: true },
   })
   assert.deepEqual(domainView({ ...info, status: 1, pauseState: pause(true, 400) }, open), until(400n))
+  // A pause of what Settlement pays out is another one, for the domain or for all of them.
+  const relays = (relayEndHeight: number) => ({ ...open, relayPaused: true, relayEndHeight }) as typeof open
+  assert.deepEqual(domainView({ ...info, pauseState: relays(400) }, relays(300)), { unpaid: 400n })
+  assert.deepEqual(domainView({ ...info, pauseState: pause(true, 400) }, relays(300)), { ...until(400n), unpaid: 300n })
 })
 
 test("opens the key file only with a password file its owner alone can read", async () => {

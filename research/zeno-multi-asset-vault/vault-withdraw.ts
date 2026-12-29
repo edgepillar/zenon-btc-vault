@@ -1,0 +1,199 @@
+// Brings what the vault has paid back to the account that it is for, if nobody else does, as a process of its own. A
+// payment leaves the domain as a message in a batch. Once Settlement has finalized the batch, somebody has to relay the
+// message to it, which puts the payment into a queue, and somebody has to release the queue, which sends it. The domain's
+// executors do both by themselves. Settlement takes both from anybody, and the payment goes to its recipient all the same.
+// Once it is out, vault-receive.ts takes it.
+//
+// The gateway only names the messages. The program checks each against the batch that Settlement holds before it relays
+// it. A gateway can keep one back, and then another gateway shows it. The configuration is that of the owner's other
+// programs. Payments of less than a hundredth of a coin and of other tokens stay where they are.
+//
+//   tsx vault-withdraw.ts refund.json
+import { Hash, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
+import { checkCommon, ConfigError, isInteger, unpaying, type KeyConfig, type VaultClient, type ZenonConfig } from "./spv-client.js"
+import { follow, open, runProgram, waiter, type OwnerStep } from "./spv-owner.js"
+import { worth } from "./vault-receive.js"
+
+export interface WithdrawConfig {
+  zenon: ZenonConfig
+  vault: { contract: string; interface: string }
+  key: KeyConfig
+  intervalMs: number
+  plasmaLimit: string
+}
+
+// A payment on its way, under the ID of its message.
+export interface Withdrawal {
+  id: string
+  token: string
+  amount: string
+}
+
+export interface WithdrawState {
+  vault: { momentum: string }
+  deposit: {
+    // Until when at the latest Settlement pays nothing out, if it has paused that.
+    until: string | null
+    // Those that nobody has relayed, each with the Momentum from which Settlement takes it, and those in the queue.
+    waiting: (Withdrawal & { from: number })[]
+    queued: Withdrawal[]
+  }
+}
+
+export interface WithdrawStep extends OwnerStep {
+  step: "wait" | "relay" | "release" | "done"
+  // The message to relay.
+  id: string | null
+}
+
+const TOKENS = new Map([ZNN_ZTS, QSR_ZTS].map((token) => [settlement.assetIdFromZts(token).toString(), token]))
+// The gateway lists 100 messages on a page.
+const PAGES = 200
+
+function fail(message: string): never {
+  throw new ConfigError(`The configuration ${message}`)
+}
+
+// Checks the configuration's shape and ranges.
+export function parseWithdrawConfig(text: string): WithdrawConfig {
+  const config = JSON.parse(text) as WithdrawConfig
+  if (typeof config !== "object" || config === null) fail("is not an object")
+  checkCommon(config, fail)
+  if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
+  return config
+}
+
+const named = ({ token, amount }: Withdrawal) => `The payment of ${amount} units of ${token}`
+
+// What the account does next about its payments.
+export function next({ vault: { momentum }, deposit: { until, waiting, queued } }: WithdrawState): WithdrawStep {
+  const wait = (reason: string, wakeAt: string | null): WithdrawStep =>
+    ({ step: "wait", reason, method: null, evidence: null, wakeAt, id: null })
+  const [first] = [...waiting].sort((a, b) => a.from - b.from)
+  if (first === undefined && queued.length === 0) {
+    return { ...wait("Settlement has sent every payment to the account that the gateway shows", null), step: "done" }
+  }
+  if (until !== null) return wait(unpaying(until), until)
+  if (first !== undefined && BigInt(first.from) <= BigInt(momentum)) {
+    return {
+      step: "relay", reason: `${named(first)} waits for somebody to relay it`, method: "RelayMessage", evidence: null, wakeAt: null,
+      id: first.id,
+    }
+  }
+  if (queued[0] !== undefined) {
+    return {
+      step: "release", reason: `${named(queued[0])} is in Settlement's queue`, method: "ReleaseWithdrawals", evidence: null,
+      wakeAt: null, id: null,
+    }
+  }
+  return wait(`${named(first as Withdrawal)} is final at Momentum ${first?.from}`, String(first?.from))
+}
+
+interface Shown {
+  toString(): string
+}
+
+// What the program reads of the domain's messages and of Settlement.
+export interface WithdrawReads {
+  // A page of the messages to the account, the newest first.
+  messages(cursor: string | null): Promise<{
+    items: { outboxId: string; batchId: bigint; recipient: string | null; assetId: string | null; amount: string | null }[]
+    nextCursor: string | null
+  }>
+  // Whether somebody has relayed a message.
+  relayed(id: string): Promise<boolean>
+  // The Momentum from which a batch is final.
+  final(batch: bigint): Promise<number>
+  // A page of Settlement's queue for the domain, the oldest first.
+  queue(index: number): Promise<{
+    list: { outboxId: Shown; recipient: Shown; assetId: Shown; amount: bigint }[]
+    count: number
+  }>
+}
+
+// The payments to an account that are on their way. Settlement never forgets that a message was relayed, and neither does
+// `done`, so each is asked for once.
+export async function pending(reads: WithdrawReads, address: string, done: Set<string>): Promise<Omit<WithdrawState["deposit"], "until">> {
+  const paid = (id: string, recipient: string | null, asset: string | null, amount: string | null): Withdrawal | undefined => {
+    const tokenStandard = TOKENS.get(asset ?? "")
+    const token = recipient === address && tokenStandard && amount !== null ? worth({ amount, tokenStandard }) : undefined
+    return token === undefined || amount === null ? undefined : { id, token, amount }
+  }
+  const waiting: WithdrawState["deposit"]["waiting"] = []
+  let cursor: string | null = null
+  for (let page = 0; page < PAGES; page += 1) {
+    const { items, nextCursor } = await reads.messages(cursor)
+    for (const { outboxId, batchId, recipient, assetId, amount } of items) {
+      const payment = paid(outboxId, recipient, assetId, amount)
+      if (payment === undefined || done.has(outboxId)) continue
+      if (await reads.relayed(outboxId)) done.add(outboxId)
+      else waiting.push({ ...payment, from: await reads.final(batchId) })
+    }
+    cursor = nextCursor
+    if (cursor === null) break
+  }
+  // The queue comes second, so a payment that somebody relays meanwhile is in one of the two.
+  const queued: Withdrawal[] = []
+  for (let index = 0, seen = 0; ; index += 1) {
+    const { list, count } = await reads.queue(index)
+    for (const { outboxId, recipient, assetId, amount } of list) {
+      const payment = paid(outboxId.toString(), recipient.toString(), assetId.toString(), amount.toString())
+      if (payment !== undefined) queued.push(payment)
+    }
+    seen += list.length
+    if (list.length === 0 || seen >= count) return { waiting, queued }
+  }
+}
+
+// The block that relays a message. The client has checked its proof against the batch that Settlement holds.
+async function relaying(client: VaultClient, domainId: number, address: string, id: string) {
+  const { gateway } = await client.source("latest")
+  const proof = await gateway.getOutboxProof(id)
+  if ("unverified" in proof) throw new Error(`Settlement does not hold the batch of the message ${id} yet`)
+  if (proof.decoded.recipient !== address) throw new Error(`The message ${id} is not for this account`)
+  return client.zenon.embedded.settlement.relayMessage(
+    domainId, proof.batchId, Buffer.from(proof.message, "hex"), Buffer.from(proof.inclusionProof, "hex"),
+  )
+}
+
+async function main(configPath: string): Promise<void> {
+  const { config, key, client } = await open(configPath, parseWithdrawConfig)
+  const { domainId } = config.zenon
+  const address = key.address.toString()
+  const api = client.zenon.embedded.settlement
+  const reads: WithdrawReads = {
+    messages: async (cursor) => {
+      const { gateway } = await client.source("latest")
+      return (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
+    },
+    relayed: async (id) => await api.isOutboxProcessed(Hash.parse(id)),
+    final: async (batch) => {
+      const held = await api.getBatch(domainId, Number(batch))
+      if (held === null) throw new Error(`Settlement does not hold batch ${batch}`)
+      return held.finalizeAtHeight
+    },
+    queue: async (index) => await api.getReleaseQueue(domainId, index),
+  }
+  const done = new Set<string>()
+  console.log("VAULT_WITHDRAW_STARTED", JSON.stringify({ address }))
+  await follow<WithdrawState, WithdrawStep>({
+    read: async () => {
+      const momentum = String(await client.momentum())
+      const { unpaid } = (await client.domain()).domain
+      return { state: { vault: { momentum }, deposit: { until: unpaid?.toString() ?? null, ...await pending(reads, address, done) } } }
+    },
+    decide: async (state) => next(state),
+    pays: () => false,
+    submit: async ({ step, id }) => {
+      const block = id === null ? api.releaseWithdrawals(domainId) : await relaying(client, domainId, address, id)
+      const sendHash = (await client.accepted(await client.publish(block))).toString()
+      console.log("VAULT_WITHDRAW_SENT", JSON.stringify({ what: step, id, sendHash }))
+    },
+    wait: waiter(client),
+    log: ({ step, reason }) => console.log("VAULT_WITHDRAW_STEP", JSON.stringify({ step, reason })),
+  }, config.intervalMs)
+  client.close()
+}
+
+runProgram(import.meta.url, "VAULT_WITHDRAW", main)

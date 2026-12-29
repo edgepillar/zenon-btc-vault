@@ -10,8 +10,10 @@
 // refund one block later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator
 // of the pause and sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops
 // working. The depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and
-// gets the deposit back. The withdrawal is relayed, released and received on L1. Then the relayer's process ends as in a
-// crash, and systemd starts it again while its Zenon node is down.
+// gets the deposit back. By then the administrator has paused what Settlement pays out. Somebody outside sees that, and the
+// depositor's program hands nothing over. The executor has stopped when the pause ends, so nobody relays the withdrawal but
+// vault-withdraw.ts, with the depositor's own account. Then the relayer's process ends as in a crash, and systemd starts it
+// again while its Zenon node is down.
 //
 // Meanwhile the administrator has announced a change of the domain's runtime. The relayer tells its operator, and somebody
 // outside sees it. The depositor's program asks for no bitcoin then, unless the depositor names the change. It goes into
@@ -210,8 +212,8 @@ async function lightVault(ctx: Ctx) {
     const fork = await wallets<{ refundHeight: number; tip: number }>("fork", main.refundTxidRpc, String(main.refundHeight))
     // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
     // whole answer to the branch back, and sends it once the pause is over.
-    const setPause = (active: boolean) =>
-      send(stranger, ctx.zenon.embedded.settlement.pause(DOMAIN_ID, false, settlement.PauseScope.PAUSE_SUBMIT, active))
+    const setPause = (active: boolean, scope: number = settlement.PauseScope.PAUSE_SUBMIT) =>
+      send(stranger, ctx.zenon.embedded.settlement.pause(DOMAIN_ID, false, scope, active))
     await setPause(true)
     const before = rounds.length
     heard = relayer.alerts.length
@@ -241,8 +243,20 @@ async function lightVault(ctx: Ctx) {
     await call(user, "refund", refund(old.evidence), { abortCode: BITCOIN_EVIDENCE, returnData: BLOCK_NOT_IN_CHAIN })
     await call(user, "refund", refund(refunding.evidence), { abortCode: TOO_EARLY })
 
-    // The depositor's program waits for the delay, and proves the refund wherever the root is by then.
-    const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, BigInt(DEPOSIT))
+    // The depositor's program waits for the delay, and proves the refund wherever the root is by then. Settlement does not pay
+    // it out at first, and says so to everybody. Then nobody but the depositor is left to bring it to L1.
+    await setPause(true, settlement.PauseScope.PAUSE_RELAY)
+    const back = await paidBack({ txid: first.fundingTxidRpc, refunds: [main.refundTxidRpc] }, BigInt(DEPOSIT), async () => {
+      const seen = await status("status-unpaid.json", LIMITS)
+      assert.ok(seen.ended === 1 && seen.findings.includes("unpaid"), JSON.stringify(seen))
+      const barred = await runDeposit("unpaid.json", { ...first.terms, txid: undefined }, ({ reason }, kill) => {
+        if (reason.startsWith("Settlement pays nothing out until Momentum ")) kill()
+      })
+      assert.deepEqual([barred.ended, barred.payment], [null, undefined])
+      await docker("stop", ctx.executor)
+      await setPause(false, settlement.PauseScope.PAUSE_RELAY)
+    })
+    await startExecutor(ctx.executor)
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
     // Nobody has to start a relayer again whose process has ended by itself, also while its node is still down.
@@ -353,7 +367,7 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v11", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v12", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
