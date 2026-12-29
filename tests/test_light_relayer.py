@@ -303,7 +303,12 @@ class DecisionTests(unittest.TestCase):
         # A node that lags, one with an equal chain of its own, and one on another chain altogether.
         for node, kind in ((Node(client.blocks[:29]), "behind"), (grow(client, 5, salt=1, at=25), "behind"),
                            (Node(client.blocks[:5]), "behind"), (grow(GENESIS, 40, salt=1), "disconnected")):
-            self.assertEqual(asked(storage(client, root=10), node)[0].kind, kind)
+            action = asked(storage(client, root=10), node)[0]
+            self.assertEqual(action.kind, kind)
+            # Its operator can compare the block with other nodes.
+            if node.height >= 10:
+                block = 10 if kind == "disconnected" else 30
+                self.assertIn(f" {block} ({client.hash(block)[::-1].hex()})", action.reason)
         lagging, _ = asked(storage(client, last=100), Node(client.blocks[:29]), momentum=110)
         self.assertEqual((lagging.kind, lagging.method), ("behind", "tick"))
 
@@ -316,6 +321,9 @@ class DecisionTests(unittest.TestCase):
             values = learned(grow(public, 30, salt=1, at=fork), public, fork, clock)
             action, _ = asked(values, grow(public, 20), momentum=10)
             self.assertEqual(action.kind, expected)
+            if expected == "disconnected":
+                block = grow(public, 30, salt=1, at=fork).hash(fork + 1)
+                self.assertIn(f"to block {fork + 1} ({block[::-1].hex()}) of another chain", action.reason)
         # Among values that were read at different times the root may have passed a block already.
         values = learned(grow(public, 30, salt=1, at=8), public, 8, 400)
         values[level_key(1)] = public.hash(1)

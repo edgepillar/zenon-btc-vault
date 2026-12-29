@@ -560,6 +560,9 @@ See that it has arrived where you read your alerts, and start the relayer.
 sudo systemctl enable --now spv-relayer@light.service
 ```
 
+To change its configuration later, install `relayer.json` again as above. Then
+`sudo systemctl restart spv-relayer@light.service` makes the relayer read it.
+
 A second vault's relayer on the same machine is another instance. Its name takes
 the place of `light` in these commands and in the paths of its configuration,
 and the user is there already. It has a key, a budget and a `source` for its
@@ -575,15 +578,15 @@ meanwhile. Nothing posts the end of `unit-failed`.
 | Alert | What it says | What to do |
 | --- | --- | --- |
 | `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
-| `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
+| `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the block that the alert names, by its height and hash, with other nodes: `bitcoin-cli getblockhash HEIGHT` shows theirs, and so does any explorer. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
 | `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers, and whether the clock of the relayer's machine is right. A node without peers answers from an old chain, so the client may miss the public one's blocks |
 | `node-1-warns` | Bitcoin Core warns of something itself, and the alert has its words: new rules of the network that this version does not know, a longer chain that it refuses, or a disk or a clock that fails | For new rules, install a newer version. If it refuses a longer chain, compare with other nodes. Either its data is damaged, or miners extend a block that is not valid. The client sees headers alone, so anybody can show it that chain, and nobody should deposit before it is over |
-| `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
+| `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it: the log has a line `LIGHT_RELAYER_CALL` with the gas of each call. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `plasma` | The QSR fused for the relayer's account gives less than twice the plasma that its longest call takes at the present price | Fuse more QSR for the account that the alert names. If the price has risen, somebody may be keeping the relayer out. Where the QSR does for a call at the lowest price only, the relayer waits until the price falls, and an answer to a branch waits as well |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
-| `change` | Settlement's administrator has announced another runtime for the domain | See what changes, and whether this repository has a version of the programs for it. The relayer goes on meanwhile. The alert ends once the change is in force or has lapsed |
+| `change` | Settlement's administrator has announced another runtime for the domain | See what changes, and whether this repository has a version of the programs for it. The administrator's call to Settlement that announced it has the new values, and an explorer shows it. The relayer goes on meanwhile. The alert ends once the change is in force or has lapsed |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `executor` | An executor of your own is down, behind, or stands still | Read its log. The relayer goes on with the domain's gateway |
 | `gateway` | Beside an executor of your own: the domain's gateway shows no state | The relayer goes on with your own executor. Tell the domain's operator |
@@ -965,7 +968,7 @@ program found the last time.
 | --- | --- |
 | `behind` | The client lacks more than `limits.behind` of the node's blocks |
 | `silent` | No input has reached the client for more than `limits.silent` Momentums, so its clock stands. No relayer seems to run |
-| `branch` | The client follows a branch that the node's chain does not hold |
+| `branch` | The client follows a branch that the node's chain does not hold. The finding names the client's block by its height and hash |
 | `disconnected`, `node` | The node's chain does not hold the client's root, or ends below it |
 | `old` | The node has seen no block for `limits.age` minutes, so it may have lost its network |
 | `warning` | The node warns of something itself, in its own words |
@@ -976,6 +979,11 @@ program found the last time.
 | `storage` | The vault has less storage quota left than `limits.storage` |
 | `room` | The vault has room for fewer than `limits.room` blocks to come, so it takes no deposit |
 | `module` | The contract does not hold the module of `codeHash`, or its owner can change it |
+
+What to do about most of them is in [the table of the relayer's
+alerts](#what-its-alerts-ask-for). After `silent` start a relayer, which anybody
+can. `rootHash` and `tipHash` are the client's root and tip as Bitcoin's
+explorers show a block, so that they can be compared without a node too.
 
 ## Known limits
 

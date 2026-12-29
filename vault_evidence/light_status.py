@@ -28,7 +28,7 @@ import time
 
 from regtest import BitcoinRPC, RegtestError
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED, Vault, vault_key
-from vault_evidence.light_relayer import LEVEL, Client, Missing, Node, shared, warned
+from vault_evidence.light_relayer import LEVEL, Client, Missing, Node, Place, shared, warned
 from vault_evidence.spv_owner import hash_of, known
 
 STATES = {REGISTERED: "registered", AUTHORIZED: "authorized", REFUNDED: "refunded"}
@@ -38,7 +38,7 @@ def survey(client, node, momentum, behind, silent, room=0, age=None, now=None, w
     """What the client shows beside the node's chain, and the findings by key."""
     root, tip = client.root, client.tip
     seen = {"root": root.height, "tip": tip.height, "node": node.height, "lacks": None, "lastInput": client.last,
-            "room": client.room // LEVEL}
+            "room": client.room // LEVEL, "rootHash": root.hash[::-1].hex(), "tipHash": tip.hash[::-1].hex()}
     findings = {}
     if client.room < LEVEL * room:
         findings["room"] = f"The vault has room for {seen['room']} blocks to come only, so it takes no deposit"
@@ -52,13 +52,14 @@ def survey(client, node, momentum, behind, silent, room=0, age=None, now=None, w
     if node.height < root.height:
         return seen, {"node": f"The node is at block {node.height}, below the client's root {root.height}", **findings}
     if node.hash(root.height) != root.hash:
-        return seen, {"disconnected": f"The node's chain does not hold the client's root {root.height}", **findings}
+        return seen, {"disconnected": f"The node's chain does not hold the client's root {root}", **findings}
     # The highest block that both have, on whichever branch the client has it.
     seen["lacks"] = node.height - shared(client, node).height
     # A node that lies behind says nothing about the blocks above its tip.
     height = min(node.height, tip.height)
-    if (tip.hash if height == tip.height else client.hash_at(height)) != node.hash(height):
-        findings["branch"] = f"The client follows a branch that has another block {height} than the node's chain"
+    block = Place(tip.hash if height == tip.height else client.hash_at(height), height, 0)
+    if block.hash != node.hash(height):
+        findings["branch"] = f"The client follows a branch with block {block}, which is not on the node's chain"
     if seen["lacks"] > behind:
         findings["behind"] = f"The client lacks {seen['lacks']} of the node's blocks"
     return seen, findings
