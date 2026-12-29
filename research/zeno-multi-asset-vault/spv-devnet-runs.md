@@ -15,8 +15,8 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The run told of here, at `70ec650`, passed on 29 December 2026 in 92 minutes
-once the devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
+The latest run, at `6f75d23`, passed on 29 December 2026 in 99 minutes once the
+devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
 of each deposit. The relayer is a service of systemd with a user of its own,
@@ -33,7 +33,9 @@ that can break the connection.
    with half of the storage that the run needs. The flow killed the program as
    soon as its deployment was out, and again after its purchase. Started a third
    time it found both and sent nothing. Another account bought the other half.
-   The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), put the
+   The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
+   operator that the QSR fused for its account would not do at twice the price
+   of plasma, and that this was over once somebody had fused more. It put the
    client into the contract and brought it to block 102. The first of its two
    Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -97,7 +99,13 @@ that can break the connection.
    them twice. It pays no fee itself, so a second transaction paid 1,385 sats
    for both. Core took them in block 126, and a refund could not have come
    before block 130. A last look from outside found nothing wrong.
-8. At last the account that holds the devnet's sporks activated one that no
+8. The operator started an executor of its own, which settled nothing, and the
+   relayer's next process looked at that one as well. Then the domain's executor
+   and its gateway stopped. The relayer said that the gateway showed no state,
+   handed over four new blocks, and saw in its own executor that the client had
+   them. Once both were back, the operator's own executor stopped. The relayer
+   said that too, and went by what Settlement held.
+9. At last the account that holds the devnet's sporks activated one that no
    version of the node knows. The nodes stood right below it and still answered,
    and no Momentum came any more. `light-status.ts`, with a clock that ran
    eleven minutes ahead, named the spork and asked for a newer version of the
@@ -108,15 +116,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 71 calls, all of them successful, with
-48,188,973 gas and 1,084,341 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 76 calls, all of them successful, with
+50,993,659 gas and 1,082,058 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
-those of the first Bitcoin node, which every start repeats, of its Zenon node,
-of the pause, of the announced change and of the gateway. It gave 76 signs of
-life to a monitor.
+those of its plasma, of the first Bitcoin node, which every start repeats, of
+its Zenon node, of the pause, of the announced change, of the gateway and of its
+own executor. It gave 83 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52446164051/job/162240797033)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -159,6 +167,9 @@ the devnet is up:
 | [`e09d5ef`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52434864473/job/162203301880) | 29 | 91 | A program asks the node for its sporks once the newest Momentum is old |
 | [`71531a4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52449198176/job/162250869292) | 29 | 92 | An alert says when it is the gateway that lags behind Settlement. This branch did not have the next row's change yet |
 | [`70ec650`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52446164051/job/162240797033) | 29 | 92 | The network goes on with a spork that no node knows |
+| [`f17982a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52463720304/job/162298536614) | 29 | 94 | The relayer says when too little QSR is fused for its account |
+| [`737a661`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52465119717/job/162303132984) | 29 | 97 | The operator runs an executor of its own, and the relayer goes by the newer of two states. Until then it would have read that executor alone |
+| [`6f75d23`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998) | 29 | 99 | The relayer starts with 60 fused QSR. In the two runs before it had 40, which [do not pay for its longest call](contract-light-client/README.md#running-a-relayer) |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
