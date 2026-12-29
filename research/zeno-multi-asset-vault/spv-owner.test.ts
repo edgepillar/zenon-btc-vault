@@ -139,7 +139,7 @@ test("a node that does not know a spork of its network stands right below it", a
   assert.equal(await frontier(node(undefined), 1_000 * at), 99n)
   assert.equal(asked, 0)
   const late = 1_000 * at + 750_000
-  await assert.rejects(frontier(node([["old", true, 7], ["new", true, 100]]), late), /stands at Momentum 99, .* spork "new", .* a newer one/)
+  await assert.rejects(frontier(node([["old", true, 7], ["new", true, 100]]), late), /stands at Momentum 99, .* spork "new", .* newer one/)
   // One that is planned, one in force and one further on do not stop a node there.
   for (const others of [[], [["planned", false, 100], ["old", true, 99], ["next", true, 101]] as [string, boolean, number][], undefined]) {
     await assert.rejects(frontier(node(others), late), /has seen no Momentum for 12 minutes/)
