@@ -2,7 +2,7 @@
 // without a devnet or Bitcoin Core.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
+import { DomainInconsistentError, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
 import { awaited, current, frontier, renewed, type Chain } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
@@ -162,6 +162,12 @@ test("tells an error with its cause", () => {
   assert.equal(told("socket not ready", -1), "The Zenon node does not answer: socket not ready")
   assert.equal(told("fetch failed", 7979), "The Zenon node does not answer: fetch failed")
   assert.equal(told("not enough plasma", -32000), "not enough plasma")
+  // A gateway without the batch that Settlement took last, or with another one. A send that no batch holds yet is no lag.
+  assert.equal(reasonOf(new NotFoundError("batch 57 not found", -32004)), "The gateway lags behind Settlement: batch 57 not found")
+  assert.match(reasonOf(new StaleAnswerError("zeno_read", "batch 40 is old")), /^The gateway lags behind Settlement: .*batch 40 is old$/)
+  assert.equal(reasonOf(new NotFoundError("send ab not found", -32004)), "send ab not found")
+  assert.equal(reasonOf(new DomainInconsistentError("the domain is INCONSISTENT from batch 40", -32003)),
+    "The gateway disagrees with Settlement: the domain is INCONSISTENT from batch 40")
 })
 
 test("makes a client anew after its time, and goes on with the last one while it cannot", async () => {

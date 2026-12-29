@@ -5,8 +5,9 @@
 // Once it is out, vault-receive.ts takes it.
 //
 // The gateway only names the messages. The program checks each against the batch that Settlement holds before it relays
-// it. A gateway can keep one back, and then another gateway shows it. The configuration is that of the owner's other
-// programs. Payments of less than a hundredth of a coin and of other tokens stay where they are.
+// it. A gateway can keep one back, and then another gateway shows it. One that lags would show none, so the program
+// looks how far it is. The configuration is that of the owner's other programs. Payments of less than a hundredth of a
+// coin and of other tokens stay where they are.
 //
 //   tsx vault-withdraw.ts refund.json
 import { Hash, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
@@ -60,6 +61,17 @@ export function parseWithdrawConfig(text: string): WithdrawConfig {
   if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
   return config
+}
+
+// For how many Momentums a gateway may go on without a batch that Settlement has. It takes each some ten Momentums after the
+// node.
+const LATE = 60n
+
+// Why the messages that a gateway shows up to `batch` are not all that count by now, if they are not. `next` is what
+// Settlement holds of the batch after it.
+export function lagging(batch: bigint, next: { submittedAtHeight: number } | null, momentum: bigint): string | undefined {
+  return next === null || momentum - BigInt(next.submittedAtHeight) <= LATE ? undefined : `The gateway lags behind Settlement: it has ` +
+    `nothing after batch ${batch}, and the next one has been at Settlement since Momentum ${next.submittedAtHeight}`
 }
 
 const named = ({ token, amount }: Withdrawal) => `The payment of ${amount} units of ${token}`
@@ -160,10 +172,14 @@ async function main(configPath: string): Promise<void> {
   const { domainId } = config.zenon
   const address = key.address.toString()
   const api = client.zenon.embedded.settlement
+  // The batch up to which the gateway knows the messages.
+  let shown: bigint | undefined
   const reads: WithdrawReads = {
     messages: async (cursor) => {
       const { gateway } = await client.source("latest")
-      return (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
+      const page = (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
+      shown = page.batchId ?? undefined
+      return page
     },
     relayed: async (id) => await api.isOutboxProcessed(Hash.parse(id)),
     final: async (batch) => {
@@ -177,9 +193,12 @@ async function main(configPath: string): Promise<void> {
   console.log("VAULT_WITHDRAW_STARTED", JSON.stringify({ address }))
   await follow<WithdrawState, WithdrawStep>({
     read: async () => {
-      const momentum = String(await client.momentum())
+      const momentum = await client.momentum()
       const { unpaid } = (await client.domain()).domain
-      return { state: { vault: { momentum }, deposit: { until: unpaid?.toString() ?? null, ...await pending(reads, address, done) } } }
+      const found = await pending(reads, address, done)
+      const late = shown === undefined ? undefined : lagging(shown, await api.getBatch(domainId, Number(shown) + 1), momentum)
+      if (late !== undefined) throw new Error(late)
+      return { state: { vault: { momentum: String(momentum) }, deposit: { until: unpaid?.toString() ?? null, ...found } } }
     },
     decide: async (state) => next(state),
     pays: () => false,
