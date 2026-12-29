@@ -30,6 +30,9 @@
 // The other one is paid out. light-release.ts, the program of whoever signs a payout, waits until Settlement has finalized
 // the depositor's authorization and says that the payout may go out. Both wallets sign it, the operator's pays the fee, and
 // Core takes it before a refund could come.
+//
+// At last the network goes on with a spork that no node here knows. All of them have to stand right below it and still
+// answer, and a program has to name the spork. Nothing can follow that.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
@@ -37,7 +40,9 @@ import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { settlement } from "znn-typescript-sdk"
-import { DOMAIN_ID, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, waitFor, waitHeight } from "../src/devnet.js"
+import {
+  DOMAIN_ID, FUSE_QSR, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, sendAndWait, waitFor, waitHeight,
+} from "../src/devnet.js"
 import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
 import { bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args } from "./light-flow.js"
 import { cookieDirectory } from "./light-service.js"
@@ -70,6 +75,7 @@ const OWNER = { intervalMs: 10_000, from: 90 }
 const DEPOSIT = 700_000_000
 const SATS = 1_250_000
 const RECIPIENT = "42".repeat(32)
+const SPORK = "unknown-to-every-node"
 
 interface Payment {
   fundingTxidRpc: string
@@ -366,20 +372,38 @@ async function lightVault(ctx: Ctx) {
     const kept = last.root - last.root % rules.client.kept
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
+    const receipts = await vault.receipt()
+
+    // The devnet's genesis gives the first pillar's account the sporks.
+    const governor = keyPair("producer")
+    const { ledger, embedded: { plasma, spork } } = ctx.zenon
+    await sendAndWait(stranger, plasma.fuse(governor.address, FUSE_QSR))
+    const { hash: id } = await sendAndWait(governor, spork.createSpork(SPORK, "No version of the node knows this one"))
+    await sendAndWait(governor, spork.activateSpork(id))
+    const enforced = await waitFor("the spork to be activated", 120_000, async () =>
+      (await spork.getAll()).list.find(({ name, activated }) => name === SPORK && activated)?.enforcementHeight)
+    const newest = async () => Number((await ledger.getFrontierMomentum()).height)
+    await waitFor("the nodes to reach the spork", 300_000, async () => await newest() >= enforced - 1 ? true : undefined)
+    // Four Momentums would come in that time.
+    await sleep(40_000)
+    assert.equal(await newest(), enforced - 1)
+    await late("light-status", "LIGHT_STATUS", "status-1.json", `The Zenon node stands at Momentum ${enforced - 1}, .* spork "${SPORK}"`)
+
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v12", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v13", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       outage: {
         sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
-      cuts: { relayer: relayersCall, owner: ownersCall }, change: { hash: knownChange, at: Number(at) }, signs: relayer.signs(),
+      cuts: { relayer: relayersCall, owner: ownersCall }, change: { hash: knownChange, at: Number(at) },
+      spork: { id: id.toString(), at: enforced }, signs: relayer.signs(),
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
       },
-      ...await vault.receipt(),
+      ...receipts,
     })
   } finally {
     bitcoin.stop()
