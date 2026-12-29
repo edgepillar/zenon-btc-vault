@@ -448,10 +448,13 @@ class Relayer(Program):
                     self.answered(number, receipt)
                     continue
                 # A piece that needs too much gas, or one after it, whose parent the client then does not know. Or the
-                # root has passed the parent in calls of the process before, which the state did not hold yet.
+                # root has passed the parent in calls of the process before, which the state did not hold yet. Or the
+                # miner's branch has led for the whole delay, which nobody sees while the executor is down, and the
+                # call's own Momentum moves the root to it.
+                late = receipt["abortCode"] == UNKNOWN_PARENT and world.passing()
                 self.lost += 1
-                self.blind += blind
-                assert self.limit < INPUT_GAS or blind, receipt
+                self.blind += blind or late
+                assert self.limit < INPUT_GAS or blind or late, receipt
                 assert receipt["status"] == "OUT_OF_GAS" or receipt["abortCode"] == UNKNOWN_PARENT, receipt
             self.answered(number, receipt)
         self.advance()
