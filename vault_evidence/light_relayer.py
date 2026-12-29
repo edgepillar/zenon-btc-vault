@@ -395,28 +395,36 @@ class Node:
         return bytes.fromhex(self.rpc.call("getblockheader", self.hash(height)[::-1].hex(), False))
 
 
+def warned(rpc):
+    """What the node itself warns of, as that it does not know new rules of the network, that it refuses a longer chain,
+    or that its disk or its clock fails. Before version 28 it gives one text in place of a list."""
+    found = rpc.call("getblockchaininfo")["warnings"]
+    return "; ".join(text.removeprefix("Warning: ") for text in ([found] if isinstance(found, str) else found) if text)
+
+
 @dataclass(frozen=True)
 class View:
     """What one node shows: `connected` if its best chain holds the client's root, or `below`, `disconnected` or
-    `failed`, and the time of its newest block."""
+    `failed`, the time of its newest block, and what it warns of itself."""
     status: str
     node: Node | None = None
     work: int = 0
     time: int | None = None
+    warning: str = ""
 
 
 def look(rpc, root):
     try:
-        node = Node(rpc)
+        node, warning = Node(rpc), warned(rpc)
         if node.height < root.height:
-            return View("below", node)
+            return View("below", node, warning=warning)
         if node.hash(root.height) != root.hash:
-            return View("disconnected", node)
+            return View("disconnected", node, warning=warning)
         tip = rpc.call("getblockheader", node.hash(node.height)[::-1].hex())
         work, found = int(tip["chainwork"], 16), tip.get("time")
     except (RegtestError, OSError, ValueError, KeyError, TypeError):
         return View("failed")
-    return View("connected", node, work, found)
+    return View("connected", node, work, found, warning)
 
 
 def look_all(rpcs, root):
@@ -459,6 +467,9 @@ def choose(views, lag_alert=3, age_alert=None, now=None):
             minutes = (now - view.time) // 60
             if minutes >= age_alert:
                 alerts[f"node-{number}-old"] = f"Node {number} has seen no block for {minutes} minutes"
+    for number, view in numbered:
+        if view.warning:
+            alerts[f"node-{number}-warns"] = f"Node {number} warns: {view.warning}"
     return chosen, alerts
 
 

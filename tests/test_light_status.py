@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -75,6 +76,16 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(list(survey(Client(held_by(chain)), grow(chain, 4), 50, 3, 60, age=1, now=60)[1]),
                          ["old", "behind"])
 
+    def test_it_passes_on_what_the_node_warns_of(self):
+        chain = grow(GENESIS, 30)
+        values = held_by(chain)
+        values[b"head"] = place(chain, 10) + values[b"head"][PLACE_SIZE:]
+        for node, expected in (
+                (chain, []), (grow(GENESIS, 40, salt=3), ["disconnected"]), (grow(GENESIS, 9), ["node"])):
+            _, findings = survey(Client(values), node, 50, 3, 60, warning="Disk space is low!")
+            self.assertEqual(list(findings), [*expected, "warning"])
+            self.assertEqual(findings["warning"], "The node warns: Disk space is low!")
+
     def test_a_vault_without_room_takes_no_deposit(self):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 300, room=208 * 96 - 1))
@@ -87,12 +98,14 @@ class StatusTests(unittest.TestCase):
         kept = written(TERMS, AUTHORIZED)
         key = vault_key(FUNDING_TX, 0)
 
-        def answer(values, **more):
+        def answer(values, warnings=(), **more):
             asked = {"momentum": 50, "behind": 3, "silent": 60, "txid": FUNDING_TX[::-1].hex(), **more,
                      "values": {name.hex(): value and value.hex() for name, value in values.items()}}
             argv = ["light_status", "--rpc-port", "8332", "--cookie", ".cookie"]
             with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
                     mock.patch.object(sys, "stdin", io.StringIO(json.dumps(asked))), \
+                    mock.patch.object(light_status, "BitcoinRPC", lambda *_: SimpleNamespace(
+                        call=lambda method: {"getblockchaininfo": {"warnings": warnings}}[method])), \
                     mock.patch.object(light_status, "Node", lambda rpc: chain):
                 light_status.main()
             return json.loads(output.getvalue())
@@ -106,6 +119,8 @@ class StatusTests(unittest.TestCase):
         # That name asks the caller for a value, so a whole answer may not have it.
         self.assertNotIn("missing", whole)
         self.assertIn("old", answer(values, txid=None, age=180)["findings"])
+        self.assertEqual(answer(values, ["Disk space is low!"], txid=None)["findings"],
+                         {"warning": "The node warns: Disk space is low!"})
         with self.assertRaisesRegex(RegtestError, "no light client yet"):
             answer({b"head": None})
 

@@ -356,6 +356,7 @@ class DecisionTests(unittest.TestCase):
         values = storage(client)
         rpc = SimpleNamespace(call=lambda method, *params: {
             "getblockcount": lambda: node.height,
+            "getblockchaininfo": lambda: {"warnings": []},
             "getblockhash": lambda height: node.hash(height)[::-1].hex(),
             "getblockheader": lambda block_hash, verbose=True: {"chainwork": "46"} if verbose else next(
                 block.header.hex() for block in node.blocks if block.hash[::-1].hex() == block_hash),
@@ -479,11 +480,13 @@ class DecisionTests(unittest.TestCase):
         self.assertLessEqual(most, 5)
 
     def test_it_follows_the_heaviest_node_that_holds_the_root(self):
-        def rpc(node, height=None):
-            """A node that has a chain up to a height, or none that answers."""
+        def rpc(node, height=None, warnings=()):
+            """A node that has a chain up to a height, or none that answers, with what it warns of itself."""
             def call(method, *params, **_):
                 if node is None:
                     raise ConnectionRefusedError
+                if method == "getblockchaininfo":
+                    return {"warnings": warnings}
                 if method == "getblockcount":
                     return node.height if height is None else height
                 if method == "getblockhash":
@@ -512,13 +515,26 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((number, sorted(found)), (chosen, alerts))
         with self.assertRaises(RegtestError):
             light_relayer.choose(light_relayer.look_all([rpc(None), rpc(None)], root))
+        # The operator hears what a node warns of itself, whichever node the relayer follows. Older ones give one text.
+        rules, disk = "Unknown new rules activated (versionbit 5)", "Disk space is low!"
+        for nodes, alerts in (
+                ([rpc(chain, warnings=[]), rpc(chain, warnings="")], {}),
+                ([rpc(chain, warnings=[f"Warning: {rules}", disk]), rpc(chain)],
+                 {"node-1-warns": f"Node 1 warns: {rules}; {disk}"}),
+                ([rpc(chain), rpc(chain, 4, f"Warning: {rules}")],
+                 {"node-2-below": "Node 2's tip is below the client's root", "node-2-warns": f"Node 2 warns: {rules}"}),
+                ([rpc(chain), rpc(stranger, warnings=[disk])],
+                 {"node-2-disconnected": "Node 2's chain does not hold the client's root",
+                  "node-2-warns": f"Node 2 warns: {disk}"}),
+                ([rpc(chain), rpc(chain, warnings=None)], {"node-2-failed": "Node 2's RPC failed"})):
+            self.assertEqual(light_relayer.choose(light_relayer.look_all(nodes, root)), (1, alerts))
 
     def test_it_says_when_no_node_sees_blocks_any_more(self):
         node = grow(GENESIS, 30)
 
-        def found(*nodes, age=180):
+        def found(*nodes, age=180, warning=""):
             """The alerts at the time 100,000 for nodes with their heights and the times of their newest blocks."""
-            views = [light_relayer.View("connected", Node(node.blocks[:height + 1]), height, seen)
+            views = [light_relayer.View("connected", Node(node.blocks[:height + 1]), height, seen, warning)
                      for height, seen in nodes]
             return light_relayer.choose(views, 3, age, 100_000)[1]
 
@@ -526,6 +542,8 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((found((30, fresh)), found((30, old), age=None), found((30, None))), ({}, {}, {}))
         self.assertEqual(found((30, old)), {"node-1-old": "Node 1 has seen no block for 180 minutes"})
         self.assertEqual(list(found((29, old), (30, old))), ["node-1-old", "node-2-old"])
+        self.assertEqual(sorted(found((30, fresh), (29, old), warning="!")),
+                         ["node-1-warns", "node-2-old", "node-2-warns"])
         # A node that lags behind another one is old as well.
         self.assertEqual(list(found((27, old), (30, fresh))), ["node-1-lagging"])
         with self.assertRaises(RegtestError):

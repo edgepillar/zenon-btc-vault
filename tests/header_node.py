@@ -89,6 +89,8 @@ class Headers:
         with self.lock:
             if method == "getblockcount":
                 return self.tip
+            if method == "getblockchaininfo":
+                return {"warnings": []}
             if method == "getblockhash":
                 if not self.first <= params[0] <= self.tip:
                     raise LookupError("Block height out of range")
