@@ -197,10 +197,11 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
    be, and for how long, before a deposit, before a refund, and before the
    client's root passes it. The [prices of a
-   forgery](../light-vault-design.md#what-a-forgery-costs) follow from
-   them. `CSV_DELAY` says how many blocks after the funding its depositor can
-   take the bitcoin back alone. The deposit takes about 180 of them with these
-   rules, and the payout has to confirm in the rest. So it is 1,008 there, a
+   forgery](../light-vault-design.md#what-a-forgery-costs) follow from them.
+   `CSV_DELAY` says how many blocks after the funding its depositor can take the
+   bitcoin back alone. The deposit takes about 180 of them with these rules, and
+   the payout has to confirm in the rest, after the domain's [withdrawal
+   delay](#a-deposit-and-its-refund) if there is one. So it is 1,008 there, a
    week. The module does not build with rules that contradict each other, such
    as a root that settles sooner than a refund. `ROOM` says for how many blocks
    to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a deposit pays
