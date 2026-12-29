@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { CAP_EXCEEDED, HEAD, relayLight, type LightDecision, type LightIO, type LightMemory, type LightView } from "./light-relayer.js"
-import { parseLightConfig, python, type LightServiceConfig } from "./light-relayer-service.js"
+import { parseLightConfig, python, Sight, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
 
@@ -30,7 +30,8 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; raised?: string[]; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    plasma?: number[]; closed?: LightView["closed"][]; change?: (string | undefined)[]; times?: number[]; during?(round: number): void
+    plasma?: number[]; lacks?: Pick<LightView, "executor" | "gateway" | "unsettled">[]; closed?: LightView["closed"][]
+    change?: (string | undefined)[]; times?: number[]; during?(round: number): void
     submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
@@ -48,6 +49,7 @@ async function rounds(
       const change = options.change?.shift()
       return {
         momentum, inputs: BigInt(options.behind === undefined ? 0 : calls - (options.behind.shift() ?? 0)), read: async () => "",
+        ...options.lacks?.shift(),
         ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
         ...(change === undefined ? {} : { change }),
         ...(gives === undefined ? {} : { plasma: { address: "z1relayer", gives, takes: 60_000 } }),
@@ -97,6 +99,48 @@ test("it says so once the price of plasma could double and keep its longest call
   })
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["tick", "raised plasma", "tick", "tick", "cleared plasma", "tick"])
+})
+
+test("beside an executor of the operator's own it tells of that one, of the gateway and of a domain that nobody settles", async () => {
+  const { events } = await rounds([decision("tick"), decision("tick"), decision("tick"), decision("wait")], {
+    lacks: [{ gateway: "down" }, { gateway: "down", unsettled: "since then" }, { executor: "behind" }, {}],
+  })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), [
+    "raised gateway", "tick", "raised unsettled", "tick", "raised executor", "cleared gateway", "cleared unsettled", "tick",
+    "cleared executor",
+  ])
+})
+
+test("it decides from the newer of its own executor's state and Settlement's, or from the one that is there", () => {
+  const at = (inputs: bigint, name: string) => ({ status: "fulfilled" as const, value: { inputs, name } })
+  const down = (reason: string) => ({ status: "rejected" as const, reason: new Error(reason) })
+  const seen = (...asked: Parameters<typeof Sight.prototype.of<{ inputs: bigint; name: string }>>) => {
+    const { state, lacks } = sight.of(...asked)
+    return [state.name, lacks]
+  }
+  let sight = new Sight(20)
+  const waits = { received: 9n, waitingSince: 90n }
+  // Without an executor of its own it has one state only, and tells nothing of that.
+  assert.deepEqual(seen(at(7n, "settled"), undefined, waits, 500n), ["settled", {}])
+  assert.throws(() => seen(down("gone"), undefined, waits, 100n), /gone/)
+  assert.deepEqual(seen(at(7n, "settled"), at(9n, "own"), waits, 100n), ["own", {}])
+  assert.deepEqual(seen(down("gone"), at(9n, "own"), waits, 100n), ["own", { gateway: "The domain's gateway shows no state: gone" }])
+  assert.deepEqual(seen(at(7n, "settled"), down("gone"), waits, 100n),
+    ["settled", { executor: "The own executor shows no newer state: gone" }])
+  assert.deepEqual(seen(at(7n, "settled"), at(6n, "own"), waits, 100n),
+    ["settled", { executor: "The own executor shows no newer state: it has run 6 inputs, and Settlement's batches hold 7" }])
+  assert.throws(() => seen(down("both gone"), down("gone"), waits, 100n), /both gone/)
+  // Its own executor would show a call that no batch holds, so the relayer looks at Settlement's oldest input itself.
+  const unsettled = "The domain's inputs have waited for a batch since Momentum 90"
+  assert.deepEqual(seen(at(7n, "settled"), at(9n, "own"), waits, 109n), ["own", {}])
+  assert.deepEqual(seen(at(7n, "settled"), at(9n, "own"), waits, 110n), ["own", { unsettled }])
+  // Its own executor stands still while no batch comes either.
+  sight = new Sight(20)
+  const stands = (momentum: bigint, own = 8n) => seen(at(7n, "settled"), at(own, "own"), { received: 9n }, momentum)
+  assert.deepEqual(stands(100n), ["own", {}])
+  assert.deepEqual(stands(119n), ["own", {}])
+  assert.deepEqual(stands(120n), ["own", { executor: "The own executor has run 8 of 9 inputs since Momentum 100" }])
+  assert.deepEqual(stands(121n, 9n), ["own", {}])
 })
 
 test("it wakes when the client's clock needs an input", async () => {

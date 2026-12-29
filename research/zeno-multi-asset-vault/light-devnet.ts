@@ -32,6 +32,10 @@
 // the depositor's authorization and says that the payout may go out. Both wallets sign it, the operator's pays the fee, and
 // Core takes it before a refund could come.
 //
+// Then the operator runs an executor of its own, and the relayer looks at that one too. The domain's executor and its
+// gateway stop once more, and now the relayer still sees that the client has the blocks that it hands over. When the
+// operator's own executor stops, it goes by what Settlement holds. It tells its operator of both.
+//
 // At last the network goes on with a spork that no node here knows. All of them have to stand right below it and still
 // answer, and a program has to name the spork. Nothing can follow that.
 import assert from "node:assert/strict"
@@ -40,11 +44,14 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { GatewayClient, nodeSendSource, nodeSettlementSource } from "zeno-client"
 import { Address, settlement } from "znn-typescript-sdk"
 import {
-  DOMAIN_ID, FUSE_QSR, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, sendAndWait, waitFor, waitHeight,
+  DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, sendAndWait, waitFor, waitHeight,
 } from "../src/devnet.js"
-import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
+import {
+  ZNN_ASSET, caughtUp, compose, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx,
+} from "./lib.js"
 import { bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args } from "./light-flow.js"
 import { cookieDirectory } from "./light-service.js"
 
@@ -154,7 +161,7 @@ async function lightVault(ctx: Ctx) {
   try {
     const coins = await wallets<{ tip: number }>("start")
     const told = async (since: number, state: "raised" | "cleared", start = "", key = "failed") =>
-      await waitFor(`the relayer to say that it has ${state} the alert ${key}`, 300_000, async () =>
+      await waitFor(`the relayer to say that it has ${state} the alert ${key}`, 600_000, async () =>
         relayer.alerts.slice(since).some((alert) => alert.key === key && alert.state === state && alert.message.startsWith(start))
           ? true : undefined)
     await relayer.start()
@@ -360,14 +367,51 @@ async function lightVault(ctx: Ctx) {
     await waitForTip(paid.payoutHeight)
     assert.deepEqual(await status("status-3.json", LIMITS, second.fundingTxidRpc), { ended: 0, deposit: "authorized", findings: [] })
 
+    // The operator's own executor has the name of a pillar that settles nothing here. The next process of the relayer looks at
+    // it as well.
+    const startOwn = async () => {
+      await compose("start", "executor-dev2")
+      const id = await serviceContainer("executor-dev2")
+      await startExecutor(id)
+      return id
+    }
+    const ownExecutor = await startOwn()
+    await docker("start", await serviceContainer("gateway-dev2"))
+    const ownGateway = await GatewayClient.connect(GATEWAY_DEV2_URL, {
+      settlement: nodeSettlementSource(ctx.zenon.ledger), sends: nodeSendSource(ctx.zenon.ledger),
+    })
+    await caughtUp(ctx, ownGateway, ownExecutor, "the operator's executor", 600_000)
     assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
-    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outages.
+    await relayer.change((config) => ({ ...config, zenon: { ...config.zenon, executor: GATEWAY_DEV2_URL } }))
+    heard = relayer.alerts.length
+    await relayer.start()
+    // Nobody settles the domain, and its gateway shows nothing. Four blocks are enough for a call of their own.
+    await docker("stop", ctx.executor, domainGateway)
+    await told(heard, "raised", "The domain's gateway shows no state: ", "gateway")
+    const unseen = vault.relayed.length
+    const mined = await wallets<{ tip: number }>("mine", "4")
+    const alone = await waitFor("the relayer to see its call in its own executor", 600_000, async () =>
+      vault.relayed.slice(unseen).find(({ method }) => method === "relay"))
+    await docker("start", domainGateway)
+    await startExecutor(ctx.executor)
+    await told(heard, "cleared", "", "gateway")
+    await waitForTip(mined.tip)
+    // Now its own executor stops, and the relayer sees that Settlement holds more than that one shows.
+    heard = relayer.alerts.length
+    await docker("stop", ownExecutor)
+    await told(heard, "raised", "The own executor shows no newer state: ", "executor")
+    await startOwn()
+    await told(heard, "cleared", "", "executor")
+
+    assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
+    // A read can fail for a moment while the gateway and the node are some batches apart, and the domain's inputs wait long
+    // enough here for the relayer to say so. Nothing else went wrong but the outages.
     const raised = relayer.alerts
-    const keys = [...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed")
-    assert.deepEqual(keys, ["plasma", "node-1-failed", "paused", "change"])
+    const keys = [...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed" && key !== "unsettled")
+    assert.deepEqual(keys.sort(), ["change", "executor", "gateway", "node-1-failed", "paused", "plasma"])
     const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
     // Each of the relayer's processes says it again, and it stays so.
-    assert.deepEqual(states("node-1-failed"), ["raised", "raised", "raised"])
+    assert.deepEqual(states("node-1-failed"), Array(4).fill("raised"))
     assert.deepEqual(states("plasma"), ["raised", "cleared"])
     assert.deepEqual(states("paused"), ["raised", "cleared"])
     assert.deepEqual(states("change"), ["raised", "raised", "cleared"])
@@ -399,7 +443,7 @@ async function lightVault(ctx: Ctx) {
     await late("light-status", "LIGHT_STATUS", "status-1.json", `The Zenon node stands at Momentum ${enforced - 1}, .* spork "${SPORK}"`)
 
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v13", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v14", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
@@ -407,7 +451,7 @@ async function lightVault(ctx: Ctx) {
         sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
       cuts: { relayer: relayersCall, owner: ownersCall }, change: { hash: knownChange, at: Number(at) },
-      spork: { id: id.toString(), at: enforced }, signs: relayer.signs(),
+      beside: { sendHash: alone.sendHash, tip: mined.tip }, spork: { id: id.toString(), at: enforced }, signs: relayer.signs(),
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,

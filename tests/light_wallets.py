@@ -56,6 +56,11 @@ def mine(rpc, transactions=()):
     return height
 
 
+def more(rpc, blocks):
+    """Mines empty blocks."""
+    return {"tip": [mine(rpc) for _ in range(blocks)][-1]}
+
+
 def start(rpc):
     """Mines the chain up to a block with a coin for each wallet."""
     require(rpc.call("getblockcount") == 0, "Expected a chain without blocks above genesis")
@@ -148,6 +153,7 @@ def main():
     parser.add_argument("--cookie", type=Path, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("start", help="make the wallets and a chain with their coins")
+    commands.add_parser("mine", help="mine empty blocks").add_argument("blocks", type=int)
     commands.add_parser("keys", help="let the wallets share a release key").add_argument(
         "index", type=int, help="the deposit's number")
     commands.add_parser("pay", help="pay for the deposit").add_argument(
@@ -161,7 +167,8 @@ def main():
     signing.add_argument("--blocks", type=int, required=True)
     args = parser.parse_args()
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
-    answer = {"start": lambda: start(rpc), "keys": lambda: keys(rpc, args.index), "pay": lambda: pay(rpc, args.asked),
+    answer = {"start": lambda: start(rpc), "mine": lambda: more(rpc, args.blocks),
+              "keys": lambda: keys(rpc, args.index), "pay": lambda: pay(rpc, args.asked),
               "back": lambda: back(rpc, args.txid), "fork": lambda: fork(rpc, args.txid, args.height),
               "payout": lambda: payout(rpc, args.file, args.blocks)}[args.command]()
     print(json.dumps(answer), flush=True)
