@@ -308,15 +308,21 @@ export function current({ height, timestamp }: { height: number; timestamp: numb
 }
 
 // What Settlement says about the domain, from its record and the pause for
-// all domains at the node's frontier. A submit pause refuses every input and
-// ends by itself, unless the administrator lifts it before. A paused status
-// has no end of its own, and refuses deposits and payloads in chunks but not
-// a call without a deposit that fits one send.
+// all domains at the node's frontier. A submit pause refuses every input, and a
+// relay pause every payment out of the domain. Each ends by itself, unless the
+// administrator lifts it before. A paused status has no end of its own, and
+// refuses deposits and payloads in chunks but not a call without a deposit that
+// fits one send.
 export function domainView(
   info: Pick<SettlementDomainInfo, "status" | "backlogSinceHeight" | "pauseState">, all: SettlementPauseState | null,
 ): DomainView {
-  const view: DomainView = info.backlogSinceHeight === 0 ? {} : { waitingSince: BigInt(info.backlogSinceHeight) }
-  const ends = [all, info.pauseState].flatMap((pause) => pause?.submitPaused ? [pause.submitEndHeight] : [])
+  const pauses = [all, info.pauseState]
+  const unpaid = pauses.flatMap((pause) => pause?.relayPaused ? [pause.relayEndHeight] : [])
+  const view: DomainView = {
+    ...(info.backlogSinceHeight === 0 ? {} : { waitingSince: BigInt(info.backlogSinceHeight) }),
+    ...(unpaid.length === 0 ? {} : { unpaid: BigInt(Math.max(...unpaid)) }),
+  }
+  const ends = pauses.flatMap((pause) => pause?.submitPaused ? [pause.submitEndHeight] : [])
   if (ends.length > 0) {
     const until = BigInt(Math.max(...ends))
     return { ...view, closed: { reason: `submissions are paused until Momentum ${until} at the latest`, until } }
@@ -343,6 +349,8 @@ export function runtimeChange(
   const found = waiting.find(({ methodName, isExpired }) => methodName === `RegisterDomain/${domainId}` && !isExpired)
   return found && { at: found.dueHeight, hash: found.paramsHash.toString() }
 }
+
+export const unpaying = (until: bigint | string): string => `Settlement pays nothing out until Momentum ${until} at the latest`
 
 export const changing = ({ at, hash }: RuntimeChange): string =>
   `The domain's runtime changes at Momentum ${at} at the earliest, as announced under the hash ${hash}`

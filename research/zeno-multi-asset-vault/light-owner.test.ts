@@ -140,14 +140,16 @@ test("a status needs limits, and no key", () => {
 })
 
 test("a status finds what is wrong around the client", () => {
-  const well = { momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, change: null, waitingSince: 820 }
+  const well = {
+    momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, unpaid: null, change: null, waitingSince: 820,
+  }
   assert.deepEqual(around(well, LIMITS, "01"), {})
   assert.deepEqual(around({ ...well, quotaLeft: null, waitingSince: null }, LIMITS), {})
   const change = { at: 9_000, hash: "cd".repeat(32) }
   assert.deepEqual(around({ ...well, change }, LIMITS, "01", change.hash), {})
   for (const [wrong, key] of [
     [{ codeHash: "02" }, "module"], [{ immutable: false }, "module"], [{ closed: "a pause" }, "closed"], [{ waitingSince: 819 }, "waiting"],
-    [{ quotaLeft: 262_143 }, "storage"], [{ change }, "change"],
+    [{ quotaLeft: 262_143 }, "storage"], [{ change }, "change"], [{ unpaid: "9000" }, "unpaid"],
   ] as const) {
     assert.deepEqual(Object.keys(around({ ...well, ...wrong }, LIMITS, "01", "ab".repeat(32))), [key])
   }

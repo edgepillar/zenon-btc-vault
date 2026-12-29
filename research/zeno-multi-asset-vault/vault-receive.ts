@@ -46,7 +46,7 @@ export function parseReceiveConfig(text: string): ReceiveConfig {
 }
 
 // The name of the payment's token, if the payment is worth a block.
-export function worth({ amount, tokenStandard }: Payment): string | undefined {
+export function worth({ amount, tokenStandard }: Pick<Payment, "amount" | "tokenStandard">): string | undefined {
   return BigInt(amount.toString()) >= LEAST ? NAMES.get(tokenStandard.toString()) : undefined
 }
 

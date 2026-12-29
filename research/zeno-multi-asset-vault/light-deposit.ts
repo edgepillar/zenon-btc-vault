@@ -20,7 +20,7 @@
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
 import { readRules } from "./light-rules.js"
-import { changing, ConfigError, isInteger, isText, type CallRecord, type RuntimeChange } from "./spv-client.js"
+import { changing, ConfigError, isInteger, isText, unpaying, type CallRecord, type RuntimeChange } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
 
 export interface LightDepositConfig extends LightOwnerConfig {
@@ -119,9 +119,12 @@ async function main(configPath: string): Promise<void> {
   const held = { txid, authorize: deposit.authorize ?? false }
   const amount = BigInt(deposit.amount) + BigInt(rules.fees[deposit.asset])
   const lacking = async () => short(await client.balance(token), amount, deposit.asset)
-  // Why no bitcoin may go out yet, whatever the vault's state says.
-  const early = async () => {
-    const { closed } = (await client.domain()).domain
+  // Why the deposit may not go out yet, whatever the vault's state says, and the bitcoin even less.
+  const early = async (paying: boolean) => {
+    const { closed, unpaid } = (await client.domain()).domain
+    if (unpaid !== undefined) return `${unpaying(unpaid)}, so no deposit could come back`
+    const change = unknown(await client.change(), config.knownChange)
+    if (change !== undefined || !paying) return change
     return closed === undefined ? await lacking() : `Settlement takes no deposit: ${closed.reason}`
   }
   const io = lightIO(client, config, rules, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
@@ -132,7 +135,7 @@ async function main(configPath: string): Promise<void> {
       if (step.step !== "pay" && step.step !== "register") return step
       const kept = stuck(BigInt(deposit.amount), await client.mostPaid(asset), deposit.asset)
       if (kept !== undefined) return { ...step, step: "refused", method: null, reason: kept, payment: null }
-      const reason = unknown(await client.change(), config.knownChange) ?? (step.step === "pay" ? await early() : undefined)
+      const reason = await early(step.step === "pay")
       return reason === undefined ? step : { ...step, step: "wait", method: null, reason, payment: null }
     },
     pays: ({ step }) => step === "register",

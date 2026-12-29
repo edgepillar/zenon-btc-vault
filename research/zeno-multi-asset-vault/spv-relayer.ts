@@ -49,6 +49,9 @@ export interface DomainView {
   // Momentum at which that ends by itself, if there is one. With `short` it
   // still takes calls without a deposit that fit one send.
   closed?: { reason: string; short?: boolean; until?: bigint }
+  // The Momentum until which Settlement pays nothing out at the latest, if it
+  // has paused that.
+  unpaid?: bigint
   // The Momentum since which the oldest input without a batch waits.
   waitingSince?: bigint
 }

@@ -16,7 +16,7 @@ import {
   ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, keyPair, publishBlock, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
-  ONE_ZNN, ZNN_ASSET, expectStatus, relay, release, send, track, user, verified, type Ctx, type Tracked,
+  ONE_ZNN, ZNN_ASSET, expectStatus, send, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
 import type { LightDeployConfig } from "./light-deploy.js"
 import type { LightDepositConfig } from "./light-deposit.js"
@@ -131,13 +131,16 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     return path
   }
   // Runs a program that ends by itself, or is killed once it says `killAt`, and prints what it says. `said` gives what
-  // follows each of its markers.
-  const tool = async (name: string, args: string[], { input = "", killAt }: { input?: string; killAt?: string } = {}) => {
+  // follows each of its markers. `hear` gets all that it has said so far, whenever it says more.
+  const tool = async (
+    name: string, args: string[], { input = "", killAt, hear }: { input?: string; killAt?: string; hear?: (heard: string) => void } = {},
+  ) => {
     const running = run(process.execPath, ["--import", "tsx", `flows/${name}.ts`, ...args])
     running.child.stdin?.end(input)
     let heard = ""
     running.child.stdout?.on("data", (text: string) => {
       heard += text
+      hear?.(heard)
       if (killAt !== undefined && heard.includes(killAt)) running.child.kill("SIGKILL")
     })
     const { stdout } = await running.catch((error: Error & { signal?: string; stdout: string }) => {
@@ -367,8 +370,10 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     return { ended: code, deposit: seen.deposit, findings: Object.keys(seen.findings ?? {}) }
   }
 
-  // Lets the depositor's program get the deposit back, and follows it to the depositor's account on L1.
-  const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint) => {
+  // Lets the depositor's program get the deposit back, and brings it to the depositor's account on L1 with another program,
+  // which relays and releases it unless an executor comes first. If Settlement pays nothing out at first, `paused` runs once
+  // the program says so.
+  const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint, paused?: () => Promise<void>) => {
     const address = user.address.toString()
     const unreceived = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
     const existing = new Set(unreceived.list.map((block) => block.hash.toString()))
@@ -386,8 +391,16 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       ["L1_WITHDRAWAL", contract, address, ZNN_ASSET.toString(), amount.toString()])
 
     const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
-    const releasedBefore = await relay(ctx, "deposit paid back by a light client", item.outboxId)
-    await release(ctx, "deposit paid back by a light client", item.outboxId, amount, releasedBefore)
+    let waited: Promise<void> | undefined
+    const brought = await tool("vault-withdraw", [join(files, "refund.json")], {
+      hear: (heard) => { if (heard.includes("Settlement pays nothing out until Momentum ")) waited ??= paused?.() },
+    })
+    await waited
+    const sent = brought<{ what: string; id: string | null; sendHash: string }>("VAULT_WITHDRAW_SENT")
+    assert.equal(waited === undefined, paused === undefined)
+    // Without an executor the program has done both itself.
+    if (paused !== undefined) assert.deepEqual(sent.map(({ what, id }) => [what, id]), [["relay", item.outboxId], ["release", null]])
+    assert.equal(brought<Told>("VAULT_WITHDRAW_STEP").at(-1)?.step, "done")
     const returned = await waitFor("the exact L1 refund send", 180_000, async () => {
       const blocks = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
       const matches = blocks.list.filter((block) => !existing.has(block.hash.toString()) &&
@@ -401,7 +414,9 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     assert.deepEqual([taken?.token, taken?.amount, taken?.from], ["ZNN", amount.toString(), from])
     const block = await ctx.zenon.ledger.getAccountBlockByHash(Hash.parse(taken?.receiveHash ?? ""))
     assert.ok(block?.confirmationDetail !== undefined, "No Momentum holds the refund's receive")
-    return { sendHash: taken?.sendHash, receiveHash: taken?.receiveHash }
+    return {
+      outboxId: item.outboxId, brought: sent.map(({ sendHash }) => sendHash), sendHash: taken?.sendHash, receiveHash: taken?.receiveHash,
+    }
   }
 
   // What every run's receipt has.

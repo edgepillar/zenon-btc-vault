@@ -352,6 +352,7 @@ node --import tsx flows/light-deploy.ts --costs "$HOME/deploy.json"
 node --import tsx flows/light-relayer-service.ts --check "$HOME/relayer.json"
 node --import tsx flows/light-deposit.ts "$HOME/deposit.json"
 node --import tsx flows/light-refund.ts "$HOME/refund.json"
+node --import tsx flows/vault-withdraw.ts "$HOME/refund.json"
 node --import tsx flows/light-release.ts "$HOME/release.json"
 node --import tsx flows/light-status.ts "$HOME/status.json"
 ```
@@ -707,9 +708,20 @@ The vault pays a deposit back only while somebody keeps its client running. If
 nobody does, the refund's program says that no input has reached the client, and
 waits. The owner depends on nobody for that. Until the deposit is back, a
 [relayer](#running-a-relayer) of the owner's own can do it, with another account
-and the same Bitcoin node. One that is started by hand has a `passwordFile` in
-place of `passwordCredential` and its `state` in the home directory. It needs no
-webhook, but `"alert": ["/usr/bin/true"]`, since its output has the alerts too.
+and the same Bitcoin node. One that is started by hand runs as the owner, so the
+node may keep the owner's wallet. It has a `passwordFile` in place of
+`passwordCredential` and its `state` in the home directory. It needs no webhook,
+but `"alert": ["/usr/bin/true"]`, since its output has the alerts too.
+
+Nor does the way from the vault to the owner's account depend on an executor.
+Settlement lets anybody relay a payment and release it, and pays its recipient
+all the same. If a deposit that the vault has paid back or refused has not come
+an hour after the withdrawal delay,
+[`vault-withdraw.ts`](../vault-withdraw.ts) brings it, with the configuration of
+the refund or of the deposit. It ends once nothing is on its way to the account
+any more, and then `vault-receive.ts` takes the payment. It only needs a gateway
+that shows the domain's messages, and any gateway will do, since the program
+checks each message against the batch that Settlement holds.
 
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
 plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a
@@ -938,6 +950,7 @@ program found the last time.
 | `warning` | The node warns of something itself, in its own words |
 | `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
 | `closed` | Settlement takes no calls |
+| `unpaid` | Settlement pays nothing out of the domain. That is meant for a fault that endangers what it holds, so nobody should deposit now |
 | `change` | The administrator has announced another runtime for the domain. With its hash as `knownChange` in the configuration it is no finding any more |
 | `storage` | The vault has less storage quota left than `limits.storage` |
 | `room` | The vault has room for fewer than `limits.room` blocks to come, so it takes no deposit |
@@ -976,12 +989,14 @@ program found the last time.
   the owner's program hands none over. A larger one has to come in parts, each
   with a payment of its own.
 - The administrator can also pause a domain and change its runtime, which the
-  [older note](../registrar-spv.md#what-remains-trusted) describes. A change of
-  the runtime is announced two days ahead at least. Without a payout a deposit
-  comes back more than eight days after the payment, so its owner cannot get out
-  before such a change and has to trust that address. A change that is announced
-  already keeps the owner's program from [asking for the
-  bitcoin](#a-deposit-and-its-refund).
+  [older note](../registrar-spv.md#what-remains-trusted) describes. Another
+  pause stops what Settlement pays out, for two weeks at a stretch at most. What
+  the vault has paid back waits for its end then, and the owner's program hands
+  no deposit over. A change of the runtime is announced two days ahead at least.
+  Without a payout a deposit comes back more than eight days after the payment,
+  so its owner cannot get out before such a change and has to trust that
+  address. A change that is announced already keeps the owner's program from
+  [asking for the bitcoin](#a-deposit-and-its-refund).
 - The fee is a part of the module, so it cannot follow the price of quota. The
   contract keeps the fees, since no call pays them out.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
