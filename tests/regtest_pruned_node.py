@@ -1,17 +1,20 @@
-"""The owner of a deposit asks a pruned node, which no longer has the block of the payment.
+"""What a real node says of itself reaches those who depend on it.
 
-The program then says which block is missing, also when it reads one block after another. A block that the node still
-has is proven as usual.
+The owner of a deposit asks a pruned node, which no longer has the block of the payment. The program then says which
+block is missing, also when it reads one block after another. A block that the node still has is proven as usual. And
+when the node refuses a chain that is much longer than its own, it warns of that, and the relayer's operator hears it.
 
     python3 -B -m tests.regtest_pruned_node <empty directory> <bitcoind>
 """
 
 import argparse
 from pathlib import Path
+from types import SimpleNamespace
 
 from regtest import RegtestError, require, start_regtest
 from tests import regtest_vault_spv_core as core
 from vault_evidence.light_owner import Node
+from vault_evidence.light_relayer import choose, look_all
 
 # Small files for the blocks, some 250 in each.
 OPTIONS = ("-fastprune", "-prune=1")
@@ -25,6 +28,23 @@ def says(rpc, low, txid, expected):
         require(expected in str(error), f"Expected '{expected}', not '{error}'")
     else:
         raise RegtestError(f"Expected '{expected}'")
+
+
+def warns(rpc, height):
+    """The node refuses its ten newest blocks, and later takes them back."""
+    root = SimpleNamespace(height=height, hash=bytes.fromhex(rpc.call("getblockhash", height))[::-1])
+    tip = rpc.call("getblockcount")
+    refused = [rpc.call("getblockhash", at) for at in (tip, tip - 9)]
+    require(choose(look_all([rpc], root)) == (1, {}), "Expected a node that warns of nothing")
+    for block in refused:
+        rpc.call("invalidateblock", block)
+    _, alerts = choose(look_all([rpc], root))
+    require(list(alerts) == ["node-1-warns"] and alerts["node-1-warns"].startswith("Node 1 warns: Found invalid chain"),
+            f"Expected the node's own warning, not {alerts}")
+    rpc.call("reconsiderblock", refused[1])
+    require(rpc.call("getblockcount") == tip and choose(look_all([rpc], root)) == (1, {}),
+            "Expected the warning to end with its cause")
+    print("PASS: " + alerts["node-1-warns"], flush=True)
 
 
 def run(bitcoind, datadir):
@@ -44,7 +64,8 @@ def run(bitcoind, datadir):
         says(rpc, 100, bytes(32), f"The node does not have block {lowest - 1}, and no block above that holds")
         _, height, *_ = Node(rpc).find([bytes.fromhex(kept)[::-1]])
         require(height == lowest, "Expected the lowest block that the node keeps")
-    print(f"PASS: a node that keeps blocks from {lowest} on says that it lacks block {lowest - 1}", flush=True)
+        print(f"PASS: a node that keeps blocks from {lowest} on says that it lacks block {lowest - 1}", flush=True)
+        warns(rpc, lowest)
 
 
 def main():
