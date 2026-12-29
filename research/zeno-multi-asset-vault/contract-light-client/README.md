@@ -178,6 +178,8 @@ The programs below ask nodes of your own: Bitcoin Core, a Zenon node, or both.
 They have to be level with their networks first. If the newest Momentum of the
 Zenon node is ten minutes old, a program says so. It goes by the clock of its
 machine, so let that follow the time of the network, as `timedatectl` shows it.
+The network changes its rules with sporks. A node whose version does not know a
+new one stands from then on, and the program names that spork.
 
 The examples expect Bitcoin Core as a service of the user `bitcoin`, with its
 data in `/var/lib/bitcoind`. Core writes the cookie for its commands there, for
@@ -577,7 +579,7 @@ meanwhile. Nothing posts the end of `unit-failed`.
 | `change` | Settlement's administrator has announced another runtime for the domain | See what changes, and whether this repository has a version of the programs for it. The relayer goes on meanwhile. The alert ends once the change is in force or has lapsed |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
-| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. If the gateway does not answer, the relayer sees nothing and sends nothing until it does, or until you name another one or an executor of your own. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. If that node does not answer, start it. The relayer waits for it, also after a restart of the machine. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. If the gateway does not answer, the relayer sees nothing and sends nothing until it does, or until you name another one or an executor of your own. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. If the reason names a spork, install a newer version of that node. If the node does not answer, start it. The relayer waits for it, also after a restart of the machine. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
