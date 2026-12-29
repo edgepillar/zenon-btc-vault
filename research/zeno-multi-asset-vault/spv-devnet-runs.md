@@ -15,8 +15,8 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `1526566`, passed on 28 December 2026 in 87 minutes once the
-devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
+The run told of here, at `70ec650`, passed on 29 December 2026 in 92 minutes
+once the devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
 of each deposit. The relayer is a service of systemd with a user of its own,
@@ -60,16 +60,25 @@ that can break the connection.
    killed one had written down. It told of the pause too, and kept its answer
    back for three rounds. `light-status.ts` named the pause, the branch and the
    13 blocks that the client lacked, and ended with an error. Once the pause was
-   over, the relayer sent the answer in two pieces.
+   over, the relayer sent the answer in two pieces. Then the administrator
+   announced another runtime for the domain. The relayer told its operator from
+   which Momentum on that can come, and `light-status.ts` named it.
 5. The refund's old proof failed (code 1), and the new one did too (code 7)
    until the branch had led for the contract's delay. Then
-   [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 742,513 gas. The
-   withdrawal was relayed and released, and the depositor took it with
-   `vault-receive.ts`, along with the 8 ZNN of a call that the vault had
-   refused. A second refund failed (code 13). Then the relayer lost its node
-   again, and the flow killed it. This time systemd started it after 30 seconds,
-   while the node was still down. It told its operator so, waited, and went on
-   once the node was back.
+   [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 742,513 gas. By
+   then the administrator had paused what Settlement pays out.
+   [`vault-withdraw.ts`](vault-withdraw.ts) said until when, `light-status.ts`
+   named it, and the program for a deposit handed nothing over. The flow stopped
+   the domain's executor and lifted the pause. So nobody but the depositor was
+   left to relay the refund and to release it, and `vault-withdraw.ts` did both.
+   The depositor took it with `vault-receive.ts`, along with the 8 ZNN of a call
+   that the vault had refused. Then the executor came back. A second refund
+   failed (code 13). Then the relayer lost its node again, and the flow killed
+   it. This time systemd started it after 30 seconds, while the node was still
+   down. It told its operator so, waited, and went on once the node was back.
+   The depositor's program asked for no bitcoin before the announced change.
+   Told its hash, it did. The change went into force, the relayer told its
+   operator so, and all that follows ran on the new runtime.
 6. The depositor paid for two more deposits, in blocks 122 and 124. When the
    program had just sent its call for the first of them, the domain's executor
    and its gateway stopped, and the flow killed the program. Settlement took the
@@ -88,21 +97,26 @@ that can break the connection.
    them twice. It pays no fee itself, so a second transaction paid 1,385 sats
    for both. Core took them in block 126, and a refund could not have come
    before block 130. A last look from outside found nothing wrong.
+8. At last the account that holds the devnet's sporks activated one that no
+   version of the node knows. The nodes stood right below it and still answered,
+   and no Momentum came any more. `light-status.ts`, with a clock that ran
+   eleven minutes ahead, named the spork and asked for a newer version of the
+   node.
 
 Four of the programs first got a clock that ran eleven minutes ahead:
 `vault-receive.ts`, `light-deploy.ts`, `light-status.ts` and `light-deposit.ts`.
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 65 calls, all of them successful, with
-45,354,989 gas and 1,084,341 for the dearest, of the 2 million that the flow
-gives each call. Two more were on their way when the flow killed it. Its alerts
-went to a webhook, and it raised no others than those of the first Bitcoin node,
-which every start repeats, of its Zenon node, of the pause and of the gateway.
-It gave 73 signs of life to a monitor.
+The relayer has the receipts of 71 calls, all of them successful, with
+48,188,973 gas and 1,084,341 for the dearest, of the 2 million that the flow
+gives each call. Its alerts went to a webhook, and it raised no others than
+those of the first Bitcoin node, which every start repeats, of its Zenon node,
+of the pause, of the announced change and of the gateway. It gave 76 signs of
+life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52368482979/job/161978241374)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52446164051/job/162240797033)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -139,6 +153,12 @@ the devnet is up:
 | [`3abcc0c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52334958139/job/161863296859) | 28 | 85 | The alert names the Zenon node. In the run before one said only "socket not ready" |
 | [`9648810`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52365994087/job/161969692361) | 28 | 87 | The programs renew their client of the gateway after an hour, since `zeno-client` keeps the roots of every batch as long as it lives |
 | [`1526566`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52368482979/job/161978241374) | 28 | 87 | The alert names the gateway |
+| [`ed24ac9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52412154438/job/162127156122) | 29 | 90 | The programs say when another program of their account has taken a block's place |
+| [`e4a4749`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52415275252/job/162137129955) | 29 | 89 | The domain gets another runtime, which its administrator announces before. The change came about a minute before it would have lapsed |
+| [`c61f2c6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52432035745/job/162193724110) | 29 | 91 | The depositor brings the refund to Zenon with `vault-withdraw.ts` while no executor runs. Until then the flow did that with the devnet's own code, unless an executor came first |
+| [`e09d5ef`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52434864473/job/162203301880) | 29 | 91 | A program asks the node for its sporks once the newest Momentum is old |
+| [`71531a4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52449198176/job/162250869292) | 29 | 92 | An alert says when it is the gateway that lags behind Settlement. This branch did not have the next row's change yet |
+| [`70ec650`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52446164051/job/162240797033) | 29 | 92 | The network goes on with a spork that no node knows |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
