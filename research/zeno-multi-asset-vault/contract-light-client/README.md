@@ -994,10 +994,17 @@ program found the last time.
   deposit back in one call, which fails above that bound. So such a deposit
   would stay in the vault until Settlement's administrator raises the bound, and
   the owner's program hands none over. A larger one has to come in parts, each
-  with a payment of its own. By Zeno's specification a domain on mainnet will
-  also bound how much more of an asset leaves it in a day than has come in. If
-  many leave at once, a refund can wait at Settlement for another day, and
-  anybody can relay it then.
+  with a payment of its own. By [Zeno's
+  specification](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#219-withdrawal-caps-and-the-withdrawal-window)
+  a domain on mainnet will also bound how much more of an asset leaves it in a
+  day than has come in. If many leave at once, a refund can wait at Settlement
+  for another day, and anybody can relay it then.
+- The programs fit Zeno's release 0.1.1. On mainnet a batch will be [final once
+  Settlement has accepted
+  it](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#13-batches-and-proofs),
+  and whoever relays a payment will pay it out with that, without a queue.
+  `vault-withdraw.ts` waits for the one and releases the other, so it has to
+  follow.
 - The administrator can also pause a domain and change its runtime, which the
   [older note](../registrar-spv.md#what-remains-trusted) describes. Another
   pause stops what Settlement pays out, for two weeks at a stretch at most. What
