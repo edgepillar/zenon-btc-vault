@@ -1779,7 +1779,7 @@ the start, the chunks and the finalize one after another, pays the price of the
 payload in ZNN with the finalize, and after a round that failed sends only the
 chunks that Settlement does not hold yet; it keeps them for about eight hours.
 Each block of 15 KiB needs about 1.1 million plasma at the lowest price, that of
-514 fused QSR, and the plasma is back a Momentum later. So the relayer's account
+529 fused QSR, and the plasma is back a Momentum later. So the relayer's account
 needs ZNN for the price and fused QSR for at least one chunk, and each round
 reads both. The administrator can raise the price, and `funds` shows that too.
 The operator then sends ZNN to the account. Nothing but the service may extend

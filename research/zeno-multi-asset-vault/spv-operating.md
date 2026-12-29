@@ -105,7 +105,7 @@ configuration for the vault above:
   each byte, on the devnet 0.00001. A usual day takes about 160 KB, which is 1.6
   ZNN at that price, and the day after a week without calls 2.4 MB, which is 24.
   Settlement's administrator can change the price. Send the ZNN to the account,
-  and the service receives it by itself. One chunk needs the plasma of 514 fused
+  and the service receives it by itself. One chunk needs the plasma of 529 fused
   QSR at the lowest price. Others can push that price up, and the relayer then
   pays it as far as its fused QSR goes. Fused QSR is not spent, so fuse many
   times as much. With 5,000 QSR the calls land until the price is above nine
@@ -265,7 +265,7 @@ replaced by one with a higher fee, name both. Once the vault has paid, the
 domain's executor sends the deposit on to the owner's account after the domain's
 withdrawal delay, and the owner receives it there with any wallet.
 
-The owner's account needs fused QSR for the plasma of its calls, about 280 for
+The owner's account needs fused QSR for the plasma of its calls, about 300 for
 one of 8 KB at the lowest price, and ZNN while the refund lies far above the
 checkpoint, since long calls go in chunks. Once the checkpoint has passed the
 refund, the calls are short and no longer depend on the relayer.

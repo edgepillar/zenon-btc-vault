@@ -393,7 +393,7 @@ its chain ID is made from. The program ends if the gateway has another one:
 
 The account pays for each byte of the module and of the quota. At the devnet's
 prices of 0.00001 ZNN a byte that is 0.55 and 13.1 ZNN. The module goes out in
-four chunks, each of which needs the plasma of some 500 fused QSR at the lowest
+four chunks, each of which needs the plasma of some 530 fused QSR at the lowest
 price. An account with less does proof of work for many minutes instead.
 
 The program prints the contract's ID. Put it into `vault` as `contract` then.
@@ -472,7 +472,7 @@ for no more blocks at all, the relayer keeps them back until the root has made
 some.
 
 Each of its calls fits one send, so it costs no ZNN. The longest has about 400
-bytes, for which the account needs some 30 fused QSR at the lowest price of
+bytes, for which the account needs some 45 fused QSR at the lowest price of
 plasma. QSR is not spent, and others can push that price up, so fuse many times
 as much. An account with less does proof of work for each call. Count only what
 you have fused yourself, since others can fuse QSR for the account and take it
@@ -742,7 +742,7 @@ that shows the domain's messages, and any gateway will do, since the program
 checks each message against the batch that Settlement holds.
 
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
-plasma of some 80 to 170 fused QSR at the lowest price, and 280 for a piece of a
+plasma of some 95 to 195 fused QSR at the lowest price, and 300 for a piece of a
 long coinbase. With less it does proof of work, which takes minutes for each
 call.
 

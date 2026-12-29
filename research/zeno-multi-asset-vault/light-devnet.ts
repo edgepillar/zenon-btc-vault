@@ -76,8 +76,8 @@ const STORAGE = 196_608n
 // backlog would never shrink. So the relayer sends one only when the client's clock would stand, which it then does for
 // some Momentums.
 const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, storageAlert: 16_384, gasPerDay: 1_000_000_000 }
-// Forty QSR give 84,000 plasma. The relayer's longest call takes some 60,000 at the lowest price.
-const SCARCE = 4_000_000_000n
+// Sixty QSR give 126,000 plasma. The relayer's longest call takes 91,668 at the lowest price.
+const SCARCE = 6_000_000_000n
 // The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
