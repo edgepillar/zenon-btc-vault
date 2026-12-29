@@ -20,15 +20,15 @@
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
 // or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the vault runs out
-// of `storage`, Settlement has `paused` and takes no calls, a `change` of the domain's runtime is announced, the contract
-// `refused` a call, no batch held one for long (`unsettled`), or a round has `failed`. While Settlement takes no calls the
-// loop sends none, and it goes on once the pause ends.
+// of `storage` or the relayer's account of `plasma`, Settlement has `paused` and takes no calls, a `change` of the domain's
+// runtime is announced, the contract `refused` a call, no batch held one for long (`unsettled`), or a round has `failed`.
+// While Settlement takes no calls the loop sends none, and it goes on once the pause ends.
 //
 // Where the client lies far behind, the blocks alone could use up a day's budget within hours. Then its clock would stand for
 // the rest of the day, and its root with it. So the last tenth of the budget is for the clock: blocks go only when that needs
 // an input. And calls for more room take no more than the first half. A spent budget withholds every call but an answer to a
 // branch.
-import { reasonOf, RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
+import { PLASMA_AHEAD, reasonOf, RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
 export const MOMENTUM_MS = 10_000
@@ -85,6 +85,9 @@ export interface LightView {
   // The storage quota that the vault has left, in bytes, if the caller reads it. A call that needs more fails, and with
   // it the relayer's answer to a branch.
   storageLeft?: number
+  // The relayer's account, the plasma that its fused QSR gives, and what the relayer's longest call takes at the price of the
+  // moment, if the caller reads them.
+  plasma?: { address: string; gives: number; takes: number }
   // Why Settlement takes no calls now, if the caller asks it, and the Momentum at which that ends at the latest.
   closed?: { reason: string; until?: bigint }
   // What the administrator has announced for the domain's runtime, if the caller asks and there is something.
@@ -186,9 +189,13 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       if (sent !== undefined && sent.heard && sent.inputs <= view.inputs) sent = undefined
       fills = fills.filter((inputs) => inputs > view.inputs)
       forgetSpent(budget, now())
-      const { storageLeft, closed } = view
+      const { storageLeft, closed, plasma } = view
       await set("storage", storageLeft !== undefined && storageLeft < storageAlert
         ? `The vault has ${storageLeft} bytes of storage quota left` : undefined)
+      // The price can rise by a tenth with every Momentum, so this comes before a call has to wait for it.
+      await set("plasma", plasma !== undefined && plasma.gives < PLASMA_AHEAD * plasma.takes
+        ? `The QSR fused for the relayer's account ${plasma.address} gives ${plasma.gives} plasma, and its longest call takes ` +
+          `${plasma.takes} at the present price` : undefined)
       await set("paused", closed === undefined ? undefined : `Settlement takes no calls: ${closed.reason}`)
       await set("change", view.change)
       await set("unsettled", unsettled)

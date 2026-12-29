@@ -25,6 +25,8 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const DECISION_TIMEOUT_MS = 4 * 60 * 1000
 // The least gas that every call of the vault fits, with the starting values of Zeno's next gas table.
 export const LIGHT_PLASMA_LIMIT = 2_000_000n
+// The arguments of the relayer's longest call, which hands over eight blocks in 44 bytes each.
+const LONGEST = [0n, new Uint8Array(32), new Uint8Array(8 * 44)]
 
 export interface LightServiceConfig {
   zenon: ZenonConfig
@@ -201,11 +203,12 @@ async function service(configPath: string): Promise<void> {
       // Every call of the relayer fits one send, which a paused status lets pass.
       const { closed } = (await client.domain()).domain
       const change = await client.change()
+      const plasma = await client.plasma("relay", LONGEST)
       void heart?.beat().then((error) => {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
       return {
-        momentum, inputs: held, read: async (raw) => await leaf(`0x${raw}`),
+        momentum, inputs: held, read: async (raw) => await leaf(`0x${raw}`), plasma: { address: key.address.toString(), ...plasma },
         ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
         ...(closed === undefined || closed.short ? {} : { closed }),
         ...(change === undefined ? {} : { change: changing(change) }),
