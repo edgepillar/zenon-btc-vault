@@ -796,7 +796,8 @@ that and signs nothing itself. It waits until Settlement has finalized a batch
 with the authorization. The signer's own Bitcoin node has to show the payment,
 as deep as the module asks and unspent. Then the program prints the output, the
 recipient and the first block that could hold a refund instead. It has no key
-and needs none:
+and needs none. `owner` is the depositor's Zenon account, and the rest of
+`deposit` is what the parties have agreed on:
 
 ```json
 {
@@ -856,7 +857,8 @@ between the two rounds of a signature.
 
 1. Every signer shows two public keys for the deposit with `wallet share 0`.
    The number is another one for each deposit. The signers send each other the
-   `release` keys, and the depositor sends the others its `refund` key too.
+   `release` keys, and the depositor sends the others its `refund` key and the
+   address of its Zenon account too.
 2. Each of them makes the output from these keys:
 
    ```sh
