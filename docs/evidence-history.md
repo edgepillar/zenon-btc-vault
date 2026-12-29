@@ -921,6 +921,12 @@ are down, and by Settlement while its own one is.
 [2026-12-29 light vault own executor manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-own-executor.json) ·
 [2026-12-29 light vault own executor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-own-executor)
 
+A ninety-second added the log of one more on the devnet. The account that
+deploys the vault and the relayer's begin without fused QSR, and do proof of
+work for their first blocks.
+[2026-12-29 light vault without qsr manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-without-qsr.json) ·
+[2026-12-29 light vault without qsr checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-without-qsr)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

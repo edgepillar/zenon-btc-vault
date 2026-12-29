@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `6f75d23`, passed on 29 December 2026 in 99 minutes once the
+The latest run, at `c7b45ea`, passed on 29 December 2026 in 98 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -28,16 +28,17 @@ node by WebSocket, as the page configures them, through a [link](light-link.ts)
 that can break the connection.
 
 1. A new account got 20 ZNN and 60 payments too small to be worth a block.
-   [`vault-receive.ts`](vault-receive.ts) took the first and left the others.
+   [`vault-receive.ts`](vault-receive.ts) took the first and left the others. No
+   QSR was fused for the account yet, so it did proof of work for that.
    [`light-deploy.ts`](light-deploy.ts) deployed the module from that account
    with half of the storage that the run needs. The flow killed the program as
    soon as its deployment was out, and again after its purchase. Started a third
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
-   operator that the QSR fused for its account would not do at twice the price
-   of plasma, and that this was over once somebody had fused more. It put the
-   client into the contract and brought it to block 102. The first of its two
-   Bitcoin nodes did not answer, so it followed the second one and told its
+   operator that no QSR was fused for its account. It put the client into the
+   contract with a call that took 82 seconds of proof of work, and by then
+   somebody had fused some. It brought the client to block 102. The first of its
+   two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
    [`light-status.ts`](light-status.ts) looked from outside and found nothing
    wrong.
@@ -117,14 +118,14 @@ To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
 The relayer has the receipts of 76 calls, all of them successful, with
-50,993,659 gas and 1,082,058 for the dearest, of the 2 million that the flow
+50,741,548 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 83 signs of life to a monitor.
+own executor. It gave 82 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -170,6 +171,7 @@ the devnet is up:
 | [`f17982a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52463720304/job/162298536614) | 29 | 94 | The relayer says when too little QSR is fused for its account |
 | [`737a661`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52465119717/job/162303132984) | 29 | 97 | The operator runs an executor of its own, and the relayer goes by the newer of two states. Until then it would have read that executor alone |
 | [`6f75d23`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998) | 29 | 99 | The relayer starts with 60 fused QSR. In the two runs before it had 40, which [do not pay for its longest call](contract-light-client/README.md#running-a-relayer) |
+| [`c7b45ea`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173) | 29 | 98 | Two accounts begin without fused QSR and do proof of work |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
