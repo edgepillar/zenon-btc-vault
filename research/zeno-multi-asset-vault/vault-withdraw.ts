@@ -10,13 +10,11 @@
 //
 //   tsx vault-withdraw.ts refund.json
 import { Hash, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { checkCommon, ConfigError, isInteger, unpaying, type KeyConfig, type VaultClient, type ZenonConfig } from "./spv-client.js"
+import { checkCommon, ConfigError, isInteger, unpaying, type KeyConfig, type PlaceConfig, type VaultClient } from "./spv-client.js"
 import { follow, open, runProgram, waiter, type OwnerStep } from "./spv-owner.js"
 import { worth } from "./vault-receive.js"
 
-export interface WithdrawConfig {
-  zenon: ZenonConfig
-  vault: { contract: string; interface: string }
+export interface WithdrawConfig extends PlaceConfig {
   key: KeyConfig
   intervalMs: number
   plasmaLimit: string
