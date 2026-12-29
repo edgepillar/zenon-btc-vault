@@ -30,7 +30,7 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; raised?: string[]; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; change?: (string | undefined)[]; times?: number[]; during?(round: number): void
+    plasma?: number[]; closed?: LightView["closed"][]; change?: (string | undefined)[]; times?: number[]; during?(round: number): void
     submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
@@ -43,12 +43,14 @@ async function rounds(
     open: async () => {
       momentum += 10n
       const storageLeft = options.storage?.shift()
+      const gives = options.plasma?.shift()
       const closed = options.closed?.shift()
       const change = options.change?.shift()
       return {
         momentum, inputs: BigInt(options.behind === undefined ? 0 : calls - (options.behind.shift() ?? 0)), read: async () => "",
         ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
         ...(change === undefined ? {} : { change }),
+        ...(gives === undefined ? {} : { plasma: { address: "z1relayer", gives, takes: 60_000 } }),
       }
     },
     decide: async (_values, _momentum, memory) => {
@@ -87,6 +89,14 @@ test("it goes on as soon as Settlement has taken a call", async () => {
     [0n, undefined], [110n, [29, hash(29), 1n]], [120n, [33, hash(33), 2n]], [130n, [33, hash(33), 2n]], [130n, undefined],
   ])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [100, 100, 100])
+})
+
+test("it says so once the price of plasma could double and keep its longest call out", async () => {
+  const { events } = await rounds([...Array<LightDecision>(4).fill(decision("tick")), decision("wait")], {
+    plasma: [120_000, 119_999, 30_000, 120_000, 120_000],
+  })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
+    ["tick", "raised plasma", "tick", "tick", "cleared plasma", "tick"])
 })
 
 test("it wakes when the client's clock needs an input", async () => {

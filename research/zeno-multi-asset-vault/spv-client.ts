@@ -614,6 +614,16 @@ export class VaultClient {
     return asked / base
   }
 
+  // The plasma that the QSR fused for the program's account gives, and what a
+  // call that fits one send takes at the price of the moment.
+  async plasma(method: string, args: Args): Promise<{ gives: number; takes: number }> {
+    const { iface } = this.options
+    const { account } = this.caller
+    const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
+    const [gives, { asked }] = await Promise.all([account.most(), account.quote(this.template(data))])
+    return { gives, takes: asked }
+  }
+
   // Publishes the send that makes `data` an input of the domain. Settlement
   // takes a longer payload in chunks and keeps them under its hash for about
   // eight hours. It receives the blocks of one account in their order, so the

@@ -50,6 +50,8 @@ export interface FlowConfig {
   // The contract's storage quota in bytes.
   storage: bigint
   relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "ageAlert" | "margin" | "storageAlert"> & { gasPerDay: number }
+  // The QSR that is fused for the relayer's account at first, if not more than enough.
+  fused?: bigint
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
 }
 
@@ -108,7 +110,7 @@ async function settled(tracked: Tracked): Promise<ReceiptResult> {
 export type Vault = Awaited<ReturnType<typeof openVault>>
 
 // Deploys the contract and returns it with what the runs do with it.
-export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, owner }: FlowConfig) {
+export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, fused = FUSE_QSR, owner }: FlowConfig) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
   const api = ctx.zenon.embedded.settlement
@@ -120,7 +122,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
     if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
   })
-  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), FUSE_QSR))
+  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), fused))
 
   // The files of the owner's programs.
   const files = join(work, "light-owner")
