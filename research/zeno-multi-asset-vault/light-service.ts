@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { homedir } from "node:os"
@@ -127,6 +127,12 @@ export async function installRelayer(repo: string, artifact: string, seen: (line
         if (line.startsWith("LIGHT_RELAYER_STOPPED ")) stopped += 1
         seen(line)
       })
+    },
+    // Gives the next process another configuration, installed as on the page.
+    change: async (edit: (config: LightServiceConfig) => LightServiceConfig) => {
+      const path = join(homedir(), "relayer.json")
+      await writeFile(path, JSON.stringify(edit(JSON.parse(await readFile(path, "utf8")) as LightServiceConfig)))
+      await sudo("install", "-o", "spv-relayer", "-m", "0400", path, "/etc/spv-relayer/light/")
     },
     // The first time as the page starts it.
     start: async () => {

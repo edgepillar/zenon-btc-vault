@@ -140,23 +140,35 @@ export interface StateRead {
   inputs: bigint
 }
 
-// The newest state of the two that the relayer read: its own executor's at
+// What is wrong with the operator's own executor or with the domain's gateway.
+export interface Lacks {
+  executor?: string
+  gateway?: string
+}
+
+// The newest state of the two that a relayer read: its own executor's at
 // that executor's newest batch, and Settlement's from the domain's gateway.
 // The own executor is as much the operator's as this service and its Bitcoin
 // nodes, so its state needs no root in Settlement, but it must hold as many
 // inputs. One of the two may be missing.
-export function newestView(own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>): VaultView {
+export function newest<T extends { inputs: bigint }>(
+  own: PromiseSettledResult<T>, settled: PromiseSettledResult<T>,
+): { state: T; lacks: Lacks } {
   if (own.status === "fulfilled") {
     if (settled.status === "rejected") {
-      return { ...own.value.view, gateway: `The domain's gateway shows no state: ${message(settled.reason)}` }
+      return { state: own.value, lacks: { gateway: `The domain's gateway shows no state: ${message(settled.reason)}` } }
     }
-    if (own.value.inputs >= settled.value.inputs) return own.value.view
+    if (own.value.inputs >= settled.value.inputs) return { state: own.value, lacks: {} }
   }
   if (settled.status === "rejected") throw settled.reason
-  const { view, inputs } = settled.value
   const why = own.status === "rejected"
-    ? message(own.reason) : `it has run ${own.value.inputs} inputs, and Settlement's batches hold ${inputs}`
-  return { ...view, executor: `The own executor shows no newer state: ${why}` }
+    ? message(own.reason) : `it has run ${own.value.inputs} inputs, and Settlement's batches hold ${settled.value.inputs}`
+  return { state: settled.value, lacks: { executor: `The own executor shows no newer state: ${why}` } }
+}
+
+export function newestView(own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>): VaultView {
+  const { state, lacks } = newest(own, settled)
+  return { ...state.view, ...lacks }
 }
 
 // Tells since when the own executor stands still although Settlement has taken

@@ -558,11 +558,18 @@ export class VaultClient {
   }
 
   // The hash of the contract's module as it was deployed, and whether nobody
-  // can change it, proven like the state.
+  // can change it, proven like the state. While the domain's gateway shows none,
+  // the operator's own executor has to do.
   async module(): Promise<{ codeHash: string | null; immutable: boolean }> {
     await this.momentum()
-    const { contracts } = await this.source("latest")
-    const { result } = proven(await retried(() => contracts.contract(this.options.contract, "latest")), 5, "the module")
+    const from = async (tag: Source["tag"]) => {
+      const { contracts } = await this.source(tag)
+      return proven(await retried(() => contracts.contract(this.options.contract, tag)), 5, "the module", tag === "pending")
+    }
+    const { result } = await from("latest").catch(async (error: unknown) => {
+      if (!this.beside) throw error
+      return await from("pending")
+    })
     return { codeHash: result.sourceCodeHash, immutable: result.upgradePolicy === "IMMUTABLE" }
   }
 

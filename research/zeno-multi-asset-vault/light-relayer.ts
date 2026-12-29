@@ -21,8 +21,9 @@
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
 // or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the vault runs out
 // of `storage` or the relayer's account of `plasma`, Settlement has `paused` and takes no calls, a `change` of the domain's
-// runtime is announced, the contract `refused` a call, no batch held one for long (`unsettled`), or a round has `failed`.
-// While Settlement takes no calls the loop sends none, and it goes on once the pause ends.
+// runtime is announced, the contract `refused` a call, no batch held one for long (`unsettled`), the operator's own
+// `executor` or, beside that one, the domain's `gateway` shows no state, or a round has `failed`. While Settlement takes no
+// calls the loop sends none, and it goes on once the pause ends.
 //
 // Where the client lies far behind, the blocks alone could use up a day's budget within hours. Then its clock would stand for
 // the rest of the day, and its root with it. So the last tenth of the budget is for the clock: blocks go only when that needs
@@ -88,6 +89,11 @@ export interface LightView {
   // The relayer's account, the plasma that its fused QSR gives, and what the relayer's longest call takes at the price of the
   // moment, if the caller reads them.
   plasma?: { address: string; gives: number; takes: number }
+  // With an executor of the operator's own: what is wrong with it or with the domain's gateway, of which one is enough, and
+  // that the domain's inputs wait for a batch. That one's word on a call would hide it.
+  executor?: string
+  gateway?: string
+  unsettled?: string
   // Why Settlement takes no calls now, if the caller asks it, and the Momentum at which that ends at the latest.
   closed?: { reason: string; until?: bigint }
   // What the administrator has announced for the domain's runtime, if the caller asks and there is something.
@@ -198,7 +204,9 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
           `${plasma.takes} at the present price` : undefined)
       await set("paused", closed === undefined ? undefined : `Settlement takes no calls: ${closed.reason}`)
       await set("change", view.change)
-      await set("unsettled", unsettled)
+      await set("executor", view.executor)
+      await set("gateway", view.gateway)
+      await set("unsettled", unsettled ?? view.unsettled)
       await set("refused", refused)
       refused = undefined
       // What fails from here on, the decision does not know yet.

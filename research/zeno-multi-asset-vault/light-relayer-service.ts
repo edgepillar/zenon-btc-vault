@@ -18,7 +18,7 @@ import {
   awaited, changing, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
   type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
-import { AlertOutbox, Heartbeat, loadKept, saveKept, sendAlert } from "./spv-relayer-service.js"
+import { AlertOutbox, Heartbeat, loadKept, newest, saveKept, sendAlert, Standstill, type Lacks } from "./spv-relayer-service.js"
 import type { GasBudget } from "./spv-relayer.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -126,6 +126,41 @@ export async function python<T>(repository: string, args: string[], input: strin
   return JSON.parse(lines[lines.length - 1]) as T
 }
 
+// Chooses the state that a round decides from. An operator's own executor shows a call before Settlement holds its batch, and
+// also while nobody settles the domain. If it is down or behind, Settlement's newest batch has to do, and if the domain's
+// gateway is down, the own executor's. If the own executor stands still while no batch comes either, only the inputs that
+// Settlement has taken tell so, and that counts after `patience` Momentums.
+export class Sight {
+  private readonly standstill = new Standstill()
+  private readonly patience: bigint
+
+  constructor(patience: number) {
+    this.patience = BigInt(patience)
+  }
+
+  // `own` is missing where the operator runs no executor.
+  of<T extends { inputs: bigint }>(
+    settled: PromiseSettledResult<T>, own: PromiseSettledResult<T> | undefined, { received, waitingSince }: Domain, momentum: bigint,
+  ): { state: T; lacks: Lacks & { unsettled?: string } } {
+    if (own === undefined) {
+      if (settled.status === "rejected") throw settled.reason
+      return { state: settled.value, lacks: {} }
+    }
+    const { state, lacks } = newest(own, settled)
+    const since = own.status === "fulfilled" ? this.standstill.at(own.value.inputs, received, momentum) : undefined
+    const late = (start: bigint | undefined): start is bigint => start !== undefined && momentum >= start + this.patience
+    if (late(since)) lacks.executor ??= `The own executor has run ${state.inputs} of ${received} inputs since Momentum ${since}`
+    if (!late(waitingSince)) return { state, lacks }
+    return { state, lacks: { ...lacks, unsettled: `The domain's inputs have waited for a batch since Momentum ${waitingSince}` } }
+  }
+}
+
+// How many inputs of the domain Settlement has taken, and since when the oldest one without a batch waits.
+interface Domain {
+  received: bigint
+  waitingSince?: bigint
+}
+
 async function check(configPath: string): Promise<void> {
   const { config, key, spent } = await prepareLight(configPath)
   console.log("LIGHT_RELAYER_CHECKED", JSON.stringify({
@@ -188,6 +223,7 @@ async function service(configPath: string): Promise<void> {
   // The node that a round's first decision has chosen, and what was wrong with the others.
   let chosen: { node: NodeConfig; alerts: NodeAlert[] } | undefined
   let checked = false
+  const sight = new Sight(Math.ceil(rules.client.delay / 3))
   const io: LightIO = {
     open: async () => {
       chosen = undefined
@@ -195,21 +231,23 @@ async function service(configPath: string): Promise<void> {
       const client = await connected()
       if (!checked) await checkRules(client, contract, rules)
       checked = true
-      // The own executor shows a call before Settlement holds its batch.
-      const tag = client.beside ? "pending" : "latest"
-      const { leaf, quota, inputs } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
-      const [kept, held] = [await retried(quota), await retried(inputs)]
+      const read = async (tag: "latest" | "pending") => {
+        const { leaf, quota, inputs } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
+        return { leaf, kept: await retried(quota), inputs: await retried(inputs) }
+      }
+      const [settled, own] = await Promise.allSettled([read("latest"), ...(client.beside ? [read("pending")] : [])])
       const momentum = await client.momentum()
-      // Every call of the relayer fits one send, which a paused status lets pass.
-      const { closed } = (await client.domain()).domain
+      const { domain: { closed, waitingSince }, received } = await client.domain()
+      const { state: { leaf, kept, inputs }, lacks } = sight.of(settled, own, { received, waitingSince }, momentum)
       const change = await client.change()
       const plasma = await client.plasma("relay", LONGEST)
       void heart?.beat().then((error) => {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
       return {
-        momentum, inputs: held, read: async (raw) => await leaf(`0x${raw}`), plasma: { address: key.address.toString(), ...plasma },
+        momentum, inputs, ...lacks, read: async (raw) => await leaf(`0x${raw}`), plasma: { address: key.address.toString(), ...plasma },
         ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
+        // Every call of the relayer fits one send, which a paused status lets pass.
         ...(closed === undefined || closed.short ? {} : { closed }),
         ...(change === undefined ? {} : { change: changing(change) }),
       }

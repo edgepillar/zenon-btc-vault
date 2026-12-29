@@ -480,9 +480,12 @@ back.
 
 The relayer takes less than 300 MB of memory. On the devnet that did not grow in
 1,500 rounds. An executor of its own and a sign of life are set up [as for the
-other vault's relayer](../spv-operating.md#the-relayer). Without systemd
-`passwordFile` names a file with the key's password. Two relayers do not get in
-each other's way. A `relay` of blocks that the client has already is a `tick`.
+other vault's relayer](../spv-operating.md#the-relayer). With such an executor
+the relayer still sees the client while the domain's executor or its gateway is
+down, and while its own one is down, it goes by what Settlement holds. Without
+systemd `passwordFile` names a file with the key's password. Two relayers do not
+get in each other's way. A `relay` of blocks that the client has already is a
+`tick`.
 
 Nobody can close a vault, and each deposit in it needs a relayer until it is
 back. So tell the depositors before you stop yours for good, and let it run
@@ -581,6 +584,8 @@ meanwhile. Nothing posts the end of `unit-failed`.
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
 | `change` | Settlement's administrator has announced another runtime for the domain | See what changes, and whether this repository has a version of the programs for it. The relayer goes on meanwhile. The alert ends once the change is in force or has lapsed |
 | `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer goes on to hand each new block to Settlement, where all of them wait for the executor |
+| `executor` | An executor of your own is down, behind, or stands still | Read its log. The relayer goes on with the domain's gateway |
+| `gateway` | Beside an executor of your own: the domain's gateway shows no state | The relayer goes on with your own executor. Tell the domain's operator |
 | `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on |
 | `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason. If the contract has another module than the rules, take the rules of its own build. If the gateway does not answer, the relayer sees nothing and sends nothing until it does, or until you name another one or an executor of your own. The same holds for a gateway that lags behind Settlement or disagrees with it. If the Zenon node has seen no Momentum for minutes, see whether it has peers and whether the clock is right. If the reason names a spork, install a newer version of that node. If the node does not answer, start it. The relayer waits for it, also after a restart of the machine. With `ENOSPC` the disk is full. The relayer goes on, but after a restart it counts the day's gas from the last budget that the disk took |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
