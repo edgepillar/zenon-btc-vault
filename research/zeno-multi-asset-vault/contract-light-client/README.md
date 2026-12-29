@@ -756,6 +756,10 @@ else until that is done. On GitHub's runners, at some 1.2 million tries a
 second, that takes four to eight minutes. It is a matter of chance, and one in
 twenty takes three times as long.
 
+An owner who runs an executor can name it in `zenon` as `executor`, [as for a
+relayer](../spv-operating.md#the-relayer). The programs then see a call sooner,
+and go on while either that one or the domain's gateway is down.
+
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
 of the payment or the refund until the vault has taken its proof. If it no

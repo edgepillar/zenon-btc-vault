@@ -12,6 +12,7 @@ import {
   type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
+import { newest } from "./spv-relayer-service.js"
 
 export interface LightOwnerConfig {
   zenon: ZenonConfig
@@ -126,6 +127,19 @@ export class OwnCalls {
   }
 }
 
+// The batch that a round decides from. An executor beside the program shows a call before Settlement holds its batch. While
+// that one is down or behind, Settlement's newest batch has to do, and while the domain's gateway is down, the executor's.
+export async function newestBatch(client: Pick<VaultClient, "beside" | "snapshot">): Promise<Snapshot> {
+  const open = async (tag: "latest" | "pending") => await client.snapshot(tag, `0x${HEAD_KEY}`)
+  if (!client.beside) return await open("latest")
+  const read = async (tag: "latest" | "pending") => await retried(async () => {
+    const batch = await open(tag)
+    return { batch, inputs: await batch.inputs() }
+  })
+  const [own, settled] = await Promise.allSettled([read("pending"), read("latest")])
+  return newest(own, settled).state.batch
+}
+
 // The reads, the decisions and the waits of a program, and its own calls, which have to hear of each new one. `way` names
 // the decision, `input` holds the deposit as the decision takes it, and `key` is the key of the vault's record, once the
 // output is there.
@@ -140,8 +154,7 @@ export function lightIO(
     lacks: async () => await own.lacking(() => retried(() => (batch as Snapshot).inputs())),
     read: async () => {
       const state = await retried(async () => {
-        // The own executor shows a call before Settlement holds its batch.
-        batch = await client.snapshot(client.beside ? "pending" : "latest", `0x${HEAD_KEY}`)
+        batch = await newestBatch(client)
         const head = await batch.leaf(`0x${HEAD_KEY}`)
         const record = key === null ? null : await batch.leaf(`0x${key}`)
         const quota = way === "deposit" ? await batch.quota() : undefined
