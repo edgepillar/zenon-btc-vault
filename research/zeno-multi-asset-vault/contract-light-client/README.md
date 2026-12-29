@@ -197,10 +197,11 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
    be, and for how long, before a deposit, before a refund, and before the
    client's root passes it. The [prices of a
-   forgery](../light-vault-design.md#what-a-forgery-costs) follow from
-   them. `CSV_DELAY` says how many blocks after the funding its depositor can
-   take the bitcoin back alone. The deposit takes about 180 of them with these
-   rules, and the payout has to confirm in the rest. So it is 1,008 there, a
+   forgery](../light-vault-design.md#what-a-forgery-costs) follow from them.
+   `CSV_DELAY` says how many blocks after the funding its depositor can take the
+   bitcoin back alone. The deposit takes about 180 of them with these rules, and
+   the payout has to confirm in the rest, after the domain's [withdrawal
+   delay](#a-deposit-and-its-refund) if there is one. So it is 1,008 there, a
    week. The module does not build with rules that contradict each other, such
    as a root that settles sooner than a refund. `ROOM` says for how many blocks
    to come the vault keeps room, and `FEE_ZNN` and `FEE_QSR` what a deposit pays
@@ -600,6 +601,13 @@ block. A pause of Settlement adds its own length to each wait of the vault.
 | The owner can take the bitcoin back alone, if no payout came | A week after the payment's block |
 | The vault pays the deposit back | 30 hours after the block of that refund |
 
+A domain can have a withdrawal delay besides, before anything that the vault has
+decided counts at Settlement. Zeno's documents give the test networks a day, and
+mainnet none. The signers let a payout out only after that delay, so it takes as
+much from the 5.7 days, and with one of five days no payout would be in time. A
+deposit that the vault has paid back reaches the owner's account that much
+later.
+
 [`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
 wallet has to pay, once the client follows the node's chain, somebody keeps it
 running, the vault has storage for a deposit, Settlement takes one, and the
@@ -987,7 +995,17 @@ program found the last time.
   deposit back in one call, which fails above that bound. So such a deposit
   would stay in the vault until Settlement's administrator raises the bound, and
   the owner's program hands none over. A larger one has to come in parts, each
-  with a payment of its own.
+  with a payment of its own. By [Zeno's
+  specification](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#219-withdrawal-caps-and-the-withdrawal-window)
+  a domain on mainnet will also bound how much more of an asset leaves it in a
+  day than has come in. If many leave at once, a refund can wait at Settlement
+  for another day, and anybody can relay it then.
+- The programs fit Zeno's release 0.1.1. On mainnet a batch will be [final once
+  Settlement has accepted
+  it](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#13-batches-and-proofs),
+  and whoever relays a payment will pay it out with that, without a queue.
+  `vault-withdraw.ts` waits for the one and releases the other, so it has to
+  follow.
 - The administrator can also pause a domain and change its runtime, which the
   [older note](../registrar-spv.md#what-remains-trusted) describes. Another
   pause stops what Settlement pays out, for two weeks at a stretch at most. What
