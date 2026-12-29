@@ -148,7 +148,7 @@ def _follows(client, node, momentum, quiet):
     if node.height < tip.height:
         raise Wait(f"The node's chain ends at block {node.height} and the client's at {tip.height}, so the node lags")
     if node.hash(tip.height) != tip.hash:
-        raise Wait(f"The client's tip {tip.height} is not on the node's chain")
+        raise Wait(f"The client's tip {tip} is not on the node's chain")
     if silence := _silence(client, momentum, quiet):
         raise Wait(silence)
 
@@ -158,7 +158,7 @@ def _settled(client, node, height, settled, momentum):
     root = client.root
     if height <= root.height:
         if node.hash(root.height) != root.hash:
-            raise Wait(f"The client's root {root.height} is not on the node's chain")
+            raise Wait(f"The client's root {root} is not on the node's chain")
         return
     if client.hash_at(height) != node.hash(height):
         raise Wait(f"The client's best chain does not hold the node's block {height} yet")

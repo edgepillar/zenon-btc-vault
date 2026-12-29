@@ -40,7 +40,9 @@ class StatusTests(unittest.TestCase):
         for more in range(4):
             seen, findings = look(held_by(chain), grow(chain, more))
             self.assertEqual((seen, findings), (
-                {"root": 0, "tip": 30, "node": 30 + more, "lacks": more, "lastInput": 0, "room": 0}, {}))
+                {"root": 0, "tip": 30, "node": 30 + more, "lacks": more, "lastInput": 0, "room": 0,
+                 # As Bitcoin shows them.
+                 "rootHash": chain.hash(0)[::-1].hex(), "tipHash": chain.hash(30)[::-1].hex()}, {}))
         # A node that is not up to date yet says nothing against the client.
         self.assertEqual(look(held_by(chain), grow(GENESIS, 28))[1], {})
 
@@ -61,11 +63,12 @@ class StatusTests(unittest.TestCase):
         for values, missing in ((held_by(own), 2), (learned(own, node, 28, 400), 0)):
             seen, findings = look(values, node)
             self.assertEqual((seen["lacks"], list(findings)), (missing, ["branch"]), findings)
-            self.assertIn("another block 30", findings["branch"])
+            self.assertIn(f"with block 30 ({own.hash(30)[::-1].hex()}), which", findings["branch"])
         # A node on another chain altogether, or below the root.
         values = held_by(chain)
         values[b"head"] = place(chain, 10) + values[b"head"][PLACE_SIZE:]
-        self.assertEqual(list(look(values, grow(GENESIS, 40, salt=3))[1]), ["disconnected"])
+        self.assertEqual(look(values, grow(GENESIS, 40, salt=3))[1], {
+            "disconnected": f"The node's chain does not hold the client's root 10 ({chain.hash(10)[::-1].hex()})"})
         self.assertEqual(list(look(values, grow(GENESIS, 9), momentum=61)[1]), ["node", "silent"])
 
     def test_a_node_that_sees_no_blocks_may_have_lost_its_network(self):

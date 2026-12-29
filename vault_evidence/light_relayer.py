@@ -126,6 +126,10 @@ class Place:
     height: int
     work: int
 
+    def __str__(self):
+        """The height with the hash as Bitcoin's nodes and explorers show it, so that anybody can compare the two."""
+        return f"{self.height} ({self.hash[::-1].hex()})"
+
     @classmethod
     def read(cls, record, at=0):
         return cls(bytes(record[at:at + 32]), unpack_from(">I", record, at + 32)[0],
@@ -296,7 +300,7 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
     if node.hash(root.height) != root.hash:
-        return Action("disconnected", f"The node's chain does not hold the client's root {root.height}")
+        return Action("disconnected", f"The node's chain does not hold the client's root {root}")
     known = shown = shared(client, node)
     due = max(client.last, last) + rules.patience - rules.margin
 
@@ -348,10 +352,11 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
                            if height <= node.height and client.hash_at(height) not in (None, node.hash(height))), None)
             # A call that the client does not show yet may have changed that.
             if parted is not None and not flying and last <= client.last and passes(parted):
-                return Action("disconnected", f"The next input moves the client's root to block {parted} of another "
+                block = Place(client.hash_at(parted), parted, 0)
+                return Action("disconnected", f"The next input moves the client's root to block {block} of another "
                               "chain, which has led for the whole delay")
             return piece("answer", f"The client follows a chain without the node's block {known.height + 1}")
-        return Action("behind", f"The client's tip {tip.height} is not on the node's chain, which has no more work",
+        return Action("behind", f"The client's tip {tip} is not on the node's chain, which has no more work",
                       wake_at=due, ticks=momentum >= due)
     if waiting and momentum >= due:
         return piece("follow", "The client's clock would stand")

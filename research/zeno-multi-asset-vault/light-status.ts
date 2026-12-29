@@ -33,7 +33,9 @@ export interface LightStatusConfig extends PlaceConfig {
 
 interface Survey {
   root: number
+  rootHash: string
   tip: number
+  tipHash: string
   node: number
   lacks: number | null
   lastInput: number
