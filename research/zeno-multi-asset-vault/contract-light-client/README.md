@@ -6,6 +6,10 @@ the [light client](../light-client/README.md) that it keeps in its own storage.
 Every call fits the 2 million gas that Zeno's specification gives an input on
 mainnet, at the starting values of a gas table that is not final.
 
+If the bitcoin goes to the agreed recipient instead, the vault keeps the deposit
+for good. No refund can be proven any more, and no other call pays a deposit to
+anybody.
+
 It is a prototype that nobody has audited. The
 [design note](../light-vault-design.md) has the
 costs and compares it with the vault in [`contract-spv`](../contract-spv). It
@@ -784,13 +788,19 @@ back yet. The depositor allows that with the vault's one authorization. With
 `"authorize": true` in the `deposit` of its configuration its program takes that
 too, right after the deposit or when it is started again later.
 
+Once the payout has confirmed, the deposit stays in the vault, and neither the
+depositor nor anybody else gets it. So whoever authorizes a payout gives up the
+deposit along with the bitcoin. If no payout comes, the authorization costs
+nothing: the depositor takes the bitcoin back as before, and then the deposit.
+
 Whoever signs with the key of the cooperative release cannot take a payout back,
 so each signer has to look first. [`light-release.ts`](../light-release.ts) does
 that and signs nothing itself. It waits until Settlement has finalized a batch
 with the authorization. The signer's own Bitcoin node has to show the payment,
 as deep as the module asks and unspent. Then the program prints the output, the
 recipient and the first block that could hold a refund instead. It has no key
-and needs none:
+and needs none. `owner` is the depositor's Zenon account, and the rest of
+`deposit` is what the parties have agreed on:
 
 ```json
 {
@@ -850,7 +860,8 @@ between the two rounds of a signature.
 
 1. Every signer shows two public keys for the deposit with `wallet share 0`.
    The number is another one for each deposit. The signers send each other the
-   `release` keys, and the depositor sends the others its `refund` key too.
+   `release` keys, and the depositor sends the others its `refund` key and the
+   address of its Zenon account too.
 2. Each of them makes the output from these keys:
 
    ```sh
