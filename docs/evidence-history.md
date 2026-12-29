@@ -932,6 +932,12 @@ follows mainnet's own blocks of that day.
 [2026-12-29 light vault mainnet rehearsal manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-mainnet-rehearsal.json) ·
 [2026-12-29 light vault mainnet rehearsal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-mainnet-rehearsal)
 
+A ninety-fourth added the log of one more on the devnet. The depositor's program
+finds its deposit while the domain's gateway is down, and while the executor
+beside it is.
+[2026-12-29 light vault owner executor manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-owner-executor.json) ·
+[2026-12-29 light vault owner executor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-owner-executor)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

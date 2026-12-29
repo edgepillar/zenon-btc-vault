@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `c7b45ea`, passed on 29 December 2026 in 98 minutes once the
+The latest run, at `eb637f3`, passed on 29 December 2026 in 97 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -36,7 +36,7 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 82 seconds of proof of work, and by then
+   contract with a call that took 59 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -105,7 +105,8 @@ that can break the connection.
    and its gateway stopped. The relayer said that the gateway showed no state,
    handed over four new blocks, and saw in its own executor that the client had
    them. Once both were back, the operator's own executor stopped. The relayer
-   said that too, and went by what Settlement held.
+   said that too, and went by what Settlement held. The depositor's program,
+   with the same executor in its configuration, found its deposit both times.
 9. At last the account that holds the devnet's sporks activated one that no
    version of the node knows. The nodes stood right below it and still answered,
    and no Momentum came any more. `light-status.ts`, with a clock that ran
@@ -117,15 +118,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 76 calls, all of them successful, with
-50,741,548 gas and 1,084,341 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 75 calls, all of them successful, with
+50,314,268 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 82 signs of life to a monitor.
+own executor. It gave 81 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52581913264/job/162700743786)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -172,6 +173,7 @@ the devnet is up:
 | [`737a661`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52465119717/job/162303132984) | 29 | 97 | The operator runs an executor of its own, and the relayer goes by the newer of two states. Until then it would have read that executor alone |
 | [`6f75d23`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998) | 29 | 99 | The relayer starts with 60 fused QSR. In the two runs before it had 40, which [do not pay for its longest call](contract-light-client/README.md#running-a-relayer) |
 | [`c7b45ea`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173) | 29 | 98 | Two accounts begin without fused QSR and do proof of work |
+| [`eb637f3`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52581913264/job/162700743786) | 29 | 97 | The depositor's program goes by the newer of two states as well |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
