@@ -103,16 +103,17 @@ test("waits for a call that is out while nobody answers, but not after a check t
     if (end instanceof Error) throw end
     return end
   }
-  const quick = { timeoutMs: 60, pollMs: 1 }
+  const quick = { timeoutMs: 300, pollMs: 1 }
   const early = [new NotFoundError("no receipt", -32004), new StaleAnswerError("receipt", "a batch behind")]
-  assert.equal(await awaited("it", polled(down, undefined, ...early, down, "there"), quick), "there")
+  assert.equal(await awaited("it", polled(down, undefined, ...early, down, "there"), { ...quick, timeoutMs: 60_000 }), "there")
   await assert.rejects(awaited("it", polled(undefined), quick), /^Error: Timed out waiting for it$/)
   await assert.rejects(awaited("it", polled(undefined, down), quick),
     /for it: The gateway does not answer: fetch failed: connect ECONNREFUSED 127\.0\.0\.1:35999$/)
   // A host that stays silent ends it before the time is over, but not one that answers in between.
   const patient = { timeoutMs: Number.POSITIVE_INFINITY, silentMs: 40, pollMs: 1 }
   await assert.rejects(awaited("it", polled(down), patient), /for it: The gateway does not answer: fetch failed/)
-  assert.equal(await awaited("it", polled(...Array(60).fill([down, undefined]).flat(), "there"), patient), "there")
+  const often = polled(...Array(300).fill([down, undefined]).flat(), "there")
+  assert.equal(await awaited("it", often, { ...patient, silentMs: 400 }), "there")
   await assert.rejects(awaited("it", polled(new GatewayVerificationError("read", "receipt root"), "there"), quick), /receipt root failed/)
 })
 

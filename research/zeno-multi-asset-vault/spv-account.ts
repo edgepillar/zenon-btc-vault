@@ -18,6 +18,10 @@
 // A connection that breaks says nothing about a block that is on its way. So
 // the node is asked whether it has the block once it is back, and the block
 // is made anew only if it has not.
+//
+// Another program that signs for the same account can take the place of a block.
+// The node then says no more than that a hash is wrong, so the publisher looks
+// whose block the account has at that height.
 import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
   type KeyPair, type Zenon,
@@ -58,8 +62,8 @@ export interface AccountNode {
   pending(): Promise<AccountBlockTemplate | undefined>
   confirmed(hash: Hash): Promise<boolean>
   publish(block: AccountBlockTemplate): Promise<void>
-  // Whether the block is the account's at its height, in a Momentum or not yet.
-  holds(block: AccountBlockTemplate): Promise<boolean>
+  // The account's block at a height, in a Momentum or not yet.
+  made(height: number): Promise<Hash | undefined>
   // Signs the block with proof of work for the plasma that the account lacks.
   prove(tx: AccountBlockTemplate): Promise<AccountBlockTemplate>
 }
@@ -67,6 +71,9 @@ export interface AccountNode {
 // Tries `poll` again until it gives a value, or throws after a while. It puts
 // up with a node that does not answer for a moment.
 export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Promise<T>
+
+const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
+const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
 
 export class AccountPublisher {
   private readonly node: AccountNode
@@ -115,12 +122,15 @@ export class AccountPublisher {
   }
 
   // Gives the node a block. If it did not answer, or refused, it says itself
-  // whether it has the block.
-  private async hand(block: AccountBlockTemplate): Promise<void> {
+  // whether it has the block. `versions` are those that went before.
+  private async hand(block: AccountBlockTemplate, versions: AccountBlockTemplate[] = []): Promise<void> {
     try {
       await this.node.publish(block)
     } catch (error) {
-      if (!await this.settle(`the node to say whether it has ${block.hash}`, async () => await this.node.holds(block))) throw error
+      const { made } = await this.settle(`the node to say whether it has ${block.hash}`, async () =>
+        ({ made: await this.node.made(block.height) }))
+      if (made !== undefined && among(made, [block])) return
+      throw made === undefined || among(made, versions) ? error : taken(block.height)
     }
   }
 
@@ -133,6 +143,8 @@ export class AccountPublisher {
       for (const { hash } of versions) {
         if (await this.node.confirmed(hash)) return hash
       }
+      const made = await this.node.made(block.height)
+      if (made !== undefined && !among(made, versions) && await this.node.confirmed(made)) throw taken(block.height)
       if (!again) return undefined
       const { fusedPlasma: pays } = versions[versions.length - 1]
       const { available, asked } = await this.node.quote(block)
@@ -144,7 +156,7 @@ export class AccountPublisher {
       if (more <= pays || more < asked) return undefined
       const next = this.sign(block, block, more)
       try {
-        await this.hand(next)
+        await this.hand(next, versions)
       } catch (error) {
         // A Momentum may have taken the last version meanwhile.
         if (await this.node.confirmed(versions[versions.length - 1].hash)) return undefined
@@ -187,9 +199,9 @@ export function accountNode(zenon: Zenon, key: KeyPair): AccountNode {
     },
     confirmed: async (hash) => (await ledger.getAccountBlockByHash(hash))?.confirmationDetail !== undefined,
     publish: async (block) => { await ledger.publishRawTransaction(block) },
-    holds: async ({ height, hash }) => {
+    made: async (height) => {
       const { list: [block] } = await ledger.getAccountBlocksByHeight(address, height, 1)
-      return block?.hash.toString() === hash.toString()
+      return block?.hash
     },
     prove: async (tx) => await zenon.prepareBlock(tx, key),
   }
