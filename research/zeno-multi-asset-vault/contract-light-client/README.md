@@ -600,6 +600,13 @@ block. A pause of Settlement adds its own length to each wait of the vault.
 | The owner can take the bitcoin back alone, if no payout came | A week after the payment's block |
 | The vault pays the deposit back | 30 hours after the block of that refund |
 
+A domain can have a withdrawal delay besides, before anything that the vault has
+decided counts at Settlement. Zeno's documents give the test networks a day, and
+mainnet none. The signers let a payout out only after that delay, so it takes as
+much from the 5.7 days, and with one of five days no payout would be in time. A
+deposit that the vault has paid back reaches the owner's account that much
+later.
+
 [`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
 wallet has to pay, once the client follows the node's chain, somebody keeps it
 running, the vault has storage for a deposit, Settlement takes one, and the
@@ -987,7 +994,10 @@ program found the last time.
   deposit back in one call, which fails above that bound. So such a deposit
   would stay in the vault until Settlement's administrator raises the bound, and
   the owner's program hands none over. A larger one has to come in parts, each
-  with a payment of its own.
+  with a payment of its own. By Zeno's specification a domain on mainnet will
+  also bound how much more of an asset leaves it in a day than has come in. If
+  many leave at once, a refund can wait at Settlement for another day, and
+  anybody can relay it then.
 - The administrator can also pause a domain and change its runtime, which the
   [older note](../registrar-spv.md#what-remains-trusted) describes. Another
   pause stops what Settlement pays out, for two weeks at a stretch at most. What
