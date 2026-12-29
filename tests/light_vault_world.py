@@ -833,8 +833,8 @@ class World(Domain):
                 continue
             lighter = name == "on a lighter chain"
             place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
-            # The relayer has answered, but the miner's next block came before that, and of two chains with the same work the
-            # client keeps the first. The relayer hears of it once the state shows it, and then answers again.
+            # The relayer has answered, but the miner's next block came before that, and of two chains with the same work
+            # the client keeps the first. The relayer hears of it once the state shows it, and then answers again.
             tied = lighter and place.height >= client.tip.height and client.tip.hash != self.tied
             if tied:
                 self.tied = client.tip.hash
