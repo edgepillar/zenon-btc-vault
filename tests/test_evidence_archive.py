@@ -293,6 +293,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-29-light-vault-without-qsr.json":
         ("9dadfe23ba9dd0937693e9cc6b2a89eddb16fb0fd50f454f602d22580399f914",
          "manifest-2026-12-29-light-vault-without-qsr.json", "SHA256SUMS-2026-12-29-light-vault-without-qsr"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-29-light-vault-mainnet-rehearsal.json":
+        ("efd4917a59d142f613322bde9fe4d2645dcc221cfd373901105c8b5c2cbee0f5",
+         "manifest-2026-12-29-light-vault-mainnet-rehearsal.json", "SHA256SUMS-2026-12-29-light-vault-mainnet-rehearsal"),
 }
 
 

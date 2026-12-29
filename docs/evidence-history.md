@@ -927,6 +927,11 @@ work for their first blocks.
 [2026-12-29 light vault without qsr manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-without-qsr.json) ·
 [2026-12-29 light vault without qsr checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-without-qsr)
 
+A ninety-third added the log of one more on the devnet, whose light vault
+follows mainnet's own blocks of that day.
+[2026-12-29 light vault mainnet rehearsal manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-mainnet-rehearsal.json) ·
+[2026-12-29 light vault mainnet rehearsal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-mainnet-rehearsal)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

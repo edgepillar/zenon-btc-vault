@@ -259,27 +259,27 @@ outside have the configurations that the contract's page shows. Their
 ask of public nodes and check for their work. Nobody pays anything, so there is
 no deposit.
 
-The latest run, at `b539eec`, passed on 28 December 2026 in 146 minutes once the
-devnet was up. It took block 981,468 as the root and built the module with the
-[commands on the vault's
-page](contract-light-client/README.md#building-the-module), in a folder that the
-system owns. Then it built it again from the root's height alone, with its other
-node, and got the same bytes. [`light-deploy.ts`](light-deploy.ts) deployed
-these 54,576 bytes with code hash `a0495b07…`, and bought the storage in two
-steps. The relayer was a [service of
-systemd](contract-light-client/README.md#as-a-service), with the rules that the
-build wrote. The client then lay 594 blocks behind mainnet, four days. The relayer handed eight blocks to a call and had the client level after
-35 minutes and 74 calls with 71.4 million gas, of the billion that its budget
-allows a day. Then it made the room for blocks to come. After 79 minutes in all,
-202 calls and 146 million gas the vault had room for 2,500 blocks and would have
+The latest run, at `5ee355f`, passed on 29 December 2026 in 148 minutes once the
+devnet was up. It took block 981,576 as the root and built the module with the
+[commands on the vault's page](contract-light-client/README.md#building-the-module),
+in a folder that the system owns. Then it built it again from the root's height
+alone, with its other node, and got the same bytes.
+[`light-deploy.ts`](light-deploy.ts) deployed these 54,576 bytes with code hash
+`384dd940…`, and bought the storage in two steps. The relayer was a
+[service of systemd](contract-light-client/README.md#as-a-service), with the
+rules that the build wrote. The client then lay 592 blocks behind mainnet, four
+days. The relayer handed eight blocks to a call and had the client level after
+35 minutes and 77 calls with 73.3 million gas, of the billion that its budget
+allows a day. Then it made the room for blocks to come. After 81 minutes in all,
+206 calls and 147 million gas the vault had room for 2,500 blocks and would have
 taken a deposit. The relayer went on to 3,100, so that it need not call for
-every block, which made 159 calls of `fill` with 91.6 million gas.
+every block, which made 159 calls of `fill` with 90.4 million gas.
 
-In the hour after that nine more blocks came, and the relayer handed them over
-in three calls of up to 0.8 million gas. In the median Settlement held a block
-in the client 10 minutes after the node had it, and 30 minutes at most. The
-dearest of all 238 calls took 980,102 gas of the 2 million that an input may
-use.
+In the hour after that seven more blocks came. The relayer handed four of them
+over in one call of 0.8 million gas, and the last three still waited for a
+fourth. In the median Settlement held a block in the client 9 minutes after the
+node had it, and 19 minutes at most. The dearest of all 240 calls took 979,502
+gas of the 2 million that an input may use.
 
 Somebody outside looked five times, a quarter of an hour apart, and found
 nothing wrong. The relayer ran for more than two hours, renewed its client of
@@ -289,7 +289,18 @@ work: the difficulty had fallen by 5.9 percent at block 981,792, and the blocks
 after that count for less. A [test](../../tests/light_vault_history.py) plays
 the rest with ten weeks of blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
-[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52377090050/job/162007784325)
+[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52522242649/job/162494339987)
+
+It was the first with what the programs learned to read since the day before:
+the nodes' own warnings, a second pause, an announced change of the runtime,
+sporks and the account's plasma. The account that deployed the module began
+without fused QSR.
+
+The run at `b539eec` passed on 28 December in 146 minutes, with block 981,468 as
+its root. Its client was level after 35 minutes, and the vault ready for a
+deposit after 79. Nine blocks came in the hour after that, and Settlement held
+them 10 minutes after the node in the median and 30 at most.
+[At `b539eec`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52377090050/job/162007784325)
 
 The attempt before it, at `9648810`, never came to a devnet. One of the
 contract's tests waited for the root to pass a block, and with that fall of the
