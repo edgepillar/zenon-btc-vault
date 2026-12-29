@@ -50,8 +50,8 @@ export interface FlowConfig {
   // The contract's storage quota in bytes.
   storage: bigint
   relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "ageAlert" | "margin" | "storageAlert"> & { gasPerDay: number }
-  // The QSR that is fused for the relayer's account at first, if not more than enough.
-  fused?: bigint
+  // Whether the relayer's account begins without fused QSR.
+  poor?: boolean
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
 }
 
@@ -110,7 +110,7 @@ async function settled(tracked: Tracked): Promise<ReceiptResult> {
 export type Vault = Awaited<ReturnType<typeof openVault>>
 
 // Deploys the contract and returns it with what the runs do with it.
-export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, fused = FUSE_QSR, owner }: FlowConfig) {
+export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relayer: watch, poor = false, owner }: FlowConfig) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
   const api = ctx.zenon.embedded.settlement
@@ -122,7 +122,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
     if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
   })
-  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), fused))
+  const fuse = async (address: Address) => { await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(address, FUSE_QSR)) }
+  if (!poor) await fuse(Address.parse(relayer.address))
 
   // The files of the owner's programs.
   const files = join(work, "light-owner")
@@ -169,6 +170,14 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     const [holds] = said<{ address: string; ZNN: string; QSR: string; left: number }>("VAULT_HOLDS")
     return { holds, received: said<Received>("VAULT_RECEIVED") }
   }
+  // The hash of an account's first block, for which it has to have done proof of work.
+  const proved = async (what: string, account: string, since: number) => {
+    const { list: [block] } = await ctx.zenon.ledger.getAccountBlocksByHeight(Address.parse(account), 1, 1)
+    assert.ok(block?.confirmationDetail !== undefined && block.difficulty > 0, `The account did no proof of work for ${what}`)
+    const seconds = Math.round(block.confirmationDetail.momentumTimestamp - since / 1_000)
+    console.log(`ok a Momentum had ${what} ${seconds} s after the program's start, with a difficulty of ${block.difficulty}`)
+    return block.hash.toString()
+  }
   const password = randomBytes(24).toString("hex")
   const key = {
     file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
@@ -182,15 +191,14 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
   const codeHash = hex(sha3(wasm))
   const rules = await readRules(`${artifact}.rules.json`, codeHash)
-  // Whoever deploys the vault has a new account, as the page has it. Somebody fuses QSR for it and sends it ZNN, which it
-  // has to receive. Many other payments are too small to be worth a block.
+  // Whoever deploys the vault has a new account, as the page has it. Somebody sends it ZNN, which it has to receive. Many
+  // other payments are too small to be worth a block. No QSR is fused for it yet, so it does proof of work for that block.
   const deployer: KeyConfig = {
     file: join(files, "deployer.key.json"), passwordFile: await file("deployer.password", password), index: 0, address: "",
   }
   const [made] = (await tool("vault-key", [deployer.file], { input: password }))<{ address: string }>("VAULT_KEY")
   deployer.address = made?.address ?? ""
   const newcomer = Address.parse(deployer.address)
-  await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(newcomer, FUSE_QSR))
   for (const amount of [FUNDS, ...Array<bigint>(DUST).fill(1n)]) {
     await publishBlock(user, AccountBlockTemplate.send(newcomer, ZNN_ZTS, amount))
   }
@@ -213,9 +221,12 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const first = await deployment("deploy.json", deployer, storage / 2n)
   await late("vault-receive", "VAULT_RECEIVE", [first])
   await late("light-deploy", "LIGHT_DEPLOY", ["--costs", first])
+  const from = Date.now()
   const { holds, received } = await receive(first)
+  await proved("the new account's receive", deployer.address, from)
   assert.deepEqual(holds, { address: deployer.address, ZNN: FUNDS.toString(), QSR: "0", left: DUST })
   assert.deepEqual(received.map(({ token, amount, from }) => [token, amount, from]), [["ZNN", FUNDS.toString(), user.address.toString()]])
+  await fuse(newcomer)
   // The program is killed as soon as its deployment is out, and again once its purchase is. Started anew it finds the
   // deployment and what it has bought, and makes neither a second time.
   const stopped = [await runDeploy(first, "deployment"), await runDeploy(first, "purchase")]
@@ -431,7 +442,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     }
   }
   return {
-    contract, chainId, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status,
+    contract, chainId, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, proved,
     paidBack, receipt, links, late: async (name: string, marker: string, configuration: string, reason?: string) =>
       await late(name, marker, [join(files, configuration)], reason),
   }

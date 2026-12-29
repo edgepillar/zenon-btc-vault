@@ -2,19 +2,19 @@
 // more than the 2 million gas that an input has on a domain with validity proofs.
 //
 // Two wallets of Bitcoin Core, the depositor's and an operator's, share the release key of each deposit. The relayer,
-// light-relayer-service.ts, runs with an account of its own as the service that the contract's page installs. It tells
-// its operator that too little QSR is fused for that account, until somebody fuses more. It puts the client into the
-// contract, hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
-// light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program registers the deposit once the
-// client has settled the payment. The depositor takes the one authorization, but no payout comes, so after the CSV
-// delay the wallet takes the bitcoin back. Then the relayer is killed, Core mines a heavier branch that confirms this
-// refund one block later, and Settlement's administrator pauses the domain. The relayer starts again, tells its
-// operator of the pause and sends nothing. Once the pause is over it answers with the branch, and the refund's old
-// proof stops working. The depositor's other program, light-refund.ts, waits until the new branch has led for the
-// contract's delay and gets the deposit back. By then the administrator has paused what Settlement pays out. Somebody
-// outside sees that, and the depositor's program hands nothing over. The executor has stopped when the pause ends, so
-// nobody relays the withdrawal but vault-withdraw.ts, with the depositor's own account. Then the relayer's process ends
-// as in a crash, and systemd starts it again while its Zenon node is down.
+// light-relayer-service.ts, runs with an account of its own as the service that the contract's page installs. No QSR is
+// fused for that account at first. The relayer tells its operator so, and does proof of work for its first call. It
+// puts the client into the contract, hands the headers over piece by piece and keeps the client's clock running. The
+// depositor's own program, light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program
+// registers the deposit once the client has settled the payment. The depositor takes the one authorization, but no
+// payout comes, so after the CSV delay the wallet takes the bitcoin back. Then the relayer is killed, Core mines a
+// heavier branch that confirms this refund one block later, and Settlement's administrator pauses the domain. The
+// relayer starts again, tells its operator of the pause and sends nothing. Once the pause is over it answers with the
+// branch, and the refund's old proof stops working. The depositor's other program, light-refund.ts, waits until the new
+// branch has led for the contract's delay and gets the deposit back. By then the administrator has paused what
+// Settlement pays out. Somebody outside sees that, and the depositor's program hands nothing over. The executor has
+// stopped when the pause ends, so nobody relays the withdrawal but vault-withdraw.ts, with the depositor's own account.
+// Then the relayer's process ends as in a crash, and systemd starts it again while its Zenon node is down.
 //
 // Meanwhile the administrator has announced a change of the domain's runtime. The relayer tells its operator, and somebody
 // outside sees it. The depositor's program asks for no bitcoin then, unless the depositor names the change. It goes into
@@ -76,8 +76,6 @@ const STORAGE = 196_608n
 // backlog would never shrink. So the relayer sends one only when the client's clock would stand, which it then does for
 // some Momentums.
 const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, storageAlert: 16_384, gasPerDay: 1_000_000_000 }
-// Sixty QSR give 126,000 plasma. The relayer's longest call takes 91,668 at the lowest price.
-const SCARCE = 6_000_000_000n
 // The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
@@ -135,7 +133,7 @@ async function lightVault(ctx: Ctx) {
   // The first of the relayer's Bitcoin nodes does not answer, so it follows the second one and says so to its operator.
   const vault = await openVault(ctx, {
     artifact, work, repo, storage: STORAGE,
-    relayer: { ...RELAYER, bitcoin: [{ rpcPort: 1, cookie }, { rpcPort, cookie }] }, fused: SCARCE,
+    relayer: { ...RELAYER, bitcoin: [{ rpcPort: 1, cookie }, { rpcPort, cookie }] }, poor: true,
     owner: { ...OWNER, bitcoin: { rpcPort, cookie } },
   }).catch((error: unknown) => {
     bitcoin.stop()
@@ -165,10 +163,13 @@ async function lightVault(ctx: Ctx) {
         relayer.alerts.slice(since).some((alert) => alert.key === key && alert.state === state && alert.message.startsWith(start))
           ? true : undefined)
     await relayer.start()
-    // What is fused for the relayer does for a call, but not for one at twice the price. It says so, and somebody fuses more.
-    await told(0, "raised", `The QSR fused for the relayer's account ${relayer.address} gives `, "plasma")
+    // Nothing is fused for the relayer. It says so and does proof of work for its first call, until somebody fuses QSR.
+    const began = Date.now()
+    await told(0, "raised", `The QSR fused for the relayer's account ${relayer.address} gives 0 plasma`, "plasma")
     await sendAndWait(stranger, ctx.zenon.embedded.plasma.fuse(Address.parse(relayer.address), FUSE_QSR))
     await told(0, "cleared", "", "plasma")
+    const worked = await waitFor("the relayer's first call", 600_000, async () => vault.relayed[0])
+    assert.equal(await vault.proved("the relayer's first call", relayer.address, began), worked.sendHash)
     await waitForTip(coins.tip)
     await roomFor(LIMITS.room)
     assert.deepEqual(await status("status-1.json", LIMITS), { ended: 0, deposit: null, findings: [] })
