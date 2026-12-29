@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { QSR_ZTS, settlement, ZNN_ZTS, type TokenStandard } from "znn-typescript-sdk"
 import { ConfigError } from "./spv-client.js"
-import { next, parseWithdrawConfig, pending, type WithdrawReads, type WithdrawState } from "./vault-withdraw.js"
+import { lagging, next, parseWithdrawConfig, pending, type WithdrawReads, type WithdrawState } from "./vault-withdraw.js"
 
 const asset = (token: TokenStandard) => settlement.assetIdFromZts(token).toString()
 const ME = "z1me"
@@ -43,6 +43,12 @@ test("relays what is final, releases the queue, and ends once nothing waits", ()
     assert.deepEqual([found.step, found.id, found.wakeAt], [step, id, wakeAt], JSON.stringify(given))
     assert.equal(found.method !== null, step === "relay" || step === "release")
   }
+})
+
+test("does not take a gateway's word for all payments once it lags", () => {
+  const next = { submittedAtHeight: 100 }
+  assert.deepEqual([lagging(7n, null, 9_000n), lagging(7n, next, 160n)], [undefined, undefined])
+  assert.match(lagging(7n, next, 161n) ?? "", /lags behind Settlement: it has nothing after batch 7, .* since Momentum 100$/)
 })
 
 test("finds the account's payments in the domain's messages and in Settlement's queue", async () => {

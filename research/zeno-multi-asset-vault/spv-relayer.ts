@@ -196,13 +196,19 @@ export class RevertedCall extends Error {
 // the only host that is asked with `fetch` itself, Node says only that the fetch
 // has failed, and the Zenon node's client only that the socket is not ready.
 // That client's error then has a code of its own, above those that JSON-RPC
-// keeps for a node's answers.
+// keeps for a node's answers. `zeno-client` asks a gateway for the batch that
+// Settlement took last, so one that has stopped or lags answers that it does not
+// have it, and one that disagrees with Settlement gives no state at all.
 export function reasonOf(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
   const { message, cause } = error
   if (error.name === "ZnnClientException" && Number((error as { code?: unknown }).code) > -32_000) {
     return `The Zenon node does not answer: ${message}`
   }
+  if (error.name === "StaleAnswerError" || error.name === "NotFoundError" && /^batch \d+ not found$/.test(message)) {
+    return `The gateway lags behind Settlement: ${message}`
+  }
+  if (error.name === "DomainInconsistentError") return `The gateway disagrees with Settlement: ${message}`
   // A failure at each of a host's addresses has a code and no words.
   const why = cause instanceof Error ? cause.message || String((cause as { code?: unknown }).code ?? "") : ""
   const told = message.includes(why) ? message : `${message}: ${why}`
