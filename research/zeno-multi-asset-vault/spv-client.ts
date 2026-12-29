@@ -12,7 +12,7 @@ import {
 } from "zeno-client"
 import {
   Hash, KeyFile, settlement, SETTLEMENT_ADDRESS, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
-  type SettlementDomainInfo, type SettlementPauseState, type TokenStandard,
+  type SettlementDomainInfo, type SettlementPauseState, type SettlementTimeChallenge, type TokenStandard,
 } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher, type AccountNode } from "./spv-account.js"
 import { reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
@@ -327,6 +327,26 @@ export function domainView(
   return view
 }
 
+// A change of the domain's runtime that Settlement's administrator has announced:
+// the first Momentum at which it can go into force, and the hash under which
+// Settlement keeps its parameters.
+export interface RuntimeChange {
+  at: number
+  hash: string
+}
+
+// The one that waits among everything that the administrator has announced. It
+// can lapse, and the node goes on to list it then.
+export function runtimeChange(
+  waiting: Pick<SettlementTimeChallenge, "methodName" | "isExpired" | "dueHeight" | "paramsHash">[], domainId: number,
+): RuntimeChange | undefined {
+  const found = waiting.find(({ methodName, isExpired }) => methodName === `RegisterDomain/${domainId}` && !isExpired)
+  return found && { at: found.dueHeight, hash: found.paramsHash.toString() }
+}
+
+export const changing = ({ at, hash }: RuntimeChange): string =>
+  `The domain's runtime changes at Momentum ${at} at the earliest, as announced under the hash ${hash}`
+
 // The vault's checkpoint height from its stored checkpoint fields, whose
 // first four bytes hold it. Until a finalization stores them, the vault is
 // at its constant first checkpoint.
@@ -453,6 +473,12 @@ export class VaultClient {
     const [info, pauses] = await Promise.all([api.getDomainInfo(domainId), api.getPauseState()])
     if (info === null) throw new Error(`Settlement has no domain ${domainId}`)
     return { domain: domainView(info, pauses.global), received: BigInt(info.receivedInputCount) }
+  }
+
+  // The change of the domain's runtime that waits, if there is one.
+  async change(): Promise<RuntimeChange | undefined> {
+    const { list } = await this.zenon.embedded.settlement.getTimeChallengesInfo()
+    return runtimeChange(list, this.options.zenon.domainId)
   }
 
   // Opens the vault's storage at the newest batch of a source, which the first

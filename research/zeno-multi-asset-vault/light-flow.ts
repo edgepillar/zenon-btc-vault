@@ -336,9 +336,9 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment, payout }
   }
   const own = { ...common, key, ...owner }
-  const runDeposit = async (name: string, deposit: LightDepositConfig["deposit"], seen?: Seen) => await runOwner("deposit", name, {
-    ...own, vault: { ...own.vault, codeHash }, network: "devnet", deposit,
-  }, seen)
+  const runDeposit = async (
+    name: string, deposit: LightDepositConfig["deposit"], seen?: Seen, more: Pick<LightDepositConfig, "knownChange"> = {},
+  ) => await runOwner("deposit", name, { ...own, vault: { ...own.vault, codeHash }, network: "devnet", deposit, ...more }, seen)
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
     ...own, deposit,
   })

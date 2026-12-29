@@ -30,7 +30,8 @@ async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
     limit?: number; raised?: string[]; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
-    closed?: LightView["closed"][]; times?: number[]; during?(round: number): void; submitting?(call: number): Promise<void>; log?(): void
+    closed?: LightView["closed"][]; change?: (string | undefined)[]; times?: number[]; during?(round: number): void
+    submitting?(call: number): Promise<void>; log?(): void
   } = {},
 ) {
   const events: string[] = []
@@ -43,9 +44,11 @@ async function rounds(
       momentum += 10n
       const storageLeft = options.storage?.shift()
       const closed = options.closed?.shift()
+      const change = options.change?.shift()
       return {
         momentum, inputs: BigInt(options.behind === undefined ? 0 : calls - (options.behind.shift() ?? 0)), read: async () => "",
         ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
+        ...(change === undefined ? {} : { change }),
       }
     },
     decide: async (_values, _momentum, memory) => {
@@ -297,6 +300,12 @@ test("it tells the operator before the vault runs out of storage", async () => {
   const { events } = await rounds([decision("wait"), decision("wait"), decision("wait"), decision("wait")],
     { storage: [1_000, 999, 500, 70_000] })
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["raised storage", "cleared storage"])
+})
+
+test("it tells the operator of an announced change of the runtime, and goes on", async () => {
+  const { events } = await rounds([decision("wait"), decision("wait"), piece("follow", 30, 34), decision("wait")],
+    { change: [undefined, "it changes", "it changes", undefined] })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["raised change", "follow from 30", "cleared change"])
 })
 
 test("it names a node that needs a look until that is over", async () => {

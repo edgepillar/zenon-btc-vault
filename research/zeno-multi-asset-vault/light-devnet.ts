@@ -13,6 +13,10 @@
 // gets the deposit back. The withdrawal is relayed, released and received on L1. Then the relayer's process ends as in a
 // crash, and systemd starts it again while its Zenon node is down.
 //
+// Meanwhile the administrator has announced a change of the domain's runtime. The relayer tells its operator, and somebody
+// outside sees it. The depositor's program asks for no bitcoin then, unless the depositor names the change. It goes into
+// force, and the vault goes on.
+//
 // The depositor then hands two more deposits over from the same account. While the call for the first of them is on its
 // way, the domain's executor and its gateway stop, and the program is killed. Started again, it sees a state without its
 // call, as the gateway is back before the executor, and must not make the call again.
@@ -31,7 +35,7 @@ import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { settlement } from "znn-typescript-sdk"
-import { DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
+import { DOMAIN_ID, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, waitFor, waitHeight } from "../src/devnet.js"
 import { ZNN_ASSET, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx } from "./lib.js"
 import { bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args } from "./light-flow.js"
 import { cookieDirectory } from "./light-service.js"
@@ -193,9 +197,9 @@ async function lightVault(ctx: Ctx) {
     assert.equal(old.height, main.refundHeight)
     // The relayer keeps nothing that it could not read again but its budget, and what its operator waits to hear the end of.
     // It loses its node, says so, and writes that down. Then it ends as well, and only the next one can say that it is over.
-    const told = async (since: number, state: "raised" | "cleared", start = "") =>
-      await waitFor(`the relayer to say that it has ${state} an alert`, 300_000, async () =>
-        relayer.alerts.slice(since).some((alert) => alert.key === "failed" && alert.state === state && alert.message.startsWith(start))
+    const told = async (since: number, state: "raised" | "cleared", start = "", key = "failed") =>
+      await waitFor(`the relayer to say that it has ${state} the alert ${key}`, 300_000, async () =>
+        relayer.alerts.slice(since).some((alert) => alert.key === key && alert.state === state && alert.message.startsWith(start))
           ? true : undefined)
     let heard = relayer.alerts.length
     const restore = vault.links.relayer.cut()
@@ -222,6 +226,15 @@ async function lightVault(ctx: Ctx) {
     await setPause(false)
     await waitForTip(fork.tip)
     assert.deepEqual(answers().slice(0, 3).map(({ blocks }) => blocks?.[0]), Array(3).fill(main.refundHeight))
+    // The administrator announces another runtime for the domain. That can go into force after a delay, with the same call.
+    const { settlement: administered } = ctx.zenon.embedded
+    const reconfigure = () => send(stranger, administered.registerDomain(domainRegistration(RAISED_DOMAIN_FIELDS)))
+    const COMING = "The domain's runtime changes at Momentum "
+    heard = relayer.alerts.length
+    await reconfigure()
+    await told(heard, "raised", COMING, "change")
+    const watched = await status("status-change.json", LIMITS)
+    assert.ok(watched.ended === 1 && watched.findings.includes("change"), JSON.stringify(watched))
     const refunding = await prove(main.refundTxidRpc, "--witness")
     assert.equal(refunding.height, fork.refundHeight)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
@@ -239,6 +252,25 @@ async function lightVault(ctx: Ctx) {
     await told(heard, "raised", "The Zenon node does not answer: ")
     await nodeIsBack()
     await told(heard, "cleared")
+
+    // No bitcoin goes out before a change that the depositor does not know. One that names it goes on.
+    const terms = { ...first.terms, txid: undefined }
+    const reasons: string[] = []
+    const held = await runDeposit("unknown-change.json", terms, ({ reason }, kill) => {
+      reasons.push(reason)
+      if (reason.startsWith(COMING)) kill()
+    })
+    const [, at, knownChange] = /^\D*(\d+) at the earliest, as announced under the hash ([0-9a-f]{64})\. /.exec(reasons.at(-1) ?? "") ?? []
+    assert.ok(knownChange !== undefined && held.payment === undefined, `The program did not wait for the change: ${reasons.join(". ")}`)
+    const knowing = await runDeposit("known-change.json", terms, undefined, { knownChange })
+    assert.deepEqual([knowing.ended, knowing.steps, knowing.payment === undefined], [0, ["pay"], false])
+    // It goes into force, and everything after this runs on the new runtime.
+    await waitHeight(Number(at))
+    heard = relayer.alerts.length
+    await reconfigure()
+    await told(heard, "cleared", "", "change")
+    const { stfSpecHash } = await administered.getDomainInfo(DOMAIN_ID) ?? {}
+    assert.equal(stfSpecHash?.toString(), settlement.computeStfSpecHash(RAISED_DOMAIN_FIELDS).toString())
 
     const other = await pay(2, "other-payment.json")
     const second = await pay(1, "second-payment.json")
@@ -304,11 +336,12 @@ async function lightVault(ctx: Ctx) {
     assert.deepEqual(await relayer.end("SIGTERM"), [0, null])
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong but the outages.
     const raised = relayer.alerts
-    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
+    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused", "change"])
     const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
     // Each of the relayer's processes says it again, and it stays so.
     assert.deepEqual(states("node-1-failed"), ["raised", "raised", "raised"])
     assert.deepEqual(states("paused"), ["raised", "cleared"])
+    assert.deepEqual(states("change"), ["raised", "raised", "cleared"])
     assert.ok(vault.relayed.every(({ status }) => status === "SUCCESS"))
     // It gives a sign of life about once a minute.
     assert.ok(relayer.signs() >= 30, `The relayer gave ${relayer.signs()} signs of life`)
@@ -320,14 +353,14 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v10", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v11", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
       outage: {
         sendHash: lost.hash, globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), told: silent.message,
       },
-      cuts: { relayer: relayersCall, owner: ownersCall }, signs: relayer.signs(),
+      cuts: { relayer: relayersCall, owner: ownersCall }, change: { hash: knownChange, at: Number(at) }, signs: relayer.signs(),
       payout: {
         height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay, signers: paid.signers,
         feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
