@@ -569,6 +569,7 @@ meanwhile. Nothing posts the end of `unit-failed`.
 | `disconnected` | No node's chain holds the client's root, or the next input moves the root to another chain | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
 | `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
 | `node-1-old` | The node has seen no block for `ageAlert` minutes. By chance that happens once in years | See whether the node has peers, and whether the clock of the relayer's machine is right. A node without peers answers from an old chain, so the client may miss the public one's blocks |
+| `node-1-warns` | Bitcoin Core warns of something itself, and the alert has its words: new rules of the network that this version does not know, a longer chain that it refuses, or a disk or a clock that fails | For new rules, install a newer version. If it refuses a longer chain, compare with other nodes. Either its data is damaged, or miners extend a block that is not valid. The client sees headers alone, so anybody can show it that chain, and nobody should deposit before it is over |
 | `budget` | Nine tenths of the day's gas are used, and the rest is for the client's clock. It ends once less than half is used | See what used it. After a long pause that is normal, and a larger `gasPerDay` lets the client catch up sooner |
 | `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault with a larger `storage` in [`light-deploy.ts`](#deploying-the-vault). Anyone can. Without it the vault takes no more deposits in time |
 | `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
@@ -946,6 +947,7 @@ program found the last time.
 | `branch` | The client follows a branch that the node's chain does not hold |
 | `disconnected`, `node` | The node's chain does not hold the client's root, or ends below it |
 | `old` | The node has seen no block for `limits.age` minutes, so it may have lost its network |
+| `warning` | The node warns of something itself, in its own words |
 | `waiting` | The domain's oldest input has waited for a batch for more than `limits.waiting` Momentums |
 | `closed` | Settlement takes no calls |
 | `unpaid` | Settlement pays nothing out of the domain. That is meant for a fault that endangers what it holds, so nobody should deposit now |
