@@ -357,6 +357,9 @@ async function lightVault(ctx: Ctx) {
     assert.equal(lost.height, earlier.height + 1)
     const released = await releasing
     assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
+    // Its rounds fail while the gateway or the node is down, and not each time that Settlement has just finalized a batch.
+    const failures = released.steps.filter((step) => step === "failed").length
+    assert.ok(failures <= 4, `${failures} rounds of the release's program failed`)
     const { payout } = released
     assert.deepEqual([payout?.txid, payout?.sats, payout?.script, payout?.before],
       [second.fundingTxidRpc, SATS, `5120${RECIPIENT}`, second.fundingHeight + rules.csvDelay])

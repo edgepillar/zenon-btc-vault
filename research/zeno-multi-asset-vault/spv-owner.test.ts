@@ -189,7 +189,7 @@ test("makes a client anew after its time, and goes on with the last one while it
 test("a read that is a part of another one does not multiply the tries", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] })
   // How often the inner read was tried, and how many seconds both together waited.
-  const tries = async (errors: (tried: number) => Error | undefined) => {
+  const tries = async (errors: (tried: number) => Error | undefined, attempts?: number) => {
     let [tried, polls, done] = [0, 0, false]
     const inner = async () => {
       tried += 1
@@ -197,7 +197,7 @@ test("a read that is a part of another one does not multiply the tries", async (
       if (error !== undefined) throw error
       return tried
     }
-    const both = retried(async () => await retried(inner)).catch((error: Error) => error.name).finally(() => { done = true })
+    const both = retried(async () => await retried(inner, attempts)).catch((error: Error) => error.name).finally(() => { done = true })
     for (;;) {
       await new Promise((resolve) => setImmediate(resolve))
       if (done) break
@@ -209,6 +209,8 @@ test("a read that is a part of another one does not multiply the tries", async (
   const stale = new StaleAnswerError("zeno_read", "a batch behind")
   assert.deepEqual(await tries((tried) => tried < 4 ? stale : undefined), [4, 4, 6])
   assert.deepEqual(await tries(() => stale), ["StaleAnswerError", READ_ATTEMPTS, 18])
+  // Where the inner one is worth more tries, the outer one leaves it at that.
+  assert.deepEqual(await tries(() => new StaleAnswerError("zeno_read", "not finalized there yet"), 25), ["StaleAnswerError", 25, 48])
   // Another reason than that is none to try again.
   assert.deepEqual(await tries(() => new Error("gone")), ["Error", 1, 0])
 })

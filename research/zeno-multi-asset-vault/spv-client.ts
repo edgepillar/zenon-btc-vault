@@ -27,8 +27,11 @@ const RECENT_BLOCKS = 50
 // How old a node's newest Momentum may be. The network makes one every ten seconds.
 const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
-// apart, which passes. Together that is for two Momentums.
+// apart, which passes. Together that is for two Momentums. A gateway shows a
+// batch as finalized some three Momentums after Settlement, so those reads
+// go on for five.
 export const READ_ATTEMPTS = 10
+const FINALIZED_ATTEMPTS = 25
 // For how long a program uses one client of a gateway. As long as such a client
 // lives, `zeno-client` keeps the roots of every batch that it has read, and they
 // keep the pieces of Node's buffer pool in which they lie, 16 KB for a batch. A
@@ -216,13 +219,13 @@ const passes = (error: unknown) =>
 // which then does not start all over for the same reason.
 const givenUp = new WeakSet<object>()
 
-export async function retried<T>(read: () => Promise<T>): Promise<T> {
+export async function retried<T>(read: () => Promise<T>, attempts = READ_ATTEMPTS): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await read()
     } catch (error) {
       if (!passes(error) || givenUp.has(error as object)) throw error
-      if (attempt === READ_ATTEMPTS) {
+      if (attempt === attempts) {
         givenUp.add(error as object)
         throw error
       }
@@ -530,10 +533,11 @@ export class VaultClient {
     // Settlement's word on a batch comes from the node, so a node that lags proves nothing.
     await this.momentum()
     const own = tag === "pending"
+    const attempts = tag === "finalized" ? FINALIZED_ATTEMPTS : READ_ATTEMPTS
     const { gateway, contracts } = await this.source(own ? tag : "latest")
     const read = async (name: string, keys: Args, at: Tag) => {
       const key = name.startsWith("0x") ? name.slice(2) : hex(zenoSelectorV1.storageKey(iface, name, keys))
-      const { result, ...where } = proven(await retried(() => contracts.storage(contract, key, at)), 1, name, own)
+      const { result, ...where } = proven(await retried(() => contracts.storage(contract, key, at), attempts), 1, name, own)
       return { value: result.value, ...where }
     }
     const opened = await read(first, [], tag)
