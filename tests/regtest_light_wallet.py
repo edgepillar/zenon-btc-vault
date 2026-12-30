@@ -8,7 +8,8 @@ three wallets share the key and one of them never signs. The depositor's wallet 
 CSV delay has passed, mainnet's 1,008 blocks. It has just been restored from a backup that is older than the deposit,
 and raises the fee of the refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes
 back as well once a block has it. One that the node's mempool has dropped is made again with the same coins, and one
-that has lost its coins to something else only once six blocks have that. The vault's record is written here by hand.
+that has lost its coins to something else only once six blocks have that. In the end each of the two has a node of its
+own, as the vault's page asks for, and the operator's lags for a while. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind> [--record <file>]
 
@@ -291,6 +292,52 @@ def second(rpc, miner, deposit):
             "funding": rpc.call("gettransaction", deposit.txid, wallet="miner")["hex"]}
 
 
+def apart(bitcoind, files):
+    """Each wallet is on a node of its own. Nothing connects the two, so what one has is handed to the other."""
+    with TemporaryDirectory() as one, TemporaryDirectory() as two, start_regtest(bitcoind, Path(one)) as rpc, \
+            start_regtest(bitcoind, Path(two)) as other:
+        depositor, operator = Party("depositor", rpc), Party("operator", other)
+        for party in (Party("miner", rpc), depositor, operator):
+            party.rpc.call("createwallet", party.name, timeout=60)
+        address = rpc.call("getnewaddress", "", "bech32m", wallet="miner")
+
+        def mine(blocks, late=False):
+            rpc.call("generatetoaddress", blocks, address, timeout=60)
+            while not late and (height := other.call("getblockcount")) < rpc.call("getblockcount"):
+                block = rpc.call("getblock", rpc.call("getblockhash", height + 1), 0)
+                require(other.call("submitblock", block) is None, f"The operator's node refuses block {height + 1}")
+
+        mine(101)
+        for party in (depositor, operator):
+            coin = party.rpc.call("getnewaddress", "", "bech32m", wallet=party.name)
+            rpc.call("sendtoaddress", coin, "0.05", wallet="miner")
+        mine(1)
+        recipient = rpc.call("validateaddress", address)["witness_program"]
+        deposit = Deposit(rpc, 0, depositor, [operator], recipient, files)
+        mine(1, late=True)
+        mine(1, late=True)
+        require(deposit.decision() == "release", "Expected the depositor's node to release the payout")
+        shown = deposit.file.read_text()
+        deposit.sign(operator, fails="the node does not have the payment's block yet")
+        begun = deposit.sign(depositor)["psbt"]
+        mine(1)
+        # The operator goes by its own node, and comes to the same payout.
+        deposit.rpc = other
+        require(deposit.decision() == "release" and deposit.file.read_text() == shown, "The nodes let out two payouts")
+        half = deposit.sign(depositor, deposit.sign(operator, begun)["psbt"])
+        whole = deposit.sign(operator, half["psbt"])
+        require((half["signatures"], whole["complete"]) == (1, True), "Expected a signature from each node")
+        # Either of them can send it and pay the fee. The miner's node has that of the depositor.
+        sent = [party.call("send", deposit.file, whole["psbt"], "--feerate", 5) for party in (operator, depositor)]
+        require(sent[0]["txid"] == sent[1]["txid"] and sent[0]["feeTxid"] != sent[1]["feeTxid"], "Expected two fees")
+        mine(1)
+        for each in (rpc, other):
+            found = each.call("getrawtransaction", sent[0]["txid"], 1, each.call("getbestblockhash"))
+            require(found["vout"][0]["scriptPubKey"]["hex"] == f"5120{recipient}", "Expected the recipient's output")
+            require(each.call("getrawmempool") == [], "Expected no other fee to wait")
+        print("PASS: two wallets on nodes of their own signed a payout", flush=True)
+
+
 def run(bitcoind, datadir, files):
     parties = depositor, operator, auditor = [Party(name) for name in ("depositor", "operator", "auditor")]
     node = start_regtest(bitcoind, datadir)
@@ -358,6 +405,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory() as files:
         refund = run(args.bitcoind, args.datadir, Path(files))
+        apart(args.bitcoind, Path(files))
     if args.record is not None:
         args.record.write_text("".join(f"{name} {value}\n" for name, value in refund.items()), encoding="utf-8")
 
