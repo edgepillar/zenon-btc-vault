@@ -293,9 +293,10 @@ packages at the commits that Zeno's devnet pins.
 into its `flows` directory, installs the packages from GitHub and npm, and runs
 the type check and the programs' tests. It starts no devnet. What the programs
 decide is Python in a checkout of this repository, which each configuration
-names as its `repository` and which needs nothing but Python itself. CI runs all
-of it on Ubuntu 24.04 with Python 3.12 and Node.js 24.17. The services look for
-that at `/usr/bin/node`:
+names as its `repository` and which needs nothing but Python 3.9 or newer.
+Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one of the same
+kind. CI installs the programs with each of these three on Ubuntu 24.04, whose
+Python is 3.12. The services look for Node.js at `/usr/bin/node`:
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault

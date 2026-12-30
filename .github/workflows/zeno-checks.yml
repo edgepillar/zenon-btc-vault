@@ -493,13 +493,18 @@ jobs:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world && !inputs.mainnet_blocks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The lowest version of each kind that Zeno's packages take.
+        node: ['22.23.0', '24.17.0', '26.1.0']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '24.17.0'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       # The page's own commands type-check and test the programs of both vaults and the devnet flows on the way.
       - name: Install the programs and the light vault's relayer as its page says
