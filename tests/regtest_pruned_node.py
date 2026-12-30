@@ -39,7 +39,9 @@ def warns(rpc, height):
     for block in refused:
         rpc.call("invalidateblock", block)
     _, alerts = choose(look_all([rpc], root))
-    require(list(alerts) == ["node-1-warns"] and alerts["node-1-warns"].startswith("Node 1 warns: Found invalid chain"),
+    # Up to version 30 Core has other words for it.
+    said = "Found invalid chain", "We do not appear to fully agree with our peers"
+    require(list(alerts) == ["node-1-warns"] and alerts["node-1-warns"].removeprefix("Node 1 warns: ").startswith(said),
             f"Expected the node's own warning, not {alerts}")
     rpc.call("reconsiderblock", refused[1])
     require(rpc.call("getblockcount") == tip and choose(look_all([rpc], root)) == (1, {}),

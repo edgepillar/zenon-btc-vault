@@ -52,12 +52,22 @@ SEQUENCE = 0xFFFFFFFD
 ANCHOR = "51024e73"
 # How `join` names a deposit's output in the wallet, and among how many outputs of a payment `back` looks for it.
 LABEL, OUTPUTS = "vault ", 8
+# The first version of Bitcoin Core with which the tests share a key. 28.4 and 29.5 do not know such a key, and 30.6 and
+# 31.4 crash at it.
+LEAST_CORE = 320_100
 # What the node's numbers mean for whoever calls this. It does not say more, since its words can hold a private key.
 REASONS = {
     -13: "The wallet is locked. Unlock it with `walletpassphrase` and try again",
     -18: "The node has not loaded a wallet of this name",
     -28: "The node is still starting",
 }
+
+
+def able(rpc):
+    """Stops before a node that is too old for a shared key."""
+    version = rpc.call("getnetworkinfo")["version"]
+    require(version >= LEAST_CORE, f"The node is Bitcoin Core {version // 10_000}.{version // 100 % 100}, and a shared "
+            f"key takes {LEAST_CORE // 10_000}.{LEAST_CORE // 100 % 100} or newer")
 
 
 class Wallet:
@@ -323,8 +333,10 @@ def main():
     for name in ("pay", "send", "back"):
         each[name].add_argument("--feerate", type=float, required=True, help="sats for a virtual byte")
     args = parser.parse_args()
-    wallet = Wallet(BitcoinRPC(args.rpc_port, args.cookie), args.wallet)
+    rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    wallet = Wallet(rpc, args.wallet)
     try:
+        able(rpc)
         payment, payout = (read(vars(args)[name], name) if name in args else None for name in ("payment", "payout"))
         answer = {
             "share": lambda: wallet.share(args.index),

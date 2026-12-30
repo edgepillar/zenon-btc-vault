@@ -44,6 +44,15 @@ def require(condition, message):
         raise RegtestError(message)
 
 
+def refusal(payload):
+    """The number of the error in a node's answer, if it holds one."""
+    try:
+        code = json.loads(payload)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return code if type(code) is int else None
+
+
 def bitcoin_amount(satoshis):
     return format(Decimal(satoshis) / COIN, ".8f")
 
@@ -70,9 +79,11 @@ class BitcoinRPC:
                 {"Authorization": "Basic " + auth, "Content-Type": "application/json"},
             )
             response = connection.getresponse()
-            if response.status != 200:
-                raise RegtestError(f"{method}: HTTP {response.status}")
             payload = response.read(limit + 1)
+            if response.status != 200:
+                # Before version 28 Core gives such a status to an answer with an error too.
+                code = refusal(payload)
+                raise RegtestError(f"{method}: HTTP {response.status}") if code is None else RPCError(method, code)
             require(len(payload) <= limit, f"{method}: RPC result exceeded its byte limit")
             result = json.loads(payload, parse_float=Decimal)
         finally:
