@@ -136,6 +136,7 @@ test("no bitcoin goes out before the account holds the deposit and its fee", () 
   // And none for a deposit that the domain could not pay back in one batch, whatever the fee.
   assert.equal(stuck(700n, 700n, "ZNN"), undefined)
   assert.match(stuck(701n, 700n, "ZNN") ?? "", /at most 700 units of ZNN in a batch, so a deposit of 701 would stay/)
+  assert.match(stuck(1n, 0n, "QSR") ?? "", /^Settlement takes no QSR on this domain, /)
 })
 
 test("an announced change of the runtime keeps the bitcoin and the deposit back until the owner knows it", () => {
