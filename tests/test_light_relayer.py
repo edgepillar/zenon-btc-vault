@@ -20,6 +20,8 @@ RAW = [bytes.fromhex(line.split(" ", 1)[1]) for line in CORE_CHAIN.read_text(enc
        if line.startswith("main ")]
 
 EASY, HARD = 0x207fffff, 0x203fffff
+# The work of a block by its header's bits. The last two take 8 and 32 hashes on average, as EASY takes 2.
+WORK = {pack("<I", bits): light_relayer.bits_work(bits) for bits in (EASY, HARD, 0x201fffff, 0x2007ffff)}
 RULES = Rules(depth=20, delay=60, patience=10, steps=4)
 
 
@@ -53,7 +55,7 @@ GENESIS = Node([block(bytes(32))])
 
 
 def work(node, height):
-    return sum(2 if each.header[72:76] == pack("<I", EASY) else 4 for each in node.blocks[1:height + 1])
+    return sum(WORK[each.header[72:76]] for each in node.blocks[1:height + 1])
 
 
 def place(node, height):
@@ -72,17 +74,18 @@ def storage(best, *others, root=0, last=0, room=0):
     return values
 
 
-def learned(best, other, fork, clock, room=0):
+def learned(best, other, fork, clock, room=0, root=0, last=0):
     """What a client stores that learned of block `h` of `best` at the clock's time 10·h, and then of `other`, which
-    leaves it after block `fork`, at 10·h + 5. The best chain is the one with more work."""
+    leaves it after block `fork`, at 10·h + 5. The best chain is the one with more work. Up to the root it keeps the
+    hash of every eighth block."""
     if work(other, other.height) > work(best, best.height):
         best, other = other, best
     line, side = pack(">II", 0, 0), pack(">II", fork + 1, 0 if fork + 1 > best.height else 1)
-    head = place(best, 0) + place(best, best.height) + pack(">QQ", clock, 0) + pack(">I", 0) + line + pack(">Q", 0)
-    head += pack(">I", room)
-    values = {}
+    head = place(best, root) + place(best, best.height) + pack(">QQ", clock, last) + pack(">I", 0) + line
+    head += pack(">Q", 0) + pack(">I", room)
+    values = {level_key(height): None if height % 8 else best.hash(height) for height in range(root + 1)}
     for chain, own, at in ((best, line, 0), (other, side, 5)):
-        for height in range(1, chain.height + 1):
+        for height in range(root + 1, chain.height + 1):
             record = values.get(level_key(height), b"")
             if chain.hash(height) not in record:
                 mine = line if height <= fork else own
@@ -172,9 +175,14 @@ class ShortageTests(unittest.TestCase):
         # A call that moves the root by four blocks can bring four.
         self.assertEqual(self.decide(289, momentum=0, spare=304), ("follow", "relay", 2, None))
         self.assertEqual(self.decide(290, momentum=0, spare=304), ("follow", "relay", 4, None))
+        # What four blocks leave has to do, and that of four more once as many blocks are on their way.
+        self.assertEqual(self.decide(400, momentum=0, spare=303), ("follow", "relay", 2, None))
+        sent = 64, self.node.hash(64)
+        for clock, spare, blocks in ((330, 352, 4), (329, 352, 2), (400, 351, 2)):
+            self.assertEqual(self.decide(clock, momentum=0, spare=spare, sent=sent), ("follow", "relay", blocks, None))
 
     def test_an_answer_waits_for_storage_as_well(self):
-        private = grow(self.chain, 5, salt=1, at=57)
+        private = grow(self.chain, 4, salt=1, at=57)
         values, given = storage(private, Node(self.node.blocks[:58]), room=300), {}
         # Up to the client's tip a block shares its height, and takes 144 bytes.
         for spare, *expected in ((532, "answer", "relay", 4), (531, "answer", "relay", 2), (99, "answer", None, 0)):
@@ -205,6 +213,31 @@ class ShortageTests(unittest.TestCase):
 
 
 class DecisionTests(unittest.TestCase):
+    def test_only_what_lies_above_the_root_and_after_the_last_input_counts(self):
+        """The client that starts at a root and one whose root got there long ago get the same answers."""
+        random = Random(3)
+        kinds = set()
+        for _ in range(300):
+            root, last = random.randrange(8, 200), random.randrange(1, 100_000)
+            blocks, more = random.randrange(1, 40), random.randrange(12)
+            clock, momentum = 10 * blocks + random.randrange(80), random.randrange(12)
+            young = Node([block(bytes(32), salt=root)])
+            old = Node([*grow(GENESIS, root - 1, salt=2).blocks, *young.blocks])
+            sent, given = random.randrange(more + 1), {"spare": random.choice((None, 0, 100, 700, 5_000))}
+            answers = []
+            for chain, at, since in ((young, 0, 0), (old, root, last)):
+                chain = grow(chain, blocks, salt=1)
+                node = grow(chain, more, salt=1)
+                values = learned(chain, Node(chain.blocks[:at + 1]), at, clock + 10 * at, room=200, root=at, last=since)
+                action, _ = asked(values, node, momentum=since + momentum, last=since,
+                                  sent=(chain.height + sent, node.hash(chain.height + sent)) if sent else None, **given)
+                answers.append((action.kind, action.method, action.headers, action.height and action.height - at,
+                                action.wake_at and action.wake_at - since))
+            self.assertEqual(*answers)
+            kinds.add(answers[0][:2])
+        self.assertEqual(kinds, {("follow", "relay"), ("follow", "tick"), ("follow", None), ("tick", "tick"),
+                                 ("wait", None)})
+
     def test_it_follows_with_as_many_blocks_as_the_root_passes(self):
         client = grow(GENESIS, 30)
         for more, expected in ((0, "wait"), (3, "wait"), (4, "follow"), (9, "follow")):
@@ -293,6 +326,8 @@ class DecisionTests(unittest.TestCase):
         # From the block that outweighs the client's tip on, the pieces only follow.
         self.assertEqual(pieces, [("answer", 25, 4), ("answer", 29, 4), ("follow", 33, 4), ("follow", 37, 4)])
         self.assertEqual((action.kind, node.height), ("wait", 42))
+        # All that the node has may be on its way.
+        self.assertEqual(asked(storage(client), grow(client, 4), sent=(34, grow(client, 4).hash(34)))[0].kind, "wait")
         # What it sent counts no more once the node has left that chain.
         other = grow(client, 9, salt=2, at=25)
         self.assertEqual(asked(values, other, sent=sent)[0].height, 25)
@@ -311,13 +346,19 @@ class DecisionTests(unittest.TestCase):
                 self.assertIn(f" {block} ({client.hash(block)[::-1].hex()})", action.reason)
         lagging, _ = asked(storage(client, last=100), Node(client.blocks[:29]), momentum=110)
         self.assertEqual((lagging.kind, lagging.method), ("behind", "tick"))
+        # At the root's height it still tells whether it holds the root.
+        self.assertNotIn("below", asked(storage(client, root=10), Node(client.blocks[:11]))[0].reason)
+        # Of two chains with the same work the client keeps its own. One block more on the other is an answer.
+        other = grow(client, 5, salt=1, at=25)
+        values = storage(client, other)
+        self.assertEqual((asked(values, other)[0].kind, asked(values, grow(other, 1))[0].kind), ("behind", "answer"))
 
     def test_an_answer_that_comes_too_late_is_none(self):
         public = grow(GENESIS, 20)
         # A branch leaves the public chain after block `fork`, and the client learned of its block `h` at `10·h`. The
         # twentieth one makes the first deep enough for the root, which passes four blocks in an input.
-        for fork, clock, expected in ((2, 270, "disconnected"), (2, 269, "answer"), (3, 280, "disconnected"),
-                                      (4, 500, "answer")):
+        for fork, clock, expected in ((0, 250, "disconnected"), (0, 249, "answer"), (2, 270, "disconnected"),
+                                      (2, 269, "answer"), (3, 280, "disconnected"), (4, 500, "answer")):
             values = learned(grow(public, 30, salt=1, at=fork), public, fork, clock)
             action, _ = asked(values, grow(public, 20), momentum=10)
             self.assertEqual(action.kind, expected)
@@ -412,7 +453,7 @@ class DecisionTests(unittest.TestCase):
         raw = {block.hash: data for block, data in zip(MAIN, RAW)}
         # From the root on the block's own header is enough. Below it the client keeps the hashes of blocks 104 and 112,
         # besides the root's.
-        for root, top in ((90, 108), (108, 108), (110, 110), (114, 112)):
+        for root, top in ((0, 108), (90, 108), (108, 108), (110, 110), (114, 112)):
             for witness, proof in ((True, witness_proof(chain, refund)), (False, tx_proof(chain, refund))):
                 expected = pack(">IH", top, top - height + 1) + chain.headers(height, top) + proof
                 proven = light_relayer.prove(SimpleNamespace(call=call), refund, root, 8, witness)
@@ -438,6 +479,13 @@ class DecisionTests(unittest.TestCase):
         easy = grow(Node([block(bytes(32), HARD)]), 30)
         client = Client(learned(easy, Node(easy.blocks[:1]), 0, 400))
         self.assertEqual((client.deep_for(5, 4), client.deep_for(9, 6)), (400 - 120, 400 - 200))
+        # The two above the root have no other blocks' work below them than their own.
+        self.assertEqual((client.deep_for(1, 4), client.deep_for(2, 4)), (400 - 80, 400 - 90))
+        # Here a look lands one block above the first that has the work.
+        steeper = Client(learned(grow(easy, 9, HARD, at=10), Node(easy.blocks[:1]), 0, 400))
+        self.assertEqual(steeper.deep_for(9, 2), 400 - 110)
+        # Enough blocks without enough work are not deep.
+        self.assertEqual((client.deep_for(23, 4), client.deep_for(24, 4), client.deep_for(27, 4)), (100, None, None))
         # A branch with more work leads, and its own blocks count from when the client learned of them.
         side = grow(chain, 6, bits=HARD, at=24)
         client = Client(learned(chain, side, 24, 400))
@@ -449,6 +497,15 @@ class DecisionTests(unittest.TestCase):
         client = Client(values)
         self.assertEqual((client.deep_for(24, 1), client.deep_for(24, 2), client.deep_for(25, 1)),
                          (400 - 240, 400 - 330, 400 - 330))
+
+    def test_below_the_root_it_knows_the_hashes_that_the_contract_keeps(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 400, root=18))
+        self.assertEqual([client.hash_at(height) for height in (8, 9, 16, 18, 19)],
+                         [chain.hash(8), None, chain.hash(16), chain.hash(18), chain.hash(19)])
+        # The head may be older than a value: the root was below this block.
+        client.values[level_key(9)] = learned(chain, GENESIS, 0, 400)[level_key(9)]
+        self.assertIsNone(client.hash_at(9))
 
     def test_a_block_that_is_missing_makes_nothing_deep(self):
         # Blocks 5 to 8 bring the work of four, and of half as hard ones it takes those up to block 12. The root has
@@ -464,28 +521,39 @@ class DecisionTests(unittest.TestCase):
 
     def test_it_finds_how_deep_a_block_is_in_few_looks(self):
         """However the difficulty changes on the way, it finds what a walk from the bottom finds."""
+        self.assertEqual(list(WORK.values()), [2, 4, 8, 32])
         random = Random(1)
-        most = 0
-        for _ in range(60):
-            chain = Node([block(bytes(32), random.choice((EASY, HARD)))])
-            for _ in range(6):
-                chain = grow(chain, random.randrange(1, 40), bits=random.choice((EASY, HARD)))
-            values = learned(chain, Node(chain.blocks[:1]), 0, 10 * chain.height)
-            each = 2 if chain.header(0)[72:76] == pack("<I", EASY) else 4
-            for height in random.sample(range(1, chain.height + 1), min(chain.height, 8)):
-                depth = random.randrange(1, chain.height + 1)
-                goal, given = work(chain, height - 1) + depth * each, {b"head": values[b"head"]}
-                walk = (10 * (chain.height - above) for above in range(height + depth - 1, chain.height + 1)
-                        if work(chain, above) >= goal)
-                while True:
-                    try:
-                        found = Client(given).deep_for(height, depth)
-                        break
-                    except Missing as missing:
-                        given[missing.key] = values.get(missing.key)
-                self.assertEqual(found, next(walk, None))
-                most = max(most, len(given) - 2)
-        self.assertLessEqual(most, 5)
+
+        def most(chains, parts, longest, kinds):
+            """The most looks that a block takes in random chains, whose parts each have a difficulty of their own."""
+            looks = 0
+            for _ in range(chains):
+                chain = Node([block(bytes(32), random.choice(kinds))])
+                for _ in range(parts):
+                    chain = grow(chain, random.randrange(1, longest), bits=random.choice(kinds))
+                looks = max(looks, *self.looks(chain, random))
+            return looks
+
+        self.assertLessEqual(most(60, 6, 40, (EASY, HARD)), 5)
+        # Where the difficulty jumps with nearly every block, the blocks' own work says too little, and halves find it.
+        self.assertIn(most(300, 40, 3, (EASY, 0x201fffff, 0x2007ffff)), range(light_relayer.GUESSES + 1, 16))
+
+    def looks(self, chain, random):
+        """Compares some blocks of a chain with a walk, and says how many looks each has taken."""
+        values, each = learned(chain, Node(chain.blocks[:1]), 0, 10 * chain.height), WORK[chain.header(0)[72:76]]
+        for height in random.sample(range(1, chain.height + 1), min(chain.height, 8)):
+            depth = random.randrange(1, chain.height + 1)
+            goal, given = work(chain, height - 1) + depth * each, {b"head": values[b"head"]}
+            walk = (10 * (chain.height - above) for above in range(height + depth - 1, chain.height + 1)
+                    if work(chain, above) >= goal)
+            while True:
+                try:
+                    found = Client(given).deep_for(height, depth)
+                    break
+                except Missing as missing:
+                    given[missing.key] = values.get(missing.key)
+            self.assertEqual(found, next(walk, None))
+            yield len(given) - 2
 
     def test_it_follows_the_heaviest_node_that_holds_the_root(self):
         def rpc(node, height=None, warnings=()):
@@ -511,6 +579,9 @@ class DecisionTests(unittest.TestCase):
                 ([rpc(chain)], 1, []),
                 ([rpc(chain, 28), rpc(chain)], 2, []),
                 ([rpc(chain, 27), rpc(chain)], 2, ["node-1-lagging"]),
+                # One at the root's height holds the root, and one below it is of more use than none.
+                ([rpc(chain, 5), rpc(chain)], 2, ["node-1-lagging"]),
+                ([rpc(None), rpc(chain, 4)], 2, ["node-1-failed"]),
                 ([rpc(chain), rpc(chain)], 1, []),
                 ([rpc(None), rpc(stranger), rpc(chain, 4), rpc(chain)], 4,
                  ["node-1-failed", "node-2-disconnected", "node-3-below"]),
@@ -554,12 +625,28 @@ class DecisionTests(unittest.TestCase):
                          ["node-1-warns", "node-2-old", "node-2-warns"])
         # A node that lags behind another one is old as well.
         self.assertEqual(list(found((27, old), (30, fresh))), ["node-1-lagging"])
-        with self.assertRaises(RegtestError):
-            found((30, fresh), age=0)
+        self.assertEqual(list(found((30, 100_000 - 59), age=1)) + list(found((30, 100_000 - 60), age=1)),
+                         ["node-1-old"])
+        views = [light_relayer.View("connected", Node(node.blocks[:height + 1]), height) for height in (29, 30)]
+        self.assertEqual([list(light_relayer.choose(views, lag)[1]) for lag in (1, 2)], [["node-1-lagging"], []])
+        for lag, age in ((0, 180), (3, 0)):
+            with self.assertRaises(RegtestError):
+                light_relayer.choose(views, lag, age, 100_000)
+
+    def test_rules_have_to_fit_each_other(self):
+        fitting = {"depth": 20, "delay": 60, "patience": 10, "steps": 4, "most": 8}
+        for more in ({"steps": 8}, {"steps": 1}, {"margin": 9}, {"least": 1}, {"least": 8}):
+            Rules(**{**fitting, **more})
+        for more in ({"steps": 9}, {"steps": 0}, {"margin": 10}, {"margin": -1}, {"least": 0}, {"least": 9},
+                     {"room": -1}):
+            with self.assertRaises(RegtestError):
+                Rules(**{**fitting, **more})
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
-        with self.assertRaises(RegtestError):
-            Client({b"head": None})
+        head = storage(grow(GENESIS, 3))[b"head"]
+        for cut in (None, head[:-1]):
+            with self.assertRaises(RegtestError):
+                Client({b"head": cut})
         for momentum, last, kind in ((100, 0, "tick"), (100, 95, "wait"), (105, 95, "tick")):
             self.assertEqual(light_relayer.begin(RULES, momentum, last).kind, kind)
 

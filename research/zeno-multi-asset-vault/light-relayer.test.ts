@@ -32,7 +32,7 @@ async function rounds(
     limit?: number; raised?: string[]; behind?: number[]; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
     plasma?: number[]; lacks?: Pick<LightView, "executor" | "gateway" | "unsettled">[]; closed?: LightView["closed"][]
     change?: (string | undefined)[]; times?: number[]; during?(round: number): void
-    submitting?(call: number): Promise<void>; log?(): void
+    submitting?(call: number): Promise<void>; log?(round: { blocks: number[] | null }): void
   } = {},
 ) {
   const events: string[] = []
@@ -91,6 +91,15 @@ test("it goes on as soon as Settlement has taken a call", async () => {
     [0n, undefined], [110n, [29, hash(29), 1n]], [120n, [33, hash(33), 2n]], [130n, [33, hash(33), 2n]], [130n, undefined],
   ])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [100, 100, 100])
+  // Nothing has needed too much gas, so no piece has to be smaller.
+  assert.deepEqual(known.map(({ cap }) => cap), Array(5).fill(undefined))
+})
+
+test("its log names the blocks of each call", async () => {
+  const blocks: (number[] | null)[] = []
+  await rounds([piece("follow", 30, 34), piece("follow", 34, 35), decision("tick"), decision("follow", { height: 35, last: hash(35) }),
+    decision("wait")], { log: (round) => { blocks.push(round.blocks) } })
+  assert.deepEqual(blocks, [[31, 34], [35, 35], null, null, null])
 })
 
 test("it says so once the price of plasma could double and keep its longest call out", async () => {
@@ -245,6 +254,21 @@ test("a piece that writes too much makes the next ones smaller as well", async (
   assert.ok(!events.includes("raised refused"))
 })
 
+test("after a piece that did not fit it doubles the next ones step by step, up to as many as an input takes", async () => {
+  const { known } = await rounds([piece("follow", 20, 24), ...Array<LightDecision>(17).fill(piece("follow", 20, 22)), decision("wait")], {
+    limit: 1_000_000, outcomes: [new RevertedCall("relay", "OUT_OF_GAS", 0, 9)],
+  })
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, ...Array(8).fill(2), ...Array(8).fill(4), undefined, undefined])
+})
+
+test("a tick that needs too much gas is no matter of the pieces", async () => {
+  const { events, known } = await rounds([decision("tick"), decision("wait"), decision("wait")], {
+    outcomes: [new RevertedCall("tick", "OUT_OF_GAS", 0, 9)],
+  })
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["tick", "raised refused", "cleared refused"])
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, undefined, undefined])
+})
+
 test("the decision hears of the storage quota and of the calls for more room", async () => {
   const fill = decision("fill", { method: "fill" })
   const settle: ((gas: number) => void)[] = []
@@ -351,8 +375,7 @@ test("a disk that takes no more keeps no call back", async () => {
 })
 
 test("it tells the operator before the vault runs out of storage", async () => {
-  const { events } = await rounds([decision("wait"), decision("wait"), decision("wait"), decision("wait")],
-    { storage: [1_000, 999, 500, 70_000] })
+  const { events } = await rounds(Array<LightDecision>(5).fill(decision("wait")), { storage: [1_000, 70_000, 999, 500, 1_000] })
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["raised storage", "cleared storage"])
 })
 

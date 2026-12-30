@@ -79,7 +79,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(step(Node(101, minutes=179)).step, "release")
         # A miner's clock can be ahead.
         self.assertEqual(step(Node(101, minutes=-90)).step, "release")
-        for minutes in (181, 9_000):
+        for minutes in (180, 9_000):
             found = step(Node(101, minutes=minutes))
             self.assertEqual(found.step, "wait")
             self.assertIn(f"no block for {minutes} minutes", found.reason)
