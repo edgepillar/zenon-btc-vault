@@ -17,6 +17,16 @@ has [run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client) with
 the programs below, and its client has followed the
 [public Signet](../spv-devnet-runs.md#on-the-public-signet).
 
+This page is for several readers, and none of them needs all of it:
+
+| Whoever | Reads |
+| --- | --- |
+| reviews the contract | [Its calls](#its-calls), [the room](#room-for-the-blocks-to-come), [what has to hold](#what-has-to-hold), [the known limits](#known-limits) and [the tests](#running-the-tests) |
+| deploys a vault | [Your nodes](#your-nodes), [before a deployment](#before-a-deployment), [the programs](#installing-the-programs) and [deploying](#deploying-the-vault) |
+| runs its relayer | [Your nodes](#your-nodes), [the programs](#installing-the-programs), [running a relayer](#running-a-relayer) and [its alerts](#what-its-alerts-ask-for) |
+| makes a deposit | [The known limits](#known-limits) first, then [your nodes](#your-nodes), [the programs](#installing-the-programs), [sharing the release's key](#sharing-the-releases-key), [a deposit and its refund](#a-deposit-and-its-refund) and [watching from outside](#watching-from-outside) |
+| signs payouts | [Your nodes](#your-nodes), [the programs](#installing-the-programs), [sharing the release's key](#sharing-the-releases-key) and [a payout](#a-payout) |
+
 ## Its calls
 
 | Call | Who | What it does |
