@@ -444,7 +444,8 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   }
   return {
     contract, chainId, zenon, rules, call, open, peek, head, roomFor, relayer, relayed, rounds, runDeposit, runRelease, status, proved,
-    paidBack, receipt, links, late: async (name: string, marker: string, configuration: string, reason?: string) =>
+    paidBack, receipt, links, receive: async (configuration: string) => await receive(join(files, configuration)),
+    late: async (name: string, marker: string, configuration: string, reason?: string) =>
       await late(name, marker, [join(files, configuration)], reason),
   }
 }

@@ -95,8 +95,9 @@ export function unknown(change: RuntimeChange | undefined, known?: string): stri
 }
 
 // Why the vault could not pay the deposit back, if it could not. A domain bounds what its contracts may pay out in one batch,
-// and not what goes in.
+// and not what goes in. Settlement takes ZNN and QSR only once there is such a bound.
 export function stuck(deposit: bigint, most: bigint, asset: string): string | undefined {
+  if (most === 0n) return `Settlement takes no ${asset} on this domain, whose administrator has set nothing for it yet`
   return deposit <= most ? undefined : `The domain pays out at most ${most} units of ${asset} in a batch, so a deposit of ${deposit} ` +
     "would stay in the vault"
 }

@@ -1037,7 +1037,9 @@ explorers show a block, so that they can be compared without a node too.
   deposit back in one call, which fails above that bound. So such a deposit
   would stay in the vault until Settlement's administrator raises the bound, and
   the owner's program hands none over. A larger one has to come in parts, each
-  with a payment of its own. By [Zeno's
+  with a payment of its own. Settlement takes no ZNN or QSR at all until the
+  administrator has set such a bound for that coin, and the program says so
+  before anybody pays. By [Zeno's
   specification](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#219-withdrawal-caps-and-the-withdrawal-window)
   a domain on mainnet will also bound how much more of an asset leaves it in a
   day than has come in. If many leave at once, a refund can wait at Settlement

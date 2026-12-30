@@ -28,7 +28,10 @@
 // a call and before it answers, once under the relayer and once while the depositor's program registers a deposit. Neither
 // knows then whether its call went out. Both have to find it once the node is back, and may not make it again.
 //
-// The other one is paid out. light-release.ts, the program of whoever signs a payout, waits until Settlement has finalized
+// The other one is in QSR. Settlement takes none until its administrator has set how much a batch may pay out, and the
+// program says so before that. The depositor's account receives the QSR with the program that the page names.
+//
+// That deposit is paid out. light-release.ts, the program of whoever signs a payout, waits until Settlement has finalized
 // the depositor's authorization and says that the payout may go out. Both wallets sign it, the operator's pays the fee, and
 // Core takes it before a refund could come.
 //
@@ -46,13 +49,15 @@ import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { GatewayClient, nodeSendSource, nodeSettlementSource } from "zeno-client"
-import { Address, settlement } from "znn-typescript-sdk"
+import { AccountBlockTemplate, Address, QSR_ZTS, settlement } from "znn-typescript-sdk"
 import {
-  DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, sendAndWait, waitFor, waitHeight,
+  DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, RAISED_DOMAIN_FIELDS, domainRegistration, keyPair, publishBlock, sendAndWait, waitFor,
+  waitHeight,
 } from "../src/devnet.js"
 import {
   ZNN_ASSET, caughtUp, compose, docker, expectStatus, flow, send, serviceContainer, startExecutor, user, type Ctx,
 } from "./lib.js"
+import type { LightDepositConfig } from "./light-deposit.js"
 import { bitcoinVersion, hex, newestBlock, openVault, python, saveReceipt, type Args } from "./light-flow.js"
 import { cookieDirectory } from "./light-service.js"
 
@@ -80,11 +85,16 @@ const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, storageAlert: 16_3
 // The depositor's programs look as often. The payments and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
 
-// What both deposits have in common: seven ZNN for 0.0125 BTC.
+// Two deposits are seven ZNN each, and one is fifty QSR. Each stands for 0.0125 BTC.
 const DEPOSIT = 700_000_000
+const DEPOSIT_QSR = 5_000_000_000
 const SATS = 1_250_000
 const RECIPIENT = "42".repeat(32)
 const SPORK = "unknown-to-every-node"
+// After how many Momentums the devnet's administrator can set a bound that there was none for.
+const SOFT_DELAY = 6
+
+type Terms = LightDepositConfig["deposit"]
 
 interface Payment {
   fundingTxidRpc: string
@@ -140,7 +150,7 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { call, open, peek, head, roomFor, relayer, rounds, rules, runDeposit, runRelease, status, paidBack, late } = vault
+  const { call, open, peek, head, roomFor, relayer, rounds, rules, runDeposit, runRelease, status, paidBack, receive, late } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
@@ -178,9 +188,10 @@ async function lightVault(ctx: Ctx) {
 
     // The depositor's program says what to pay. Once the wallet has paid that and the client has settled it, the program
     // hands the deposit over.
-    const pay = async (index: number, file: string) => {
+    const zenons: Pick<Terms, "asset" | "amount"> = { asset: "ZNN", amount: DEPOSIT }
+    const pay = async (index: number, file: string, coin = zenons) => {
       const { refundKey, cooperativeKey } = await wallets<{ refundKey: string; cooperativeKey: string }>("keys", String(index))
-      const terms = { asset: "ZNN", amount: DEPOSIT, sats: SATS, recipient: RECIPIENT, refundKey, cooperativeKey } as const
+      const terms: Terms = { ...coin, sats: SATS, recipient: RECIPIENT, refundKey, cooperativeKey }
       const asked = await runDeposit(file, terms)
       assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
       const payment = await wallets<Payment>("pay", JSON.stringify(asked.payment))
@@ -309,7 +320,30 @@ async function lightVault(ctx: Ctx) {
     assert.equal(stfSpecHash?.toString(), settlement.computeStfSpecHash(RAISED_DOMAIN_FIELDS).toString())
 
     const other = await pay(2, "other-payment.json")
-    const second = await pay(1, "second-payment.json")
+    // No QSR has gone into the domain so far, and none could.
+    const coin = { asset: "QSR", amount: DEPOSIT_QSR } as const
+    const refusals: string[] = []
+    const barred = await runDeposit("no-qsr.json", { ...terms, ...coin }, ({ step, reason }) => {
+      if (step === "refused") refusals.push(reason)
+    })
+    assert.deepEqual([barred.ended, barred.payment, refusals.length], [1, undefined, 1])
+    assert.match(refusals[0] ?? "", /^Settlement takes no QSR on this domain, /)
+    // The administrator announces the bound, and sets it with the same call after a delay.
+    const qsr = settlement.assetIdFromZts(QSR_ZTS)
+    const bound = async () => (await administered.getAssetInfo(DOMAIN_ID, qsr))?.maxBatchWithdrawal
+    const setBound = () => send(stranger, administered.setAssetConfig(DOMAIN_ID, qsr, BigInt(DEPOSIT_QSR)))
+    await setBound()
+    assert.equal(await bound(), undefined)
+    const { height: announced } = await ctx.zenon.ledger.getFrontierMomentum()
+    await waitHeight(Number(announced) + SOFT_DELAY)
+    await setBound()
+    assert.equal(await bound(), BigInt(DEPOSIT_QSR))
+    const sentQsr = BigInt(DEPOSIT_QSR + rules.fees.QSR)
+    await publishBlock(stranger, AccountBlockTemplate.send(user.address, QSR_ZTS, sentQsr))
+    const { received } = await receive("no-qsr.json")
+    assert.deepEqual(received.filter(({ token }) => token === "QSR").map(({ amount, from }) => [amount, from]),
+      [[sentQsr.toString(), stranger.address.toString()]])
+    const second = await pay(1, "second-payment.json", coin)
     // Whoever signs the payout watches from the start, and lets nothing out before the authorization.
     const releasing = runRelease("release.json", second.terms, PAYOUT_BLOCKS, AGE)
     // Settlement takes the call for the other deposit while nothing runs it and nobody shows the state.
@@ -454,7 +488,7 @@ async function lightVault(ctx: Ctx) {
     await late("light-status", "LIGHT_STATUS", "status-1.json", `The Zenon node stands at Momentum ${enforced - 1}, .* spork "${SPORK}"`)
 
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v14", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v15", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
@@ -464,8 +498,8 @@ async function lightVault(ctx: Ctx) {
       cuts: { relayer: relayersCall, owner: ownersCall }, change: { hash: knownChange, at: Number(at) },
       beside: { sendHash: alone.sendHash, tip: mined.tip }, spork: { id: id.toString(), at: enforced }, signs: relayer.signs(),
       payout: {
-        height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay, signers: paid.signers,
-        feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
+        ...coin, height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + rules.csvDelay,
+        signers: paid.signers, feeTxid: paid.feeTxidRpc, feeSats: paid.feeSats,
       },
       ...receipts,
     })
