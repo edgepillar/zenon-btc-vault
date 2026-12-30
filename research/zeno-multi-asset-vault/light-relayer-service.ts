@@ -12,8 +12,8 @@ import { spawn } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseInterface } from "zeno-client"
-import { relayLight, type LightDecision, type LightIO, type NodeAlert } from "./light-relayer.js"
-import { checkRules, readRules } from "./light-rules.js"
+import { relayLight, type LightDecision, type LightIO, type LightMemory, type NodeAlert } from "./light-relayer.js"
+import { checkRules, readRules, type ModuleRules } from "./light-rules.js"
 import {
   awaited, changing, checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, SILENT_MS, VaultClient,
   type KeyConfig, type NodeConfig, type ZenonConfig,
@@ -99,6 +99,23 @@ export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = 
     if (error instanceof ConfigError) throw error
     throw new ConfigError(message(error))
   }
+}
+
+// How `vault_evidence.light_relayer` is asked for a round's decision: the nodes, the module's rules, what the operator has
+// configured, and what the loop remembers.
+export function decisionArgs(
+  config: Pick<LightServiceConfig, "margin" | "lagAlert" | "ageAlert">, { client, room }: Pick<ModuleRules, "client" | "room">,
+  nodes: NodeConfig[], { last, sent, cap, filling, spare, hold }: LightMemory,
+): string[] {
+  const given = (name: string, ...values: (string | number | undefined)[]) =>
+    values.every((value) => value !== undefined) ? [`--${name}`, ...values.map(String)] : []
+  return [
+    "vault_evidence.light_relayer", ...nodes.flatMap(({ rpcPort, cookie }) => [...given("rpc-port", rpcPort), ...given("cookie", cookie)]),
+    "decide", ...given("depth", client.depth), ...given("delay", client.delay), ...given("patience", client.patience),
+    ...given("steps", client.steps), ...given("room", room), ...given("margin", config.margin), ...given("lag-alert", config.lagAlert),
+    ...given("age-alert", config.ageAlert), ...given("last", String(last)), ...given("sent", sent?.height, sent?.hash),
+    ...given("cap", cap), ...given("spare", spare), ...given("filling", filling), ...given("hold", hold),
+  ]
 }
 
 // Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output. If
@@ -252,20 +269,10 @@ async function service(configPath: string): Promise<void> {
         ...(change === undefined ? {} : { change: changing(change) }),
       }
     },
-    decide: async (values, momentum, { last, sent, cap, filling, spare, hold }) => {
+    decide: async (values, momentum, memory) => {
       const nodes = chosen === undefined ? config.bitcoin : [chosen.node]
       const answer = await python<(LightDecision | { missing: string }) & { node: number | null; alerts: NodeAlert[] }>(
-        config.repository, [
-          "vault_evidence.light_relayer", ...nodes.flatMap(({ rpcPort, cookie }) => ["--rpc-port", String(rpcPort), "--cookie", cookie]),
-          "decide", "--depth", String(rules.client.depth), "--delay", String(rules.client.delay),
-          "--patience", String(rules.client.patience), "--steps", String(rules.client.steps),
-          "--margin", String(config.margin), "--last", String(last), "--lag-alert", String(config.lagAlert),
-          ...(config.ageAlert === undefined ? [] : ["--age-alert", String(config.ageAlert)]),
-          ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
-          "--room", String(rules.room), "--filling", String(filling),
-          ...(cap === undefined ? [] : ["--cap", String(cap)]), ...(spare === undefined ? [] : ["--spare", String(spare)]),
-          ...(hold === undefined ? [] : ["--hold", hold]),
-        ], JSON.stringify({ momentum: Number(momentum), values }))
+        config.repository, decisionArgs(config, rules, nodes, memory), JSON.stringify({ momentum: Number(momentum), values }))
       if (chosen === undefined && answer.node !== null) chosen = { node: nodes[answer.node - 1], alerts: answer.alerts }
       return "missing" in answer ? { missing: answer.missing } : { ...answer, alerts: chosen?.alerts ?? [] }
     },

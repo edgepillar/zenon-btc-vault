@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { CAP_EXCEEDED, HEAD, relayLight, type LightDecision, type LightIO, type LightMemory, type LightView } from "./light-relayer.js"
-import { parseLightConfig, python, Sight, type LightServiceConfig } from "./light-relayer-service.js"
+import { decisionArgs, parseLightConfig, python, Sight, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
 
@@ -443,6 +443,21 @@ test("the service takes the configuration that its page shows, and refuses a wro
   for (const change of wrong) {
     assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }
+})
+
+test("the decision's command line holds what the loop knows, and leaves out what it does not", () => {
+  const rules = { client: { depth: 432, delay: 6_480, patience: 360, steps: 2, kept: 8 }, room: 2_500 }
+  const [first, second] = [{ rpcPort: 8332, cookie: "a" }, { rpcPort: 8342, cookie: "b" }]
+  const least = decisionArgs({ margin: 30, lagAlert: 3 }, rules, [first],
+    { last: 0n, sent: undefined, cap: undefined, filling: 0, spare: undefined, hold: undefined })
+  const common = "decide --depth 432 --delay 6480 --patience 360 --steps 2 --room 2500 --margin 30 --lag-alert 3"
+  assert.equal(least.join(" "), `vault_evidence.light_relayer --rpc-port 8332 --cookie a ${common} --last 0 --filling 0`)
+  // `test_the_command_line_hands_each_option_on` in test_light_relayer.py gives these to the decision. A cap or a quota of 0
+  // is not the same as none.
+  const whole = decisionArgs({ margin: 30, lagAlert: 3, ageAlert: 180 }, rules, [first, second],
+    { last: 7n, sent: { height: 34, hash: "ab", inputs: 9n }, cap: 0, filling: 2, spare: 0, hold: "room" })
+  assert.equal(whole.join(" "), "vault_evidence.light_relayer --rpc-port 8332 --cookie a --rpc-port 8342 --cookie b " +
+    `${common} --age-alert 180 --last 7 --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room`)
 })
 
 test("a decision that fails says why", async () => {
