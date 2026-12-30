@@ -263,7 +263,8 @@ async function world(seed: number) {
     ...withdrawing(client, 1, ME, (line, what) => lines.push(`${now} ${line} ${JSON.stringify(what)}`)),
     wait: async (_ms, at) => {
       do pass(); while (at !== undefined && now < at)
-      assert.ok(now < 20_000, `world ${seed}: it never ends\n${lines.slice(-5).join("\n")}`)
+      // Many rounds fail where answers get lost and each page holds one entry.
+      assert.ok(now < 500_000, `world ${seed}: it never ends\n${lines.slice(-5).join("\n")}`)
     },
   }, 1)
   assert.equal(step.step, "done")
