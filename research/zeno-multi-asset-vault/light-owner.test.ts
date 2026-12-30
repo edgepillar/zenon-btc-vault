@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { parseDepositConfig, short, stuck, unknown, type LightDepositConfig } from "./light-deposit.js"
+import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
 import { decided, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
@@ -60,6 +60,43 @@ test("beside an executor of the owner's own they go by the batch with more input
   assert.deepEqual(await seen(7n, -1n), ["latest", both])
   assert.deepEqual(await seen(undefined, 6n), ["pending", both])
   await assert.rejects(seen(undefined, -1n), /^Error: latest is down$/)
+})
+
+test("nothing goes out that could not come back, and no bitcoin before its deposit could follow", async () => {
+  const step = (name: "pay" | "register" | "authorize") => ({
+    step: name, reason: "the vault's word", method: name === "pay" ? null : name, evidence: null, wakeAt: null, outputKey: "",
+    payment: name === "pay" ? { outputs: [], options: {} } : null,
+  }) as Parameters<typeof guarded>[0]
+  const change = { hash: "ab".repeat(32), at: 900n }
+  const fine: Asked = {
+    most: async () => 700n, domain: async () => ({}), change: async () => undefined, lacking: async () => undefined,
+  }
+  const left = async (name: "pay" | "register" | "authorize", but: Partial<Asked>, known?: string) => {
+    const found = await guarded(step(name), { ...fine, ...but }, 700n, "ZNN", known)
+    // A step that is held back takes neither a call nor a payment with it.
+    if (found.step !== name) assert.deepEqual([found.method, found.payment], [null, null])
+    else assert.deepEqual(found, step(name))
+    return [found.step, found.reason]
+  }
+  const goes = async (name: "pay" | "register" | "authorize", but: Partial<Asked> = {}, known?: string) =>
+    assert.deepEqual(await left(name, but, known), [name, "the vault's word"])
+  const unpaid = { domain: async () => ({ unpaid: 99n }) }
+  const closed = { domain: async () => ({ closed: { reason: "a pause" } }) }
+  for (const name of ["pay", "register"] as const) {
+    await goes(name)
+    assert.equal((await left(name, { most: async () => 699n }))[0], "refused")
+    const [waits, why] = await left(name, unpaid)
+    assert.equal(waits, "wait")
+    assert.match(why ?? "", /^Settlement pays nothing out until Momentum 99 .*, so no deposit could come back$/)
+    assert.equal((await left(name, { change: async () => change }))[0], "wait")
+    await goes(name, { change: async () => change }, change.hash)
+  }
+  // The bitcoin waits for more: the deposit has to be there, and Settlement has to take it now.
+  assert.deepEqual(await left("pay", { lacking: async () => "too little ZNN" }), ["wait", "too little ZNN"])
+  assert.deepEqual(await left("pay", closed), ["wait", "Settlement takes no deposit: a pause"])
+  await goes("register", { ...closed, lacking: async () => "too little ZNN" })
+  // An authorization hands nothing over.
+  await goes("authorize", { ...unpaid, most: async () => 0n, change: async () => change })
 })
 
 test("both programs take a whole configuration and refuse a wrong one", () => {

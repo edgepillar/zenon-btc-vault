@@ -184,6 +184,23 @@ test("says that another program of the account has taken the block's place", asy
   }
 })
 
+test("pays more than another program's block that no Momentum has taken yet", async () => {
+  // It has taken this one's place in the node's pool, for a little more.
+  const network = new Network(1_000_000, () => 1_000, (pays) => pays > 140_000)
+  const { publish } = network
+  let first = true
+  network.publish = async (block) => {
+    await publish(block)
+    if (!first) return
+    first = false
+    const other = new AccountBlockTemplate({ ...block, data: Buffer.from("another's"), fusedPlasma: 130_000 })
+    other.hash = computeAccountBlockHash({ ...other, nonce: "00".repeat(8) })
+    network.pool.set(1, other)
+  }
+  await publisher(network).publish(call("mine"))
+  assert.deepEqual(network.taken.map((block) => [block.data.toString(), block.fusedPlasma]), [["mine", 156_250]])
+})
+
 test("does the proof of work only if the account lacks QSR at the lowest price", async () => {
   const network = new Network(BASE - 1)
   await publisher(network).publish(call("poor"))

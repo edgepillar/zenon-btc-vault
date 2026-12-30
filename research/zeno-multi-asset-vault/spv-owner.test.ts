@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, type Chain } from "./spv-client.js"
+import { awaited, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type Chain } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -213,4 +213,23 @@ test("a read that is a part of another one does not multiply the tries", async (
   assert.deepEqual(await tries(() => new StaleAnswerError("zeno_read", "not finalized there yet"), 25), ["StaleAnswerError", 25, 48])
   // Another reason than that is none to try again.
   assert.deepEqual(await tries(() => new Error("gone")), ["Error", 1, 0])
+})
+
+test("asks the gateway beside an own executor only while the domain's shows nothing", async () => {
+  const chain = async (beside: boolean, down: string[]) => {
+    const asked: string[] = []
+    const client = Object.assign(Object.create(VaultClient.prototype) as VaultClient, {
+      beside, options: { zenon: { domainId: 3 } },
+      source: async (tag: string) => {
+        asked.push(tag)
+        if (down.includes(tag)) throw new Error(`${tag} is down`)
+        return { gateway: { chainInfo: async (domainId: number) => ({ unverified: { chain_id: `${tag} ${domainId}` } }) } }
+      },
+    })
+    return [await client.chain().catch((error: Error) => error.message), asked]
+  }
+  assert.deepEqual(await chain(true, []), ["latest 3", ["latest"]])
+  assert.deepEqual(await chain(true, ["latest"]), ["pending 3", ["latest", "pending"]])
+  assert.deepEqual(await chain(true, ["latest", "pending"]), ["pending is down", ["latest", "pending"]])
+  assert.deepEqual(await chain(false, ["latest"]), ["latest is down", ["latest"]])
 })
