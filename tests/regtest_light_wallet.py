@@ -7,8 +7,8 @@ recipient the whole deposit, and a second transaction pays the fee, first too li
 three wallets share the key and one of them never signs. The depositor's wallet alone takes the bitcoin back once the
 CSV delay has passed, mainnet's 1,008 blocks. It has just been restored from a backup that is older than the deposit,
 and raises the fee of the refund once. A payment whose outputs Core's `bumpfee` has moved can be made again, and comes
-back as well once a block has it. One that the node's mempool has dropped is made again with the same coins. The vault's
-record is written here by hand.
+back as well once a block has it. One that the node's mempool has dropped is made again with the same coins, and one
+that has lost its coins to something else only once six blocks have that. The vault's record is written here by hand.
 
     python3 -B -m tests.regtest_light_wallet <empty directory> <bitcoind> [--record <file>]
 
@@ -16,6 +16,7 @@ record is written here by hand.
 """
 
 import argparse
+from decimal import Decimal
 import json
 from pathlib import Path
 import subprocess
@@ -68,7 +69,8 @@ class Deposit:
         depositor.call("pay", payment_file, "--feerate", 2.05, fails=f"The one before, {first['txid']}, still counts")
         second = depositor.call("pay", payment_file, "--feerate", 9)
         require((first["replaced"], second["replaced"]) == (None, first["txid"]), "Expected one to replace the other")
-        require(rpc.call("getrawmempool") == [second["txid"]], "Expected one payment only")
+        waiting = rpc.call("getrawmempool")
+        require(second["txid"] in waiting and first["txid"] not in waiting, "Expected one payment only")
         outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]
         require(outputs[0]["scriptPubKey"]["address"] == found[0]["address"], "Expected the deposit's output first")
         self.txid, self.payment = second["txid"], payment_file
@@ -192,6 +194,7 @@ def moved(rpc, miner, deposit):
     require(refund["sent"], "Expected the refund to go out")
     miner(1)
     rpc.call("getrawtransaction", refund["txid"], 0, rpc.call("getblockhash", early["from"]))
+    depositor.call(*options, fails="Something has spent it")
     print(f"PASS: the depositor's wallet took {refund['sats']} sats back from an output that `bumpfee` had moved",
           flush=True)
 
@@ -213,6 +216,34 @@ def dropped(miner, deposit, restart):
     depositor.call("pay", deposit.payment, "--feerate", 60, fails=f"A block already has the payment {paid['txid']}")
     print("PASS: a payment that the mempool had dropped was made again with the same coins", flush=True)
     return rpc
+
+
+def lost(rpc, miner, depositor, pays):
+    """The payment stands on the change of something that the wallet had paid before, and loses it."""
+    def own(method, *params):
+        return rpc.call(method, *params, wallet=depositor.name)
+
+    own("sendall", [own("getnewaddress")])
+    miner(1)
+    before = own("sendtoaddress", rpc.call("getnewaddress", wallet="miner"), "0.001")
+    deposit = pays()
+    rpc.call("sendtoaddress", own("getnewaddress"), "0.02", wallet="miner")
+    coin, = rpc.call("getrawtransaction", before, 1)["vin"]
+    require(any(each["txid"] == before for each in rpc.call("getrawtransaction", deposit.txid, 1)["vin"]),
+            "Expected the payment to stand on what the wallet had paid before")
+    # The same coin pays for something else, for a higher fee.
+    value = rpc.call("gettxout", coin["txid"], coin["vout"], False)["value"]
+    raw = rpc.call("createrawtransaction", [{"txid": coin["txid"], "vout": coin["vout"]}],
+                   [{rpc.call("getnewaddress", wallet="miner"): f"{value - Decimal('0.001')}"}])
+    rpc.call("sendrawtransaction", own("signrawtransactionwithwallet", raw)["hex"])
+    for blocks, more in ((1, 1), (5, 4)):
+        miner(more)
+        depositor.call("pay", deposit.payment, "--feerate", 5, fails=f"to something else, which has {blocks} blocks")
+    # If the block goes, the payment counts again, and a second one with other coins could confirm beside it.
+    miner(1)
+    require(depositor.call("pay", deposit.payment, "--feerate", 5)["replaced"] is None, "Expected a new payment")
+    miner(1)
+    print("PASS: a payment that had lost its coins was made again only after six blocks", flush=True)
 
 
 def second(rpc, miner, deposit):
@@ -243,7 +274,7 @@ def second(rpc, miner, deposit):
     rpc.call("unloadwallet", depositor.name)
     depositor = Party("restored", rpc)
     rpc.call("restorewallet", depositor.name, str(deposit.backup), timeout=60)
-    depositor.call(*options, fails="Has it joined")
+    depositor.call(*options, fails="the wallet has not joined it")
     require(deposit.join(depositor, deposit.keys)["refundKey"] == deposit.terms["refundKey"], "Expected the same keys")
     slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
@@ -310,6 +341,7 @@ def run(bitcoind, datadir, files):
         rpc = dropped(mine, Deposit(rpc, 3, depositor, [operator], recipient, files), restart)
         unlock(rpc, operator)
         moved(rpc, mine, Deposit(rpc, 2, depositor, [operator], recipient, files))
+        lost(rpc, mine, depositor, lambda: Deposit(rpc, 4, depositor, [operator], recipient, files))
 
         deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner", CSV_DELAY)
         mine(1)
