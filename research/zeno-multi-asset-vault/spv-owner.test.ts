@@ -212,6 +212,7 @@ test("a read that is a part of another one does not multiply the tries", async (
   }
   const stale = new StaleAnswerError("zeno_read", "a batch behind")
   assert.deepEqual(await tries((tried) => tried < 4 ? stale : undefined), [4, 4, 6])
+  assert.deepEqual(await tries((tried) => tried < 3 ? new NotFoundError("batch 7 not found", -32004) : undefined), [3, 3, 4])
   assert.deepEqual(await tries(() => stale), ["StaleAnswerError", READ_ATTEMPTS, 18])
   // Where the inner one is worth more tries, the outer one leaves it at that.
   assert.deepEqual(await tries(() => new StaleAnswerError("zeno_read", "not finalized there yet"), 25), ["StaleAnswerError", 25, 48])
