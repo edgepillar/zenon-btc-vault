@@ -15,8 +15,8 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `2161f44`, passed on 30 December 2026 in 103 minutes once
-the devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
+The latest run, at `d80e896`, passed on 30 December 2026 in 104 minutes once the
+devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
 of each deposit. The relayer is a service of systemd with a user of its own,
@@ -36,7 +36,7 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 82 seconds of proof of work, and by then
+   contract with a call that took 10 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -127,14 +127,14 @@ To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
 The relayer has the receipts of 78 calls, all of them successful, with
-51,792,163 gas and 1,084,341 for the dearest, of the 2 million that the flow
+51,771,956 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 85 signs of life to a monitor.
+own executor. It gave 87 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52787613692/job/163392286651)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825092033/job/163520321950)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -187,6 +187,7 @@ the devnet is up:
 | [`7ab8a6f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52735591561/job/163215778916) | 30 | 102 | The refund's block has a long coinbase, and the depositor's program sends it in two pieces. Until then the flow also saw a refund fail that came too early (code 7) |
 | [`a8a8240`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52744001930/job/163244044860) | 30 | 103 | `light-status.ts` shows how much of each coin a batch may pay out |
 | [`2161f44`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52787613692/job/163392286651) | 30 | 103 | Nothing in the flow. The programs miss no payment while the queue moves, take whichever version of a block comes first, and send the chunks that Settlement lacks. Two runs before it passed with some of that: at [`558f7e8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52773014117/job/163342355701) and [`33cdcc4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52775076056/job/163349420066) |
+| [`d80e896`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825092033/job/163520321950) | 30 | 104 | Nothing in the flow. The storage quota is read from the same batch as everything else, and the depositor's wallet pays again only six blocks after a payment has lost its coins. One run before it passed with that, at [`2b51232`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52820834643/job/163505895819) |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
