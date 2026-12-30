@@ -249,7 +249,7 @@ test("in random domains it deploys once and buys once, and no pause keeps it up 
   let runs = 0
   for (const seed of seeds(30)) {
     runs += (await world(t, seed)).runs
-    t.mock.restoreAll()
+    t.mock.reset()
   }
   assert.ok(runs > 60, `${runs}`)
 })

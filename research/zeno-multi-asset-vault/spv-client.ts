@@ -558,7 +558,8 @@ export class VaultClient {
       // upgrade policy, owner and quota.
       quota: async () => {
         if (!contracts.features.storageQuota) return undefined
-        const { result } = proven(await retried(() => contracts.contract(contract, at)), 5, "the quota", own)
+        const { result, root } = proven(await retried(() => contracts.contract(contract, at)), 5, "the quota", own)
+        same(root)
         if (result.quota === null) throw new Error(`No contract holds code at ${contract}`)
         return { purchased: Number(result.quota.purchased), used: Number(result.quota.used) }
       },
