@@ -379,11 +379,16 @@ mod tests {
         ] {
             assert_eq!(U256::from_compact(zero), None, "{zero:x}");
         }
-        for (negative, positive) in [(0x01fe_dcba, 0x017e_dcba), (0x04ff_ffff, 0x047f_ffff)] {
+        for (negative, positive) in [
+            (0x01fe_dcba, 0x017e_dcba),
+            (0x0380_0001, 0x0300_0001),
+            (0x04ff_ffff, 0x047f_ffff),
+        ] {
             assert_eq!(U256::from_compact(negative), None);
             assert!(U256::from_compact(positive).is_some());
         }
-        for overflowing in [0x2101_0000, 0x2200_0100, 0x2201_0000, 0x2300_0001] {
+        // Each has a digit beyond the top, and all but the last one below it too.
+        for overflowing in [0x2101_0001, 0x2200_0101, 0x2201_0001, 0x2300_0001] {
             assert_eq!(U256::from_compact(overflowing), None, "{overflowing:x}");
         }
         for (compact, shortest) in [

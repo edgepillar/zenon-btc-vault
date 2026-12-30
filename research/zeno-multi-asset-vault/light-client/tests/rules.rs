@@ -172,8 +172,9 @@ fn a_header_keeps_bitcoins_bounds_on_time() {
     assert_eq!(attempt(late), Ok(()));
 }
 
-/// Times that jump back and forth. Each block comes in an input of its own, so the
-/// storage has to tell the times of all the eleven that bound the next one.
+/// Times that jump back and forth. Each block comes in an input of its own, which
+/// opens the client anew as the contract does. So the storage has to tell the times
+/// of all the eleven blocks that bound the next one.
 #[test]
 fn a_header_keeps_the_bound_on_time_across_inputs() {
     let mut random = Random::new(6);
@@ -192,6 +193,8 @@ fn a_header_keeps_the_bound_on_time_across_inputs() {
         relay(&mut client, &[tip], after(0)).unwrap();
         times.rotate_left(1);
         times[10] = tip.time;
+        let stored = client.store().afresh();
+        client = LightClient::open(rules_with(DEPTH), stored).expect("a client");
     }
     assert_eq!(client.tip().hash, tip.hash);
 }

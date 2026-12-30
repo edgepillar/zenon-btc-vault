@@ -42,6 +42,7 @@ mod tests {
 
     #[test]
     fn a_branch_is_no_deeper_than_the_verifier_takes() {
+        assert_eq!(MAX_BRANCH_DEPTH, 20);
         let leaf = [5; 32];
         let branch = [[7; 32]; MAX_BRANCH_DEPTH + 1];
         let deepest = branch[1..].as_flattened();
