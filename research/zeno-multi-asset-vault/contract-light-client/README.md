@@ -190,6 +190,24 @@ transaction of almost four megabytes and one with 11,295 transactions
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52129090468/job/161191462458)).
 CI does that on request.
 
+The parts that move the owner's money run in random worlds of their own, where
+answers get lost and the program is killed and started again:
+
+- [Each call of an account](../spv-account.test.ts) has to land once and in its
+  order, while the price of plasma moves and the node may take an older version
+  of a block than the last one.
+- [A deposit's ZNN or QSR](../light-owner.test.ts) may never go out while an
+  earlier call for it is still on its way or has worked, also where Settlement
+  refuses a call, the vault reverts one, or the state that the program sees is
+  an old one.
+- [The payment in bitcoin](../../../tests/light_wallet_world.py) is made and
+  replaced with a wallet of Bitcoin Core, while blocks come and go, the wallet
+  pays for other things and the node starts again. Of all the payments for one
+  deposit only one may ever be able to confirm.
+- [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
+  before the program that brings it to Zenon ends, whatever others relay
+  meanwhile and however far the gateway lags.
+
 ## Your nodes
 
 The programs below ask nodes of your own: Bitcoin Core, a Zenon node, or both.

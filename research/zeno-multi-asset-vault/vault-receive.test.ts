@@ -32,15 +32,25 @@ test("takes ZNN and QSR, and leaves dust and other tokens", () => {
 test("reads every page of what waits, as the node counts it", async () => {
   // The node looks at 500 payments and further only as far as a page needs. It says `more` when it has stopped looking.
   const asked: number[] = []
+  const payments = (length: number, start = 0) => Array.from({ length }, (_, at) => ({ hash: String(start + at) }))
   const node = (all: number) => async (index: number) => {
     asked.push(index)
     const [start, looks] = [50 * index, Math.max(500, 50 * (index + 1))]
     const count = Math.min(all, looks)
-    return { list: Array.from({ length: Math.max(0, Math.min(50, count - start)) }, (_, at) => start + at), count, more: all >= looks }
+    return { list: payments(Math.max(0, Math.min(50, count - start)), start), count, more: all >= looks }
   }
   for (const [all, pages] of [[0, 1], [1, 1], [50, 1], [51, 2], [120, 3], [500, 11], [501, 11], [730, 15]] as const) {
     asked.length = 0
-    assert.deepEqual([await waiting(node(all), 200), asked.length], [Array.from({ length: all }, (_, at) => at), pages], `${all} payments`)
+    assert.deepEqual([await waiting(node(all), 200), asked.length], [payments(all), pages], `${all} payments`)
   }
   assert.equal((await waiting(node(730), 10)).length, 500)
+})
+
+test("lists a payment once, also if another one moves it to the next page", async () => {
+  const all = Array.from({ length: 120 }, (_, at) => ({ hash: String(at) }))
+  const found = await waiting(async (index) => {
+    if (index > 0) all.unshift({ hash: `new ${index}` })
+    return { list: all.slice(50 * index, 50 * index + 50), count: all.length, more: false }
+  }, 200)
+  assert.deepEqual(found.map(({ hash }) => hash), Array.from({ length: 120 }, (_, at) => String(at)))
 })
