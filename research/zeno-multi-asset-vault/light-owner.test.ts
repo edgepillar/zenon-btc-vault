@@ -400,10 +400,11 @@ async function world(seed: number) {
       read: async () => {
         held = await answer(() => batches.at(chance(behind) ? -1 - below(8) : -1) ?? batches[0] ?? 0)
         // The vault's head follows the chain.
-        return { state: { vault: { momentum: String(now), head: String(held >> 3) }, deposit: calls.some((call) => done(call, held)) } }
+        const deposit = { made: calls.some((call) => done(call, held)) }
+        return { state: { vault: { momentum: String(now), head: String(held >> 3) }, deposit } }
       },
-      decide: async ({ deposit }) => ({
-        step: deposit ? "done" : "register", reason: "", method: deposit ? null : "register", evidence: null, wakeAt: null,
+      decide: async ({ deposit: { made } }) => ({
+        step: made ? "done" : "register", reason: "", method: made ? null : "register", evidence: null, wakeAt: null,
       }),
       pays: () => true,
       lacks: async () => await own.lacking(async () => await answer(() => BigInt(held))),
