@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `eb637f3`, passed on 29 December 2026 in 97 minutes once the
+The latest run, at `43b9ae2`, passed on 30 December 2026 in 99 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -36,7 +36,7 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 59 seconds of proof of work, and by then
+   contract with a call that took 36 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -118,15 +118,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 75 calls, all of them successful, with
-50,314,268 gas and 1,084,341 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 77 calls, all of them successful, with
+51,418,646 gas and 1,082,058 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 81 signs of life to a monitor.
+own executor. It gave 83 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52581913264/job/162700743786)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52624780102/job/162848008747)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -174,6 +174,7 @@ the devnet is up:
 | [`6f75d23`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52481322947/job/162356348998) | 29 | 99 | The relayer starts with 60 fused QSR. In the two runs before it had 40, which [do not pay for its longest call](contract-light-client/README.md#running-a-relayer) |
 | [`c7b45ea`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173) | 29 | 98 | Two accounts begin without fused QSR and do proof of work |
 | [`eb637f3`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52581913264/job/162700743786) | 29 | 97 | The depositor's program goes by the newer of two states as well |
+| [`43b9ae2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52624780102/job/162848008747) | 30 | 99 | A read of a gateway that lags is tried for 18 seconds, where it had been 48. The [run before it](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52604967669/job/162780224561) at `98e142d` passed too, but the release's program failed 13 rounds, since a finalized batch needs the longer time |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
