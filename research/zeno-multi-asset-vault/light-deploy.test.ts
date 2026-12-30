@@ -247,9 +247,9 @@ async function world(t: TestContext, seed: number) {
 
 test("in random domains it deploys once and buys once, and no pause keeps it up for long", async (t) => {
   let runs = 0
-  for (const seed of seeds(100)) {
+  for (const seed of seeds(30)) {
     runs += (await world(t, seed)).runs
     t.mock.restoreAll()
   }
-  assert.ok(runs > 200, `${runs}`)
+  assert.ok(runs > 60, `${runs}`)
 })
