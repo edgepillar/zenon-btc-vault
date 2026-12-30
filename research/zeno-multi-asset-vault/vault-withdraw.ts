@@ -12,7 +12,7 @@
 //   tsx vault-withdraw.ts refund.json
 import { Hash, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
 import { checkCommon, ConfigError, isInteger, unpaying, type KeyConfig, type PlaceConfig, type VaultClient } from "./spv-client.js"
-import { follow, open, runProgram, waiter, type OwnerStep } from "./spv-owner.js"
+import { follow, open, runProgram, waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 import { worth } from "./vault-receive.js"
 
 export interface WithdrawConfig extends PlaceConfig {
@@ -67,11 +67,12 @@ export function parseWithdrawConfig(text: string): WithdrawConfig {
 // node.
 const LATE = 60n
 
-// Why the messages that a gateway shows up to `batch` are not all that count by now, if they are not. `next` is what
-// Settlement holds of the batch after it.
-export function lagging(batch: bigint, next: { submittedAtHeight: number } | null, momentum: bigint): string | undefined {
+// Why the messages that a gateway shows up to `batch` are not all that count by now, if they are not. A gateway without any
+// batch names none. `next` is what Settlement holds of the batch after it.
+export function lagging(batch: bigint | null, next: { submittedAtHeight: number } | null, momentum: bigint): string | undefined {
   return next === null || momentum - BigInt(next.submittedAtHeight) <= LATE ? undefined : `The gateway lags behind Settlement: it has ` +
-    `nothing after batch ${batch}, and the next one has been at Settlement since Momentum ${next.submittedAtHeight}`
+    `${batch === null ? "no batch" : `nothing after batch ${batch}`}, and the next one has been at Settlement since Momentum ` +
+    `${next.submittedAtHeight}`
 }
 
 const named = ({ token, amount }: Withdrawal) => `The payment of ${amount} units of ${token}`
@@ -143,17 +144,18 @@ export async function pending(reads: WithdrawReads, address: string, done: Set<s
     cursor = nextCursor
     if (cursor === null) break
   }
-  // The queue comes second, so a payment that somebody relays meanwhile is in one of the two.
-  const queued: Withdrawal[] = []
-  for (let index = 0, seen = 0; ; index += 1) {
-    const { list, count } = await reads.queue(index)
-    for (const { outboxId, recipient, assetId, amount } of list) {
-      const payment = paid(outboxId.toString(), recipient.toString(), assetId.toString(), amount.toString())
-      if (payment !== undefined) queued.push(payment)
-    }
-    seen += list.length
-    if (list.length === 0 || seen >= count) return { waiting, queued }
+  // The queue comes second, so a payment that somebody relays meanwhile is in one of the two. What leaves it does so at its
+  // front, and the others move up. So the program reads the first page last: from the back none can move past it.
+  let queued: Withdrawal[] = []
+  const first = await reads.queue(0)
+  const pages = first.list.length === 0 ? 0 : Math.ceil(first.count / first.list.length)
+  for (let index = pages - 1; index >= 0; index -= 1) {
+    const { list } = pages === 1 ? first : await reads.queue(index)
+    const page = list.flatMap(({ outboxId, recipient, assetId, amount }) =>
+      paid(outboxId.toString(), recipient.toString(), assetId.toString(), amount.toString()) ?? [])
+    queued = [...page, ...queued.filter(({ id }) => page.every((each) => each.id !== id))]
   }
+  return { waiting, queued }
 }
 
 // What the program asks the domain's gateway and Settlement. `late` says why the messages that it has shown last may not be
@@ -162,13 +164,13 @@ export function readsOf(
   client: Pick<VaultClient, "source" | "zenon">, domainId: number, address: string,
 ): WithdrawReads & { late(momentum: bigint): Promise<string | undefined> } {
   const api = client.zenon.embedded.settlement
-  // The batch up to which the gateway knows the messages.
-  let shown: bigint | undefined
+  // The batch up to which the gateway knew the messages when it showed the first page. What came later would stand there.
+  let shown: bigint | null | undefined
   return {
     messages: async (cursor) => {
       const { gateway } = await client.source("latest")
       const page = (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
-      shown = page.batchId ?? undefined
+      if (cursor === null) shown = page.batchId
       return page
     },
     relayed: async (id) => await api.isOutboxProcessed(Hash.parse(id)),
@@ -178,8 +180,9 @@ export function readsOf(
       return held.finalizeAtHeight
     },
     queue: async (index) => await api.getReleaseQueue(domainId, index),
+    // Settlement counts the batches from zero.
     late: async (momentum) =>
-      shown === undefined ? undefined : lagging(shown, await api.getBatch(domainId, Number(shown) + 1), momentum),
+      shown === undefined ? undefined : lagging(shown, await api.getBatch(domainId, Number(shown ?? -1n) + 1), momentum),
   }
 }
 
@@ -194,15 +197,15 @@ export async function relaying(client: Pick<VaultClient, "source" | "zenon">, do
   )
 }
 
-async function main(configPath: string): Promise<void> {
-  const { config, key, client } = await open(configPath, parseWithdrawConfig)
-  const { domainId } = config.zenon
-  const address = key.address.toString()
+// What the program does with its client. `log` takes its lines.
+export function withdrawing(
+  client: Pick<VaultClient, "source" | "zenon" | "momentum" | "domain" | "publish" | "accepted">, domainId: number, address: string,
+  log: (line: string, what: object) => void,
+): Omit<OwnerIO<WithdrawState, WithdrawStep>, "wait"> {
   const api = client.zenon.embedded.settlement
   const reads = readsOf(client, domainId, address)
   const done = new Set<string>()
-  console.log("VAULT_WITHDRAW_STARTED", JSON.stringify({ address }))
-  await follow<WithdrawState, WithdrawStep>({
+  return {
     read: async () => {
       const momentum = await client.momentum()
       const { unpaid } = (await client.domain()).domain
@@ -216,11 +219,18 @@ async function main(configPath: string): Promise<void> {
     submit: async ({ step, id }) => {
       const block = id === null ? api.releaseWithdrawals(domainId) : await relaying(client, domainId, address, id)
       const sendHash = (await client.accepted(await client.publish(block))).toString()
-      console.log("VAULT_WITHDRAW_SENT", JSON.stringify({ what: step, id, sendHash }))
+      log("SENT", { what: step, id, sendHash })
     },
-    wait: waiter(client),
-    log: ({ step, reason }) => console.log("VAULT_WITHDRAW_STEP", JSON.stringify({ step, reason })),
-  }, config.intervalMs)
+    log: ({ step, reason }) => log("STEP", { step, reason }),
+  }
+}
+
+async function main(configPath: string): Promise<void> {
+  const { config, key, client } = await open(configPath, parseWithdrawConfig)
+  const address = key.address.toString()
+  const log = (line: string, what: object) => console.log(`VAULT_WITHDRAW_${line}`, JSON.stringify(what))
+  log("STARTED", { address })
+  await follow({ ...withdrawing(client, config.zenon.domainId, address, log), wait: waiter(client) }, config.intervalMs)
   client.close()
 }
 

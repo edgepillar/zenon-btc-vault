@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { QSR_ZTS, settlement, ZNN_ZTS, type TokenStandard } from "znn-typescript-sdk"
 import { ConfigError, type VaultClient } from "./spv-client.js"
+import { follow } from "./spv-owner.js"
 import {
-  lagging, next, parseWithdrawConfig, pending, readsOf, relaying, type WithdrawReads, type WithdrawState,
+  lagging, next, parseWithdrawConfig, pending, readsOf, relaying, withdrawing, type WithdrawReads, type WithdrawState,
 } from "./vault-withdraw.js"
 
 const asset = (token: TokenStandard) => settlement.assetIdFromZts(token).toString()
@@ -51,6 +52,7 @@ test("does not take a gateway's word for all payments once it lags", () => {
   const next = { submittedAtHeight: 100 }
   assert.deepEqual([lagging(7n, null, 9_000n), lagging(7n, next, 160n)], [undefined, undefined])
   assert.match(lagging(7n, next, 161n) ?? "", /lags behind Settlement: it has nothing after batch 7, .* since Momentum 100$/)
+  assert.match(lagging(null, next, 161n) ?? "", /lags behind Settlement: it has no batch, and the next one .* since Momentum 100$/)
 })
 
 test("finds the account's payments in the domain's messages and in Settlement's queue", async () => {
@@ -84,7 +86,7 @@ test("finds the account's payments in the domain's messages and in Settlement's 
   assert.deepEqual(await pending({ ...reads, queue: async () => ({ list: [], count: 0 }) }, "z1nobody", done), { waiting: [], queued: [] })
 })
 
-test("reads every page of the queue once, and no more pages of messages than it may", async () => {
+test("reads the queue from its back, and no more pages of messages than it may", async () => {
   const entry = (outboxId: string) => ({ outboxId, recipient: ME, assetId: asset(ZNN_ZTS), amount: BigInt(COIN) })
   const found = async (line: string[], count: number, size: number) => {
     const [pages, cursors]: [number[], (string | null)[]] = [[], []]
@@ -103,10 +105,10 @@ test("reads every page of the queue once, and no more pages of messages than it 
     assert.deepEqual([cursors.length, cursors.slice(0, 3)], [200, [null, "1", "2"]])
     return [queued.map(({ id }) => id).join(""), pages]
   }
-  assert.deepEqual(await found(["a", "b", "c"], 3, 2), ["abc", [0, 1]])
-  assert.deepEqual(await found(["a", "b"], 2, 1), ["ab", [0, 1]])
-  // The queue got shorter while it was read.
-  assert.deepEqual(await found(["a"], 3, 2), ["a", [0, 1]])
+  assert.deepEqual(await found([], 0, 2), ["", [0]])
+  assert.deepEqual(await found(["a", "b"], 2, 2), ["ab", [0]])
+  assert.deepEqual(await found(["a", "b", "c"], 3, 2), ["abc", [0, 1, 0]])
+  assert.deepEqual(await found(["a", "b", "c"], 3, 1), ["abc", [0, 2, 1, 0]])
 })
 
 test("goes by what Settlement holds of a batch and of a message", async () => {
@@ -129,15 +131,19 @@ test("goes by what Settlement holds of a batch and of a message", async () => {
   const reads = readsOf(client, 3, ME)
   // Nobody has shown anything yet.
   assert.equal(await reads.late(9_000n), undefined)
-  assert.deepEqual(await reads.messages("5"), { domainId: 3, recipient: ME, cursor: "5", items: [], nextCursor: null, batchId: 7n })
-  assert.deepEqual([await reads.late(160n), /nothing after batch 7/.test(await reads.late(161n) ?? "")], [undefined, true])
+  await reads.messages(null)
+  // With the first page's messages the gateway has said how far it is.
   batchId = 8n
+  assert.deepEqual(await reads.messages("5"), { domainId: 3, recipient: ME, cursor: "5", items: [], nextCursor: null, batchId: 8n })
+  assert.deepEqual([await reads.late(160n), /nothing after batch 7/.test(await reads.late(161n) ?? "")], [undefined, true])
   await reads.messages(null)
   assert.equal(await reads.late(9_000n), undefined)
-  // A domain without a batch has sent nothing.
+  // A domain without a batch has sent nothing. But the gateway may only not have it yet.
   batchId = null
   await reads.messages(null)
   assert.equal(await reads.late(9_000n), undefined)
+  batches.set(0, { finalizeAtHeight: 70, submittedAtHeight: 40 })
+  assert.match(await reads.late(9_000n) ?? "", /it has no batch, .* since Momentum 40$/)
   assert.equal(await reads.final(7n), 120)
   await assert.rejects(reads.final(9n), /^Error: Settlement does not hold batch 9$/)
   assert.deepEqual(await reads.queue(4), [3, 4])
@@ -149,4 +155,145 @@ test("goes by what Settlement holds of a batch and of a message", async () => {
   proof = { ...proof, decoded: { recipient: ME } }
   assert.deepEqual(await relaying(client, 3, ME, "ab"), [3, 7n, Buffer.from([1, 2]), Buffer.from([3])])
   assert.ok(asked.every((tag) => tag === "latest"))
+})
+
+// A domain whose batches, payments, gateway and other users a seed draws. Everything can go on between any two answers. A seed always
+// leads to the same course.
+async function world(seed: number) {
+  let state = seed
+  // mulberry32
+  const draw = () => {
+    state = state + 0x6d2b79f5 | 0
+    let mixed = Math.imul(state ^ state >>> 15, 1 | state)
+    mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
+    return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32
+  }
+  const chance = (part: number) => draw() < part
+  const below = (count: number) => Math.floor(draw() * count)
+  interface Message { outboxId: string; batchId: bigint; recipient: string | null; assetId: string | null; amount: string | null }
+  const [size, phase] = [1 + below(3), below(300)]
+  const [others, pauses, lost, lags] = [chance(0.5) ? 0.2 : 0, chance(0.3) ? 0.02 : 0, chance(0.5) ? 0.1 : 0, chance(0.5)]
+  const batches: { messages: Message[]; submittedAtHeight: number; finalizeAtHeight: number }[] = []
+  const [processed, sent, queue]: [Set<string>, Set<string>, Message[]] = [new Set(), new Set(), []]
+  let [now, shown, until, count, released, calls, refused] = [100, 0, 0, 0, 0, 0, 0]
+  const submit = () => {
+    const messages = Array.from({ length: below(5) }, (): Message => {
+      const outboxId = String(count += 1).padStart(64, "0")
+      const payment = { outboxId, batchId: BigInt(batches.length), recipient: chance(0.4) ? ME : "z1other" }
+      // Now and then dust, another token or a message between contracts.
+      return chance(0.1) ? { ...payment, recipient: null, assetId: null, amount: null } : {
+        ...payment, assetId: chance(0.1) ? "ff".repeat(32) : asset(chance(0.5) ? ZNN_ZTS : QSR_ZTS), amount: chance(0.1) ? "999999" : COIN,
+      }
+    })
+    batches.push({ messages, submittedAtHeight: now, finalizeAtHeight: now + 20 })
+  }
+  // Settlement's two methods. They return whether it accepts the call.
+  const relay = (id: string) => {
+    const batch = batches.find(({ messages }) => messages.some(({ outboxId }) => outboxId === id))
+    const message = batch?.messages.find(({ outboxId }) => outboxId === id)
+    if (now < until || batch === undefined || message === undefined || batch.finalizeAtHeight > now || processed.has(id)) return false
+    processed.add(id)
+    if (message.recipient !== null) queue.push(message)
+    return true
+  }
+  const release = () => {
+    if (now < until || now <= released || queue.length === 0) return false
+    released = now
+    for (const { outboxId } of queue.splice(0, 2)) sent.add(outboxId)
+    return true
+  }
+  const pass = () => {
+    now += 1
+    if (batches.length < 12 && chance(0.15)) submit()
+    if (chance(pauses)) until = now + 30
+    // The gateway may be down for a while.
+    if (!lags || (now + phase) % 300 > 120) shown = batches.length
+    for (const { messages } of batches) {
+      for (const { outboxId } of messages) if (chance(others / 4)) relay(outboxId)
+    }
+    if (chance(others)) release()
+  }
+  const answer = async <T>(value: () => T): Promise<T> => {
+    if (chance(0.05)) pass()
+    if (chance(lost)) throw new Error("Connection closed before the node replied")
+    const found = value()
+    if (chance(0.05)) pass()
+    return found
+  }
+  const taken = new Map<object, boolean>()
+  const client = {
+    momentum: () => answer(() => BigInt(now)),
+    domain: () => answer(() => ({ domain: { unpaid: now < until ? BigInt(until) : undefined } })),
+    source: async () => ({ gateway: {
+      getOutbox: ({ cursor }: { cursor: string | null }) => answer(() => {
+        // By the message after which a page begins, so new ones move nothing.
+        const all = batches.slice(0, shown).flatMap(({ messages }) => messages).filter(({ recipient }) => recipient === ME).reverse()
+        const from = cursor === null ? 0 : all.findIndex(({ outboxId }) => outboxId === cursor) + 1
+        const items = all.slice(from, from + size)
+        return { unverified: {
+          items, batchId: shown === 0 ? null : BigInt(shown - 1),
+          nextCursor: from + size < all.length ? items.at(-1)?.outboxId ?? null : null,
+        } }
+      }),
+      getOutboxProof: (id: string) => answer(() => {
+        const all = batches.flatMap(({ messages }) => messages)
+        const { batchId, recipient } = all.find(({ outboxId }) => outboxId === id) as Message
+        return { decoded: { recipient }, batchId, message: id, inclusionProof: "" }
+      }),
+    } }),
+    zenon: { embedded: { settlement: {
+      isOutboxProcessed: (id: { toString(): string }) => answer(() => processed.has(id.toString())),
+      getBatch: (_domain: number, batch: number) => answer(() => batches[batch] ?? null),
+      getReleaseQueue: (_domain: number, index: number) =>
+        answer(() => ({ list: queue.slice(size * index, size * index + size), count: queue.length })),
+      relayMessage: (_domain: number, _batch: bigint, message: Buffer) => () => relay(message.toString("hex")),
+      releaseWithdrawals: () => release,
+    } } },
+    publish: async (call: () => boolean) => {
+      calls += 1
+      pass()
+      const block = {}
+      taken.set(block, call())
+      if (chance(lost)) throw new Error("Connection closed before the node replied")
+      return block
+    },
+    accepted: async (block: object) => {
+      pass()
+      if (taken.get(block) === true) return block
+      refused += 1
+      throw new Error("Settlement rejected the call")
+    },
+  } as unknown as VaultClient
+  // Somebody starts the program at any time.
+  for (let some = below(120); some > 0; some -= 1) pass()
+  const lines: string[] = []
+  const step = await follow({
+    ...withdrawing(client, 1, ME, (line, what) => lines.push(`${now} ${line} ${JSON.stringify(what)}`)),
+    wait: async (_ms, at) => {
+      do pass(); while (at !== undefined && now < at)
+      assert.ok(now < 20_000, `world ${seed}: it never ends\n${lines.slice(-5).join("\n")}`)
+    },
+  }, 1)
+  assert.equal(step.step, "done")
+  return { batches, sent, now, lines, calls, refused, alone: others === 0 && pauses === 0 }
+}
+
+test("in random domains it ends only once every payment has been sent", async () => {
+  let [made, late] = [0, 0]
+  for (let seed = 1; seed <= Number(process.env.WORLDS ?? 1_000); seed += 1) {
+    const { batches, sent, now, lines, calls, refused, alone } = await world(seed)
+    made += calls
+    // Only what somebody else does meanwhile, or a pause, can make a call too late.
+    if (alone) assert.equal(refused, 0, `world ${seed}\n${lines.slice(-8).join("\n")}`)
+    late += lines.filter((line) => line.includes("lags behind")).length
+    for (const { messages, submittedAtHeight } of batches) {
+      for (const { outboxId, recipient, assetId, amount } of messages) {
+        const counts = recipient === ME && amount === COIN && assetId !== "ff".repeat(32)
+        // What the gateway may keep back, and what came in while the program was looking.
+        if (!counts || submittedAtHeight >= now - 80) continue
+        assert.ok(sent.has(outboxId), `world ${seed}: ${Number(outboxId)}\n${lines.slice(-8).join("\n")}`)
+      }
+    }
+  }
+  assert.ok(made > 100 && late > 5, `${made} ${late}`)
 })
