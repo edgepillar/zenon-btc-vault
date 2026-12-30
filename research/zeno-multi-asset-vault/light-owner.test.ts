@@ -11,6 +11,8 @@ import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
 import { ConfigError, runtimeChange, type Snapshot, type VaultClient } from "./spv-client.js"
+import { follow } from "./spv-owner.js"
+import { RevertedCall } from "./spv-relayer.js"
 
 const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
@@ -334,4 +336,126 @@ test("a state may lack the account's newest call until it holds what Settlement 
   // One that came after it has none again.
   newest = { hash: "cc", received: true }
   assert.deepEqual([await lacks(94n), await lacks(95n)], [true, false])
+})
+
+class Killed extends Error {}
+
+// A deposit's program in a domain that a seed draws. Its blocks land some Momentums later, Settlement receives them later still and
+// may refuse one, executors run its inputs with those of others, may be down and may revert the call, and the gateway shows an older
+// state now and then. The program loses answers, gives up waiting, and is killed and started again. It returns how often that happened.
+async function world(seed: number) {
+  let state = seed
+  // mulberry32
+  const draw = () => {
+    state = state + 0x6d2b79f5 | 0
+    let mixed = Math.imul(state ^ state >>> 15, 1 | state)
+    mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
+    return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32
+  }
+  const chance = (part: number) => draw() < part
+  const [lost, kills, faults, behind] = [chance(0.5) ? 0.1 : 0, chance(0.5) ? 0.03 : 0, chance(0.5) ? 0.3 : 0, chance(0.5) ? 0.5 : 0]
+  interface Call { hash: string; lands: number; arrives: number; input?: number; refused?: boolean; reverts: boolean }
+  const calls: Call[] = []
+  const batches = [0]
+  let [now, inputs, executed, down, dead] = [0, 5, 0, 0, false]
+  // The loop goes on after any error, so what must not happen is kept here.
+  let twice: string | undefined
+  const pass = () => {
+    now += 1
+    if (chance(0.3)) inputs += 1
+    // Settlement receives an account's blocks in their order.
+    const next = calls.find(({ input, refused }) => input === undefined && refused === undefined)
+    if (next !== undefined && now >= next.arrives) {
+      if (chance(faults / 3)) next.refused = true
+      else next.input = inputs++
+    }
+    if (chance(0.02)) down = now + 40
+    if (now >= down) executed = Math.min(inputs, executed + 3)
+    if (chance(0.4)) batches.push(executed)
+  }
+  // Whatever comes from outside takes time, may be lost, and may be the last thing that the program sees.
+  const answer = async <T>(value: () => T): Promise<T> => {
+    if (chance(0.3)) pass()
+    dead ||= chance(kills)
+    if (dead) throw new Killed()
+    const found = value()
+    if (chance(lost)) throw new Error("Connection closed before the node replied")
+    return found
+  }
+  const until = async <T>(value: () => T | undefined): Promise<T> => {
+    for (;;) {
+      const found = await answer(value)
+      if (found !== undefined) return found
+      if (chance(lost / 3)) throw new Error("Timed out")
+      pass()
+    }
+  }
+  const done = (call: Call, held: number) => call.input !== undefined && call.input < held && !call.reverts
+  const start = async () => {
+    dead = false
+    let held = 0
+    const own = new OwnCalls({
+      newest: async () => {
+        const call = calls.at(-1)
+        // A block that no Momentum holds yet lands first.
+        await until(() => call === undefined || now >= call.lands || undefined)
+        return await answer(() => call && { hash: call.hash, received: call.input !== undefined || call.refused === true })
+      },
+      received: async () => await answer(() => BigInt(inputs)),
+    })
+    return await follow({
+      read: async () => {
+        held = await answer(() => batches.at(chance(behind) ? -1 - Math.floor(draw() * 8) : -1) ?? batches[0] ?? 0)
+        // The vault's head follows the chain.
+        return { state: { vault: { momentum: String(now), head: String(held >> 3) }, deposit: calls.some((call) => done(call, held)) } }
+      },
+      decide: async ({ deposit }) => ({
+        step: deposit ? "done" : "register", reason: "", method: deposit ? null : "register", evidence: null, wakeAt: null,
+      }),
+      pays: () => true,
+      lacks: async () => await own.lacking(async () => await answer(() => BigInt(held))),
+      submit: async () => {
+        // None that is still out, and none that has worked.
+        const open = calls.find((call) => call.refused !== true && (call.input === undefined || call.input >= executed || !call.reverts))
+        if (open !== undefined) twice ??= `at ${now} it pays again, after ${JSON.stringify(calls)}`
+        const [lands, reverts] = [now + 1 + Math.floor(draw() * 5), chance(faults)]
+        const call: Call = { hash: String(calls.length), lands, arrives: lands + 1 + Math.floor(draw() * 5), reverts }
+        await answer(() => calls.push(call))
+        await until(() => now >= call.lands || undefined)
+        await until(() => call.input ?? call.refused)
+        if (call.refused) throw new Error("Settlement rejected the call")
+        const input = call.input ?? 0
+        await until(() => (batches.at(-1) ?? 0) > input || undefined)
+        own.made({ sendHash: call.hash, globalInputIndex: input })
+        if (reverts) throw new RevertedCall("register", "REVERTED", 1, 1)
+      },
+      wait: async () => {
+        if (dead) throw new Killed()
+        assert.ok(now < 20_000, `world ${seed}: it never ends`)
+        for (let some = Math.floor(draw() * 6); some >= 0; some -= 1) pass()
+      },
+      log: () => {},
+    }, 1)
+  }
+  let killed = 0
+  for (;;) {
+    try {
+      await start()
+      return { killed, twice, calls: calls.length }
+    } catch (error) {
+      if (!(error instanceof Killed)) throw error
+      killed += 1
+    }
+  }
+}
+
+test("in random domains a program that is killed and loses answers never pays a deposit twice", async () => {
+  let [killed, again] = [0, 0]
+  for (let seed = 1; seed <= Number(process.env.WORLDS ?? 1_000); seed += 1) {
+    const seen = await world(seed)
+    assert.equal(seen.twice, undefined, `world ${seed}: ${seen.twice}`)
+    killed += seen.killed
+    again += seen.calls - 1
+  }
+  assert.ok(killed > 300 && again > 100, `${killed} ${again}`)
 })

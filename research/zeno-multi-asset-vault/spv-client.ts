@@ -289,17 +289,19 @@ export const settle = async <T>(what: string, poll: () => Promise<T | undefined>
 // can push one off the first page with many small ones. Its `count` is what it
 // has found so far, and its `more` says that it has stopped looking, not that
 // there is another page. Each payment that is received makes the list shorter,
-// so all of it is read before.
-export async function waiting<P>(
+// so all of it is read before. One that comes in meanwhile makes it longer and
+// can move another to the next page, where the program finds that one again.
+export async function waiting<P extends { hash: { toString(): string } }>(
   page: (index: number) => Promise<{ list: P[]; count: number; more: boolean }>, pages: number,
 ): Promise<P[]> {
-  const found: P[] = []
-  for (let index = 0; index < pages; index += 1) {
+  const found = new Map<string, P>()
+  for (let index = 0, read = 0; index < pages; index += 1) {
     const { list, count, more } = await page(index)
-    found.push(...list)
-    if (list.length === 0 || !more && found.length >= count) break
+    for (const payment of list) found.set(payment.hash.toString(), payment)
+    read += list.length
+    if (list.length === 0 || !more && read >= count) break
   }
-  return found
+  return [...found.values()]
 }
 
 // The height of a node's newest Momentum. A node that has lost its network goes
