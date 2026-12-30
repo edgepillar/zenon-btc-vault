@@ -48,6 +48,29 @@ class OutputTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "no x-only public key"):
             taproot.refund_leaf(b"\xff" * 32, 6)
 
+    def test_derives_the_outputs_of_bip_341s_examples(self):
+        # From the wallet test vectors of the BIP: an internal key, its one leaf and the output's key.
+        for key, leaf, output in (
+                ("187791b6f712a8ea41c8ecdd0ee77fab3e85263b37e1ec18a3651926b3a6cf27",
+                 "20d85a959b0290bf19bb89ed43c916be835475d013da4b362117393e25a48229b8ac",
+                 "147c9c57132f6e7ecddba9800bb0c4449251c92a1e60371ee77557b6620f3ea3"),
+                ("93478e9488f956df2396be2ce6c5cced75f900dfa18e7dabd2428aae78451820",
+                 "20b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007ac",
+                 "e4d810fd50586274face62b8a807eb9719cef49c04177cc6b76a9a4251d5450e")):
+            self.assertEqual(taproot.output_key(bytes.fromhex(key), bytes.fromhex(leaf)).hex(), output)
+
+    def test_a_key_stands_for_the_point_with_the_even_y(self):
+        order, (x, y) = taproot.CURVE_ORDER, taproot.GENERATOR
+        self.assertIsNone(taproot._multiply(order, taproot.GENERATOR))
+        self.assertEqual(taproot._multiply(order - 1, taproot.GENERATOR), (x, taproot.FIELD - y))
+        # The square root that it takes is odd for some of these keys and even for others.
+        for number in range(1, 40):
+            x, y = taproot._multiply(number, taproot.GENERATOR)
+            self.assertEqual(taproot._point(x.to_bytes(32, "big")), (x, y if y % 2 == 0 else taproot.FIELD - y))
+        for key in (bytes(31), taproot.FIELD.to_bytes(32, "big"), (5).to_bytes(32, "big")):
+            with self.assertRaisesRegex(RegtestError, "no x-only public key"):
+                taproot._point(key)
+
     def test_says_what_the_wallet_has_to_pay(self):
         rpc = mock.Mock()
         rpc.call.return_value = {"address": "bcrt1pvault"}
