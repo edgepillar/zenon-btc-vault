@@ -938,6 +938,12 @@ beside it is.
 [2026-12-29 light vault owner executor manifest](manifests/evidence-archive-manifest-2026-12-29-light-vault-owner-executor.json) ·
 [2026-12-29 light vault owner executor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-29-light-vault-owner-executor)
 
+A ninety-fifth added the logs of two more on the devnet, with shorter waits for
+a gateway that lags. In the first the release's program failed 13 rounds for
+that, and in the second a finalized batch has its longer wait back.
+[2026-12-30 light vault one retry manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-one-retry.json) ·
+[2026-12-30 light vault one retry checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-one-retry)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
