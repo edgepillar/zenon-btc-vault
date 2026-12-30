@@ -89,10 +89,14 @@ class Wallet:
 
     def keep(self):
         """Locks the outputs of deposits for good, so that the wallet pays for nothing with them."""
-        held = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in self.call("listunspent", 0)
-                if coin.get("label", "").startswith(LABEL)]
-        if held:
-            self.call("lockunspent", False, held, True)
+        for coin in self.call("listunspent", 0):
+            if coin.get("label", "").startswith(LABEL):
+                try:
+                    self.call("lockunspent", False, [{"txid": coin["txid"], "vout": coin["vout"]}], True)
+                except RPCError as error:
+                    # Somebody has spent it since the wallet listed it.
+                    if error.code != -8:
+                        raise
 
     def share(self, index):
         place, key, _ = self.account()

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from regtest import RegtestError
+from regtest import RegtestError, RPCError
 from vault_evidence import light_wallet
 from vault_evidence.light_wallet import ACCOUNT, Wallet, check, join, same
 
@@ -237,6 +237,24 @@ class PayoutTests(unittest.TestCase):
                    sendrawtransaction=broadcast),
             {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
         self.assertEqual((found, locked), ({"txid": "c4", "replaced": None}, ["c1", "c4"]))
+
+    def test_an_output_that_is_spent_meanwhile_needs_no_lock(self):
+        coins = [{"txid": txid, "vout": 0, "label": "vault 7"} for txid in ("c1", "c2")]
+        for code, wanted in ((-8, ["c2"]), (-4, None)):
+            locked = []
+
+            def lock(unlock, held, persistent):
+                if held == [{"txid": "c1", "vout": 0}]:
+                    raise RPCError("lockunspent", code)
+                locked.extend(coin["txid"] for coin in held)
+
+            keeping = wallet(listunspent=coins, lockunspent=lock)
+            if wanted is None:
+                with self.assertRaisesRegex(RPCError, "-4"):
+                    keeping.keep()
+            else:
+                keeping.keep()
+                self.assertEqual(locked, wanted)
 
     def test_pays_no_address_that_it_has_not_joined(self):
         with self.assertRaisesRegex(RegtestError, "has not joined this deposit"):
