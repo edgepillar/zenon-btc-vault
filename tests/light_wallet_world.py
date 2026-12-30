@@ -4,8 +4,9 @@
 the depositor the bitcoin twice, so of all that it has made only one may ever confirm. Here it is called at random,
 with a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the
 mempool, with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and
-gets more coins, Core's own `bumpfee` raises any of its payments, and the node starts again and drops what pays too
-little. After each step any two of the deposit's payments that are still possible have to spend a coin in common.
+gets more coins, Core's own `bumpfee` raises any of its payments, another transaction takes the coins of one that
+waits, and the node starts again and drops what pays too little. After each step any two of the deposit's payments
+that are still possible have to spend a coin in common.
 
 Once some blocks have the payment, two wallets sign the payout of some deposits, which `send` sends again and again
 with other fees. Of the others the depositor takes the bitcoin `back` after the CSV delay. Nothing else may spend a
@@ -18,6 +19,7 @@ A seed draws the same kinds of steps each time, but Core's own choices differ.
 
 import argparse
 from collections import Counter, deque
+from decimal import Decimal
 from pathlib import Path
 from random import Random
 import shutil
@@ -47,8 +49,8 @@ RATES = (1, 2, 3, 5, 8, 13, 21, 34, 55, 90)
 DEAR = ("-persistmempool=0", "-minrelaytxfee=0.0002", "-incrementalrelayfee=0.0002")
 WALLETS = ("miner", "depositor", "operator")
 # How often each step comes, among all of them.
-STEPS = {"pay": 30, "send": 16, "back": 8, "bump": 14, "all": 4, "some": 8, "empty": 8, "fork": 8, "spend": 14,
-         "receive": 8, "again": 3}
+STEPS = {"pay": 30, "send": 16, "back": 8, "bump": 14, "double": 8, "all": 4, "some": 8, "empty": 8, "fork": 8,
+         "spend": 14, "receive": 8, "again": 3}
 
 
 class World:
@@ -128,7 +130,7 @@ class World:
         try:
             getattr(self, kind)()
         except RPCError as error:
-            require(kind in ("bump", "spend") or kind == "pay" and error.code in LACKS, f"{kind}: {error}")
+            require(kind in ("bump", "spend", "double") or kind == "pay" and error.code in LACKS, f"{kind}: {error}")
             self.seen[f"{kind} {error.code}"] += 1
         except RegtestError as error:
             known = [words for words in KNOWN.get(kind, ()) if words in str(error)]
@@ -163,6 +165,21 @@ class World:
         if waiting:
             txid = self.random.choice(waiting)
             self.story.append(f"{txid} becomes {self.call('bumpfee', txid)['txid']}")
+
+    def double(self):
+        """Another transaction takes a coin of one that waits, as one from a copy of the wallet would."""
+        for txid in self.random.sample(waiting := sorted(self.rpc.call("getrawmempool")), len(waiting)):
+            coin = self.rpc.call("getrawtransaction", txid, 1)["vin"][0]
+            held = self.rpc.call("gettxout", coin["txid"], coin["vout"], False)
+            if held is None or coin["txid"] in self.held or held["value"] < Decimal("0.002"):
+                continue
+            if self.call("getaddressinfo", held["scriptPubKey"]["address"])["ismine"]:
+                raw = self.rpc.call("createrawtransaction", [{"txid": coin["txid"], "vout": coin["vout"]}],
+                                    [{self.miner(): f"{held['value'] - Decimal('0.001')}"}])
+                other = self.rpc.call("sendrawtransaction", self.call("signrawtransactionwithwallet", raw)["hex"])
+                self.story.append(f"{other} takes the place of {txid}")
+                self.seen["doubled"] += 1
+                break
 
     def all(self):
         self.mine()
