@@ -22,6 +22,7 @@ import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig
 import { readRules } from "./light-rules.js"
 import { changing, ConfigError, isInteger, isText, unpaying, type CallRecord, type RuntimeChange } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
+import type { DomainView } from "./spv-relayer.js"
 
 export interface LightDepositConfig extends LightOwnerConfig {
   // codeHash is the hash of the module that the owner has reviewed.
@@ -100,6 +101,34 @@ export function stuck(deposit: bigint, most: bigint, asset: string): string | un
     "would stay in the vault"
 }
 
+// What the program asks before anything goes out.
+export interface Asked {
+  // The most that a batch pays out of the deposit's asset.
+  most(): Promise<bigint>
+  domain(): Promise<Pick<DomainView, "closed" | "unpaid">>
+  change(): Promise<RuntimeChange | undefined>
+  // What the account has too little of.
+  lacking(): Promise<string | undefined>
+}
+
+// The step that is left of a decision. No deposit goes to a vault from which it could not come back, whatever the vault's own
+// state says, and no bitcoin for a deposit that could not follow now.
+export async function guarded(step: Step, asked: Asked, amount: bigint, asset: string, known?: string): Promise<Step> {
+  if (step.step !== "pay" && step.step !== "register") return step
+  const none = { ...step, method: null, payment: null }
+  const kept = stuck(amount, await asked.most(), asset)
+  if (kept !== undefined) return { ...none, step: "refused", reason: kept }
+  const early = async () => {
+    const { closed, unpaid } = await asked.domain()
+    if (unpaid !== undefined) return `${unpaying(unpaid)}, so no deposit could come back`
+    const change = unknown(await asked.change(), known)
+    if (change !== undefined || step.step === "register") return change
+    return closed === undefined ? await asked.lacking() : `Settlement takes no deposit: ${closed.reason}`
+  }
+  const reason = await early()
+  return reason === undefined ? step : { ...none, step: "wait", reason }
+}
+
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 async function main(configPath: string): Promise<void> {
@@ -119,25 +148,15 @@ async function main(configPath: string): Promise<void> {
   const held = { txid, authorize: deposit.authorize ?? false }
   const amount = BigInt(deposit.amount) + BigInt(rules.fees[deposit.asset])
   const lacking = async () => short(await client.balance(token), amount, deposit.asset)
-  // Why the deposit may not go out yet, whatever the vault's state says, and the bitcoin even less.
-  const early = async (paying: boolean) => {
-    const { closed, unpaid } = (await client.domain()).domain
-    if (unpaid !== undefined) return `${unpaying(unpaid)}, so no deposit could come back`
-    const change = unknown(await client.change(), config.knownChange)
-    if (change !== undefined || !paying) return change
-    return closed === undefined ? await lacking() : `Settlement takes no deposit: ${closed.reason}`
+  const asked: Asked = {
+    most: async () => await client.mostPaid(asset), domain: async () => (await client.domain()).domain,
+    change: async () => await client.change(), lacking,
   }
   const io = lightIO(client, config, rules, "deposit", { terms, deposit: held }, txid === null ? null : recordKey(txid))
   const last = await follow<LightState, Step>({
     ...io,
-    decide: async (state) => {
-      const step = await io.decide(state) as Step
-      if (step.step !== "pay" && step.step !== "register") return step
-      const kept = stuck(BigInt(deposit.amount), await client.mostPaid(asset), deposit.asset)
-      if (kept !== undefined) return { ...step, step: "refused", method: null, reason: kept, payment: null }
-      const reason = await early(step.step === "pay")
-      return reason === undefined ? step : { ...step, step: "wait", method: null, reason, payment: null }
-    },
+    decide: async (state) =>
+      await guarded(await io.decide(state) as Step, asked, BigInt(deposit.amount), deposit.asset, config.knownChange),
     pays: ({ step }) => step === "register",
     submit: async (step) => {
       const told = (record: CallRecord) => {

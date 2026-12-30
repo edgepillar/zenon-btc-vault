@@ -2,8 +2,10 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { QSR_ZTS, settlement, ZNN_ZTS, type TokenStandard } from "znn-typescript-sdk"
-import { ConfigError } from "./spv-client.js"
-import { lagging, next, parseWithdrawConfig, pending, type WithdrawReads, type WithdrawState } from "./vault-withdraw.js"
+import { ConfigError, type VaultClient } from "./spv-client.js"
+import {
+  lagging, next, parseWithdrawConfig, pending, readsOf, relaying, type WithdrawReads, type WithdrawState,
+} from "./vault-withdraw.js"
 
 const asset = (token: TokenStandard) => settlement.assetIdFromZts(token).toString()
 const ME = "z1me"
@@ -80,4 +82,71 @@ test("finds the account's payments in the domain's messages and in Settlement's 
   await pending(reads, ME, done)
   assert.deepEqual(asked, ["new", "qsr", "old", "new", "qsr"])
   assert.deepEqual(await pending({ ...reads, queue: async () => ({ list: [], count: 0 }) }, "z1nobody", done), { waiting: [], queued: [] })
+})
+
+test("reads every page of the queue once, and no more pages of messages than it may", async () => {
+  const entry = (outboxId: string) => ({ outboxId, recipient: ME, assetId: asset(ZNN_ZTS), amount: BigInt(COIN) })
+  const found = async (line: string[], count: number, size: number) => {
+    const [pages, cursors]: [number[], (string | null)[]] = [[], []]
+    const { queued } = await pending({
+      // A gateway that always names another page.
+      messages: async (cursor) => {
+        cursors.push(cursor)
+        return { items: [], nextCursor: String(cursors.length) }
+      },
+      relayed: async () => false, final: async () => 0,
+      queue: async (index) => {
+        pages.push(index)
+        return { list: line.slice(size * index, size * index + size).map(entry), count }
+      },
+    }, ME, new Set())
+    assert.deepEqual([cursors.length, cursors.slice(0, 3)], [200, [null, "1", "2"]])
+    return [queued.map(({ id }) => id).join(""), pages]
+  }
+  assert.deepEqual(await found(["a", "b", "c"], 3, 2), ["abc", [0, 1]])
+  assert.deepEqual(await found(["a", "b"], 2, 1), ["ab", [0, 1]])
+  // The queue got shorter while it was read.
+  assert.deepEqual(await found(["a"], 3, 2), ["a", [0, 1]])
+})
+
+test("goes by what Settlement holds of a batch and of a message", async () => {
+  const asked: unknown[] = []
+  const batches = new Map([[7, { finalizeAtHeight: 120, submittedAtHeight: 90 }], [8, { finalizeAtHeight: 130, submittedAtHeight: 100 }]])
+  let [batchId, proof]: [bigint | null, object] = [7n, {}]
+  const client = {
+    source: async (tag: string) => {
+      asked.push(tag)
+      return { gateway: {
+        getOutbox: async (query: object) => ({ unverified: { ...query, items: [], nextCursor: null, batchId } }),
+        getOutboxProof: async () => proof,
+      } }
+    },
+    zenon: { embedded: { settlement: {
+      getBatch: async (_domain: number, batch: number) => batches.get(batch) ?? null, getReleaseQueue: async (...of: number[]) => of,
+      relayMessage: (...what: unknown[]) => what,
+    } } },
+  } as unknown as VaultClient
+  const reads = readsOf(client, 3, ME)
+  // Nobody has shown anything yet.
+  assert.equal(await reads.late(9_000n), undefined)
+  assert.deepEqual(await reads.messages("5"), { domainId: 3, recipient: ME, cursor: "5", items: [], nextCursor: null, batchId: 7n })
+  assert.deepEqual([await reads.late(160n), /nothing after batch 7/.test(await reads.late(161n) ?? "")], [undefined, true])
+  batchId = 8n
+  await reads.messages(null)
+  assert.equal(await reads.late(9_000n), undefined)
+  // A domain without a batch has sent nothing.
+  batchId = null
+  await reads.messages(null)
+  assert.equal(await reads.late(9_000n), undefined)
+  assert.equal(await reads.final(7n), 120)
+  await assert.rejects(reads.final(9n), /^Error: Settlement does not hold batch 9$/)
+  assert.deepEqual(await reads.queue(4), [3, 4])
+
+  proof = { unverified: {} }
+  await assert.rejects(relaying(client, 3, ME, "ab"), /^Error: Settlement does not hold the batch of the message ab yet$/)
+  proof = { decoded: { recipient: "z1other" }, batchId: 7n, message: "0102", inclusionProof: "03" }
+  await assert.rejects(relaying(client, 3, ME, "ab"), /^Error: The message ab is not for this account$/)
+  proof = { ...proof, decoded: { recipient: ME } }
+  assert.deepEqual(await relaying(client, 3, ME, "ab"), [3, 7n, Buffer.from([1, 2]), Buffer.from([3])])
+  assert.ok(asked.every((tag) => tag === "latest"))
 })

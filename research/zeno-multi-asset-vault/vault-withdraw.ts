@@ -156,8 +156,35 @@ export async function pending(reads: WithdrawReads, address: string, done: Set<s
   }
 }
 
+// What the program asks the domain's gateway and Settlement. `late` says why the messages that it has shown last may not be
+// all, if so.
+export function readsOf(
+  client: Pick<VaultClient, "source" | "zenon">, domainId: number, address: string,
+): WithdrawReads & { late(momentum: bigint): Promise<string | undefined> } {
+  const api = client.zenon.embedded.settlement
+  // The batch up to which the gateway knows the messages.
+  let shown: bigint | undefined
+  return {
+    messages: async (cursor) => {
+      const { gateway } = await client.source("latest")
+      const page = (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
+      shown = page.batchId ?? undefined
+      return page
+    },
+    relayed: async (id) => await api.isOutboxProcessed(Hash.parse(id)),
+    final: async (batch) => {
+      const held = await api.getBatch(domainId, Number(batch))
+      if (held === null) throw new Error(`Settlement does not hold batch ${batch}`)
+      return held.finalizeAtHeight
+    },
+    queue: async (index) => await api.getReleaseQueue(domainId, index),
+    late: async (momentum) =>
+      shown === undefined ? undefined : lagging(shown, await api.getBatch(domainId, Number(shown) + 1), momentum),
+  }
+}
+
 // The block that relays a message. The client has checked its proof against the batch that Settlement holds.
-async function relaying(client: VaultClient, domainId: number, address: string, id: string) {
+export async function relaying(client: Pick<VaultClient, "source" | "zenon">, domainId: number, address: string, id: string) {
   const { gateway } = await client.source("latest")
   const proof = await gateway.getOutboxProof(id)
   if ("unverified" in proof) throw new Error(`Settlement does not hold the batch of the message ${id} yet`)
@@ -172,23 +199,7 @@ async function main(configPath: string): Promise<void> {
   const { domainId } = config.zenon
   const address = key.address.toString()
   const api = client.zenon.embedded.settlement
-  // The batch up to which the gateway knows the messages.
-  let shown: bigint | undefined
-  const reads: WithdrawReads = {
-    messages: async (cursor) => {
-      const { gateway } = await client.source("latest")
-      const page = (await gateway.getOutbox({ domainId, recipient: address, cursor })).unverified
-      shown = page.batchId ?? undefined
-      return page
-    },
-    relayed: async (id) => await api.isOutboxProcessed(Hash.parse(id)),
-    final: async (batch) => {
-      const held = await api.getBatch(domainId, Number(batch))
-      if (held === null) throw new Error(`Settlement does not hold batch ${batch}`)
-      return held.finalizeAtHeight
-    },
-    queue: async (index) => await api.getReleaseQueue(domainId, index),
-  }
+  const reads = readsOf(client, domainId, address)
   const done = new Set<string>()
   console.log("VAULT_WITHDRAW_STARTED", JSON.stringify({ address }))
   await follow<WithdrawState, WithdrawStep>({
@@ -196,7 +207,7 @@ async function main(configPath: string): Promise<void> {
       const momentum = await client.momentum()
       const { unpaid } = (await client.domain()).domain
       const found = await pending(reads, address, done)
-      const late = shown === undefined ? undefined : lagging(shown, await api.getBatch(domainId, Number(shown) + 1), momentum)
+      const late = await reads.late(momentum)
       if (late !== undefined) throw new Error(late)
       return { state: { vault: { momentum: String(momentum) }, deposit: { until: unpaid?.toString() ?? null, ...found } } }
     },
