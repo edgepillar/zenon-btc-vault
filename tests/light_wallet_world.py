@@ -5,40 +5,61 @@ the depositor the bitcoin twice, so of all that it has made only one may ever co
 with a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the
 mempool, with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and
 gets more coins, Core's own `bumpfee` raises any of its payments, and the node starts again and drops what pays too
-little. After each step any two of the deposit's payments that are still possible have to spend a coin in common. A
-seed draws the same kinds of steps each time, but Core's own choices differ.
+little. After each step any two of the deposit's payments that are still possible have to spend a coin in common.
+
+Once some blocks have the payment, two wallets sign the payout of some deposits, which `send` sends again and again
+with other fees. Of the others the depositor takes the bitcoin `back` after the CSV delay. Nothing else may spend a
+deposit's output, neither another payment nor a fee, and in the end each one has to be spent.
+
+A seed draws the same kinds of steps each time, but Core's own choices differ.
 
     python3 -B -m tests.light_wallet_world <empty directory> <bitcoind> [--worlds <n>] [--first <n>] [--steps <n>]
 """
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 from random import Random
 import shutil
 
 from regtest import RegtestError, RPCError, require, start_regtest
 from tests import regtest_vault_spv_core as core
-from vault_evidence.light_wallet import Wallet, join, pay
 from vault_evidence.light_owner import agreed
+from vault_evidence.light_release import payout
+from vault_evidence.light_wallet import Wallet, back, join, pay, send, sign
 from vault_evidence.spv_deposit import payment
 
 COINS = 6
-# Why `pay` may leave everything as it is. The numbers are Core's, for a wallet that lacks coins or a fee that it finds
+# After how many blocks the depositor can take the bitcoin back.
+DELAY = 20
+# Why a step may leave everything as it is. The numbers are Core's, for a wallet that lacks coins or a fee that it finds
 # too high or too low.
-KNOWN = ("The node refuses the payment", "A block already has the payment")
+KNOWN = {
+    "pay": ("The node refuses the payment", "A block already has the payment", "has lost its coins to something else"),
+    "send": ("The node refuses this fee", "The node refuses the payout", "The wallet has no confirmed coin",
+             "The coin of"),
+    "back": ("The node refuses the refund", "The chain holds no output of this payment",
+             "The wallet knows no deposit among the outputs that this payment still has"),
+}
 LACKS = (-4, -6, -8, -26)
+RATES = (1, 2, 3, 5, 8, 13, 21, 34, 55, 90)
 # What a node takes that asks for 20 sats for a virtual byte, and keeps nothing when it stops.
 DEAR = ("-persistmempool=0", "-minrelaytxfee=0.0002", "-incrementalrelayfee=0.0002")
 WALLETS = ("miner", "depositor", "operator")
 # How often each step comes, among all of them.
-STEPS = {"pay": 30, "bump": 14, "all": 4, "some": 8, "empty": 8, "fork": 8, "spend": 14, "receive": 8, "again": 3}
+STEPS = {"pay": 30, "send": 16, "back": 8, "bump": 14, "all": 4, "some": 8, "empty": 8, "fork": 8, "spend": 14,
+         "receive": 8, "again": 3}
 
 
 class World:
     def __init__(self, bitcoind, directory, seed):
         self.bitcoind, self.directory = bitcoind, directory
         self.random, self.seen, self.index, self.made = Random(seed), Counter(), 0, set()
+        # The payments that blocks have for good, each with the place of the deposit's output, its signed payout if
+        # there is one, and what may spend it.
+        self.held = {}
+        # What happened last, for whoever has to find out why a world has failed.
+        self.story = deque(maxlen=60)
         self.start()
         try:
             for name in WALLETS:
@@ -65,12 +86,13 @@ class World:
         self.index += 1
         shares = [each.share(self.index) for each in (self.wallet, self.other)]
         keys = [share["release"] for share in shares]
-        found = join(self.wallet, self.index, keys, shares[0]["refund"], core.CSV_DELAY)
+        for each in (self.other, self.wallet):
+            found = join(each, self.index, keys, shares[0]["refund"], DELAY)
         sats = self.random.randrange(20_000, 3_000_000)
         self.terms = agreed({
             "chain": core.CHAIN_ID.hex(), "contract": core.CONTRACT_ID.hex(), "owner": core.DEPOSITOR.hex(),
             "asset": core.ZNN.hex(), "amount": 700_000_000, "sats": sats, "recipient": "42" * 32,
-            "refundKey": found["refundKey"], "cooperativeKey": found["cooperativeKey"]}, core.CSV_DELAY)
+            "refundKey": found["refundKey"], "cooperativeKey": found["cooperativeKey"]}, DELAY)
         self.address, self.asked, self.made = found["address"], payment(self.rpc, self.terms), set()
 
     def call(self, method, *params):
@@ -102,26 +124,45 @@ class World:
     def step(self):
         kind, = self.random.choices(tuple(STEPS), tuple(STEPS.values()))
         self.seen[kind] += 1
+        self.story.append(kind)
         try:
             getattr(self, kind)()
         except RPCError as error:
             require(kind in ("bump", "spend") or kind == "pay" and error.code in LACKS, f"{kind}: {error}")
             self.seen[f"{kind} {error.code}"] += 1
         except RegtestError as error:
-            known = [words for words in KNOWN if str(error).startswith(words)]
-            require(kind == "pay" and known, f"{kind}: {error}")
+            known = [words for words in KNOWN.get(kind, ()) if words in str(error)]
+            require(known, f"{kind}: {error}")
             self.seen[f"{kind}: {known[0]}"] += 1
 
     def pay(self):
-        paid = pay(self.wallet, self.asked, self.random.choice((1, 2, 3, 5, 8, 13, 21, 34, 55, 90)))
+        paid = pay(self.wallet, self.asked, self.random.choice(RATES))
         self.made.add(paid["txid"])
+        self.story.append(str(paid))
         self.seen["paid again" if paid["replaced"] else "paid"] += 1
+
+    def send(self):
+        signed = [signed for _, signed, _ in self.held.values() if signed is not None]
+        if signed:
+            self.story.append(str(send(
+                self.random.choice((self.wallet, self.other)), *self.random.choice(signed), self.random.choice(RATES))))
+            self.seen["sent"] += 1
+
+    def back(self):
+        """A depositor may also take back what has a signed payout, once the delay has passed."""
+        if self.held:
+            txid = self.random.choice(list(self.held))
+            taken = back(self.wallet, txid, DELAY, self.random.choice(RATES))
+            self.story.append(f"{taken} of {txid}")
+            self.held[txid][2].add(taken["txid"])
+            self.seen["taken back"] += taken["sent"]
 
     def bump(self):
         waiting = [each["txid"] for each in self.call("listunspent", 0, 0)] + [
             txid for txid in sorted(self.made) if self.call("gettransaction", txid)["confirmations"] == 0]
         if waiting:
-            self.call("bumpfee", self.random.choice(waiting))
+            txid = self.random.choice(waiting)
+            self.story.append(f"{txid} becomes {self.call('bumpfee', txid)['txid']}")
 
     def all(self):
         self.mine()
@@ -142,11 +183,13 @@ class World:
         self.mine(depth, [])
 
     def spend(self):
-        self.call("sendtoaddress", self.miner(), f"{self.random.randrange(1_000, 4_000_000) / 10**8:.8f}")
+        sats = self.random.randrange(1_000, 4_000_000)
+        self.story.append(self.call("sendtoaddress", self.miner(), f"{sats / 10**8:.8f}"))
 
     def receive(self):
-        self.rpc.call("sendtoaddress", self.call("getnewaddress"),
-                      f"{self.random.randrange(5_000, 5_000_000) / 10**8:.8f}", wallet="miner")
+        for wallet in (self.wallet, self.other):
+            sats = self.random.randrange(5_000, 5_000_000)
+            self.rpc.call("sendtoaddress", wallet.call("getnewaddress"), f"{sats / 10**8:.8f}", wallet="miner")
 
     def again(self):
         """The node starts again, and now and then asks for more than before."""
@@ -167,12 +210,68 @@ class World:
                     (coin["txid"], coin["vout"]) for coin in self.rpc.call("decoderawtransaction", known["hex"])["vin"]}
         for one, (_, coins) in possible.items():
             for other, (_, others) in possible.items():
-                require(one == other or coins & others, f"Both {one} and {other} could confirm")
+                require(one == other or coins & others,
+                        f"Both {one} with {sorted(coins)} and {other} with {sorted(others)} could confirm")
         require(sum(blocks > 0 for blocks, _ in possible.values()) <= 1, "Two payments have confirmed")
-        # After some more blocks nothing of this deposit can change, and the next one begins.
-        if any(blocks > 3 for blocks, _ in possible.values()):
-            self.seen["deposits"] += 1
-            self.begin()
+        # After some more blocks nothing of this payment can change, and the next deposit begins.
+        for txid, (blocks, _) in possible.items():
+            if blocks > 3:
+                self.seen["deposits"] += 1
+                self.hold(txid, self.rpc.call("getblockcount") - blocks + 1)
+                self.begin()
+                break
+        self.spent()
+
+    def hold(self, txid, height):
+        """Core's `bumpfee` can move the deposit's output, and then the vault takes no deposit and nobody signs."""
+        outputs = self.rpc.call("getrawtransaction", txid, 1, self.rpc.call("getblockhash", height))["vout"]
+        place, = (output["n"] for output in outputs if output["scriptPubKey"].get("address") == self.address)
+        signed, may = None, {None}
+        if place == 0 and self.random.random() < 0.6:
+            asked = payout(self.rpc, self.terms, bytes.fromhex(txid)[::-1], height)
+            asked["before"] = height + DELAY
+            psbt = None
+            for signer in (self.wallet, self.other) * 2:
+                psbt = sign(signer, asked, 1, psbt)["psbt"]
+            signed = asked, psbt
+            may.add(self.rpc.call("decodepsbt", psbt)["tx"]["txid"])
+        self.held[txid] = place, signed, may
+
+    def spent(self):
+        """What spends the deposits' outputs, in the mempool and in the last blocks."""
+        tip = self.rpc.call("getblockcount")
+        blocks = [(tip - height + 1, self.rpc.call("getblock", self.rpc.call("getblockhash", height), 2)["tx"])
+                  for height in range(tip - 4, tip + 1)]
+        waiting = [self.rpc.call("getrawtransaction", txid, 1) for txid in self.rpc.call("getrawmempool")]
+        for depth, transactions in (*blocks, (0, waiting)):
+            for transaction in transactions:
+                for coin in transaction["vin"]:
+                    place, _, may = self.held.get(coin.get("txid"), (None, None, ()))
+                    if place is None or place != coin["vout"]:
+                        continue
+                    require(transaction["txid"] in may, f"{transaction['txid']} spends the deposit of {coin['txid']}")
+                    if depth > 3:
+                        self.seen["ended"] += 1
+                        del self.held[coin["txid"]]
+
+    def end(self):
+        """Whatever is still there goes out with a high fee."""
+        self.receive()
+        for _ in range(DELAY):
+            self.mine()
+            self.spent()
+        for txid, (place, signed, may) in list(self.held.items()):
+            if self.rpc.call("gettxout", txid, place, True) is not None:
+                if self.random.random() < 0.5 and signed is not None:
+                    send(self.other, *signed, 100)
+                else:
+                    may.add(back(self.wallet, txid, DELAY, 100)["txid"])
+            self.mine()
+            self.spent()
+        for _ in range(4):
+            self.mine()
+            self.spent()
+        require(not self.held, f"Nothing has spent the deposits of {', '.join(self.held)}")
 
 
 def main():
@@ -193,7 +292,9 @@ def main():
                     world.step()
                     world.check()
                 except (RegtestError, RPCError) as error:
+                    print("\n".join(world.story), flush=True)
                     raise RegtestError(f"World {seed}, step {number}: {error}") from error
+            world.end()
         finally:
             world.stop()
         shutil.rmtree(directory)

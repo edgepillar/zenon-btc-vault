@@ -50,6 +50,8 @@ RELEASE, REFUND = 2, 3
 SEQUENCE = 0xFFFFFFFD
 # Anybody can spend this output of the payout, to pay for it.
 ANCHOR = "51024e73"
+# After how many blocks a wallet takes for granted that a transaction stays in the chain.
+SETTLED = 6
 # How `join` names a deposit's output in the wallet, and among how many outputs of a payment `back` looks for it.
 LABEL, OUTPUTS = "vault ", 8
 # The first version of Bitcoin Core with which the tests share a key. 28.4 and 29.5 do not know such a key, and 30.6 and
@@ -141,14 +143,20 @@ def pay(wallet, payment, feerate):
     address, = payment["outputs"][0]
     require(wallet.call("getaddressinfo", address)["ismine"], "The wallet has not joined this deposit")
     mempool, versions = wallet.rpc.call("getrawmempool"), []
-    for received in wallet.call("listreceivedbyaddress", 0, False, False, address):
-        for txid in received["txids"]:
-            known, waits = wallet.call("gettransaction", txid), txid in mempool
-            require(known["confirmations"] <= 0, f"A block already has the payment {txid}")
-            require("fee" in known or not waits, f"Another wallet has made the payment {txid}, which waits for a block")
-            # With less than none a block has spent its coins for something else.
-            if "fee" in known and known["confirmations"] == 0:
-                versions.append((waits, -known["fee"], txid, known["hex"]))
+    # One that has lost its coins to a transaction in a block has less than no confirmations, and is no longer listed
+    # once that block is deep enough. Before, it counts again if another block replaces that one.
+    received = wallet.call("listreceivedbyaddress", 1 - SETTLED, False, False, address)
+    made = {txid: wallet.call("gettransaction", txid) for each in received for txid in each["txids"]}
+    for txid, known in made.items():
+        require(known["confirmations"] <= 0, f"A block already has the payment {txid}")
+    for txid, known in made.items():
+        if "fee" not in known:
+            require(txid not in mempool, f"Another wallet has made the payment {txid}, which waits for a block")
+            continue
+        require(known["confirmations"] == 0, f"The payment {txid} has lost its coins to something else, which has "
+                f"{-known['confirmations']} blocks. Before it has {SETTLED} the payment could still count, so pay again "
+                "then")
+        versions.append((txid in mempool, -known["fee"], txid, known["hex"]))
     options, before = {**payment["options"], "add_to_wallet": False}, None
     if versions:
         # Of several that have replaced each other the mempool holds the last one, which pays most. It drops that too
@@ -267,7 +275,8 @@ def _joined(wallet, txid):
         address = output["scriptPubKey"].get("address")
         if address and any(label.startswith(LABEL) for label in wallet.call("getaddressinfo", address)["labels"]):
             return vout, output
-    raise RegtestError("The wallet knows no deposit among the payment's outputs. Has it joined?")
+    raise RegtestError("The wallet knows no deposit among the outputs that this payment still has. Something has spent "
+                       "it, or the wallet has not joined it")
 
 
 def back(wallet, txid, csv_delay, feerate):

@@ -200,10 +200,11 @@ answers get lost and the program is killed and started again:
   earlier call for it is still on its way or has worked, also where Settlement
   refuses a call, the vault reverts one, or the state that the program sees is
   an old one.
-- [The payment in bitcoin](../../../tests/light_wallet_world.py) is made and
-  replaced with a wallet of Bitcoin Core, while blocks come and go, the wallet
-  pays for other things and the node starts again. Of all the payments for one
-  deposit only one may ever be able to confirm.
+- [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and taken
+  back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
+  for other things and the node starts again. Of all the payments for one
+  deposit only one may ever be able to confirm, and only the payout or the
+  refund may spend it.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
   once, although the module goes in chunks of which a pause may keep some out.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
@@ -934,15 +935,18 @@ between the two rounds of a signature.
    deposit. The other signers need it for their `release.json`.
 
    With a higher rate the last command replaces the payment while no block has
-   it, and the new `txid` takes the place of the old one everywhere. Another
-   wallet can pay as well, since Core's `send` takes the `outputs` and `options`
-   as they are. Then first compare the address in it with the one from step 2,
-   as `pay` does by itself. With a typing error in a key of the configuration it
-   is another one, and none of the wallets could take the bitcoin back from
-   there. A wallet that has joined counts the deposits' outputs among its own
-   coins, although it cannot sign for them alone. `pay` and `send` lock them in
-   the wallet, so that it pays for nothing with them. Until then a payment from
-   the same wallet can fail, so give the vault a wallet of its own.
+   it, and the new `txid` takes the place of the old one everywhere. If the
+   payment loses its coins to another transaction, the command pays again only
+   after that one has six blocks, since both payments could count otherwise.
+   Another wallet can pay as well, since Core's `send` takes the `outputs` and
+   `options` as they are. Then first compare the address in it with the one from
+   step 2, as `pay` does by itself. With a typing error in a key of the
+   configuration it is another one, and none of the wallets could take the
+   bitcoin back from there. A wallet that has joined counts the deposits'
+   outputs among its own coins, although it cannot sign for them alone. `pay`
+   and `send` lock them in the wallet, so that it pays for nothing with them.
+   Until then a payment from the same wallet can fail, so give the vault a
+   wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints. Its `address` has to be the recipient's. Then the
    first one signs, and the PSBT goes round until it is `complete`, which takes

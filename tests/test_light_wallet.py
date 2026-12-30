@@ -246,7 +246,7 @@ class PayoutTests(unittest.TestCase):
     def test_a_payment_takes_the_coins_of_the_one_before(self):
         own, others = {"confirmations": 0, "fee": Decimal("-0.1")}, {"confirmations": 0}
         more = {**own, "fee": Decimal("-0.2")}
-        lost = {"confirmations": -3, "fee": Decimal("-0.1")}
+        lost = {"confirmations": -6, "fee": Decimal("-0.1")}
 
         def pays(mempool, refused=None, **known):
             asked = []
@@ -258,9 +258,13 @@ class PayoutTests(unittest.TestCase):
             def broadcast(raw):
                 self.assertEqual((raw, refused), ("raw", None))
 
+            def received(least, *_):
+                """Core lists those that have at least so many confirmations, and none below that."""
+                return [{"txids": [txid for txid, shown in known.items() if shown["confirmations"] >= least]}]
+
             found = light_wallet.pay(
                 wallet(getaddressinfo={"ismine": True}, getrawmempool=mempool, listunspent=[], send=send,
-                       listreceivedbyaddress=[{"txids": list(known)}], sendrawtransaction=broadcast,
+                       listreceivedbyaddress=received, sendrawtransaction=broadcast,
                        testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
                        gettransaction=lambda txid: {**known[txid], "hex": txid},
                        decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
@@ -280,6 +284,12 @@ class PayoutTests(unittest.TestCase):
         self.assertEqual(pays(["b"], a=more, b=own), ("b", ["coin of b"]))
         # One that lost its coins to a block, and one of another wallet's that nobody waits for, are out of the way.
         self.assertEqual(pays([], a=lost, b=others), (None, None))
+        # Unless that block could still give way to another one.
+        for deep in (1, 5):
+            with self.assertRaisesRegex(RegtestError, f"payment a has lost its coins .* which has {deep} blocks"):
+                pays([], a={**lost, "confirmations": -deep}, b=own)
+            with self.assertRaisesRegex(RegtestError, "A block already has the payment b"):
+                pays([], a={**lost, "confirmations": -deep}, b={**own, "confirmations": deep})
         with self.assertRaisesRegex(RegtestError, "Another wallet has made the payment b"):
             pays(["b"], a=own, b=others)
         with self.assertRaisesRegex(RegtestError, "refuses the payment: too little. The one before, a, still counts$"):
