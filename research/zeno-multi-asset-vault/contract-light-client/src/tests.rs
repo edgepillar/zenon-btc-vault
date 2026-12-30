@@ -203,12 +203,12 @@ impl Domain {
     }
 
     fn refund(&mut self, from: Account, evidence: &[u8]) -> Receipt {
-        self.refund_of(from, &bytes("funding_txid"), evidence)
+        self.refund_of(from, &bytes("funding_txid"), 0, evidence)
     }
 
-    fn refund_of(&mut self, from: Account, txid: &[u8], evidence: &[u8]) -> Receipt {
+    fn refund_of(&mut self, from: Account, txid: &[u8], vout: u32, evidence: &[u8]) -> Receipt {
         let txid = Hash32::new(txid.try_into().expect("32 bytes"));
-        let arguments = (txid, 0u32, evidence);
+        let arguments = (txid, vout, evidence);
         self.domain.call(&self.contract, &from, "refund", arguments)
     }
 
@@ -224,13 +224,13 @@ impl Domain {
 
     /// The record of the fixture's deposit.
     fn record(&mut self) -> Vec<u8> {
-        self.record_of(&bytes("funding_txid"))
+        self.record_of(&bytes("funding_txid"), 0).expect("a record")
     }
 
-    /// A deposit's record, under the key that follows from its outpoint.
-    fn record_of(&mut self, txid: &[u8]) -> Vec<u8> {
-        let key = sha3_256(&[b"vault", txid, &[0; 4]]);
-        self.leaf(&key).expect("a record")
+    /// What lies under the key that follows from an outpoint.
+    fn record_of(&mut self, txid: &[u8], vout: u32) -> Option<Vec<u8>> {
+        let key = sha3_256(&[b"vault", txid, &vout.to_be_bytes()]);
+        self.leaf(&key)
     }
 
     /// The height of the client's root.
@@ -649,20 +649,21 @@ fn block_with(
     (header, proof)
 }
 
-/// A second depositor hands QSR over while the vault holds the first one's ZNN. Each
-/// gets their own back, and nothing of one deposit counts for the other.
+/// A second depositor hands QSR over while the vault holds the first one's ZNN, for
+/// the second output of a payment. Each gets their own back, and nothing of one
+/// deposit counts for the other.
 #[test]
 fn two_deposits_in_both_coins_are_apart() {
     let fixture = fixture();
     let mut domain = registered(&fixture);
     let (owner, other) = (domain.owner, domain.anyone);
-    let (amount, sats) = (5_000_000_000u64, 40_000u64);
+    let (amount, sats, vout) = (5_000_000_000u64, 40_000u64, 1u32);
     let [recipient, output_key, refund_key] = [[1; 32], [2; 32], [3; 32]];
     let commitment = sha3_256(&[
         b"zenon-btc-vault/light-admission/v1\0",
         &bytes("chain_id"),
         &domain.contract.id().to_bytes(),
-        &[0; 4],
+        &vout.to_be_bytes(),
         &other.address().to_bytes(),
         &QSR.to_bytes(),
         &amount.to_be_bytes(),
@@ -675,11 +676,11 @@ fn two_deposits_in_both_coins_are_apart() {
     let coin = [&[9; 32][..], &[0; 5]].concat();
     let program = [&[0x51, 0x20], &output_key[..]].concat();
     let promise = [&[0x6a, 0x20], &commitment[..]].concat();
-    let funding = transaction(&coin, u32::MAX, &[(sats, &program), (0, &promise)], &[]);
+    let funding = transaction(&coin, u32::MAX, &[(0, &promise), (sats, &program)], &[]);
     let txid = hash256(&funding);
     let (leaf, length) = vault_spv::csv_leaf(&refund_key, CSV_DELAY);
     let witness: [&[u8]; 3] = [&[4; 64], &leaf[..length], &[0xc0; 33]];
-    let spent = [&txid[..], &[0; 5]].concat();
+    let spent = [&txid[..], &vout.to_le_bytes(), &[0]].concat();
     let back = |witness| {
         let output = [(sats - 1_000, &program[..])];
         transaction(&spent, u32::from(CSV_DELAY), &output, witness)
@@ -702,7 +703,7 @@ fn two_deposits_in_both_coins_are_apart() {
     domain.wait(30);
     let taken = domain.record();
     let terms = (
-        0u32,
+        vout,
         sats,
         other.address(),
         Hash32::new(recipient),
@@ -717,7 +718,9 @@ fn two_deposits_in_both_coins_are_apart() {
             .call_with_deposit(&domain.contract, &other, "register", terms, QSR, attached);
     receipt.assert_success();
     assert_eq!(receipt.claimed_deposit, attached);
-    let second = domain.record_of(&txid);
+    // The other output of this payment has no deposit.
+    assert_eq!(domain.record_of(&txid, 0), None);
+    let second = domain.record_of(&txid, vout).expect("a record");
     assert_eq!(second[..20], other.address().to_bytes());
     assert_eq!(second[20..30], QSR.to_zts());
     assert_eq!(
@@ -730,7 +733,7 @@ fn two_deposits_in_both_coins_are_apart() {
     // Each needs their own output's refund.
     let foreign = domain.refund(other, &fixture.first_refund);
     foreign.assert_error(&VaultError::UnknownVault);
-    let wrong = domain.refund_of(other, &txid, &fixture.first_refund);
+    let wrong = domain.refund_of(other, &txid, vout, &fixture.first_refund);
     wrong.assert_error(&bitcoin(NOT_CSV_REFUND));
     let paid = |to: Account, asset, amount: u64| Outbox {
         source_contract: domain.contract.id().to_bytes(),
@@ -742,7 +745,7 @@ fn two_deposits_in_both_coins_are_apart() {
     let receipt = domain.refund(owner, &fixture.first_refund);
     receipt.assert_success();
     assert_eq!(receipt.outbox, [first_paid]);
-    assert_eq!(domain.record_of(&txid), second);
+    assert_eq!(domain.record_of(&txid, vout), Some(second));
     let ended = domain.record();
 
     for (from, to) in [(18, 22), (22, 26), (26, 29)] {
@@ -751,13 +754,16 @@ fn two_deposits_in_both_coins_are_apart() {
             .assert_success();
     }
     domain.wait(60);
-    let foreign = domain.refund_of(owner, &txid, &refund);
+    let foreign = domain.refund_of(owner, &txid, vout, &refund);
     foreign.assert_error(&VaultError::UnknownVault);
-    let receipt = domain.refund_of(other, &txid, &refund);
+    let elsewhere = domain.refund_of(other, &txid, 0, &refund);
+    elsewhere.assert_error(&VaultError::UnknownVault);
+    let receipt = domain.refund_of(other, &txid, vout, &refund);
     receipt.assert_success();
     assert_eq!(receipt.outbox, [second_paid]);
     assert_eq!(domain.record(), ended);
-    assert_eq!(domain.record_of(&txid)[110], 3);
+    let ended = domain.record_of(&txid, vout).expect("a record");
+    assert_eq!(ended[110], 3);
 }
 
 /// A domain bounds what its contracts may pay out of an asset in one batch, and no
