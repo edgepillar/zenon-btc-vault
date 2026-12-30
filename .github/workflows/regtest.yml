@@ -133,3 +133,36 @@ jobs:
             MAINNET_HEADERS="$headers" cargo +1.96.0 test --locked --manifest-path "$spv_manifest" \
               --test mainnet -- --ignored
           fi
+
+  # An operator or a depositor may have another version of Bitcoin Core than the one above.
+  core-versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ['26.2', '28.4', '30.6', '32.2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the light vault's programs against this version
+        shell: bash
+        env:
+          CORE: ${{ matrix.core }}
+        run: |
+          umask 077
+          work_dir="$(mktemp -d "$RUNNER_TEMP/zenon-btc-vault.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work_dir" "$CORE"
+          run() { mkdir "$work_dir/$1"; python3 -B -m "tests.$1" "$work_dir/$1" "$work_dir/bitcoind"; }
+          # What a relayer, a depositor and a watcher ask a node, and a payment without a shared key.
+          run regtest_pruned_node
+          run regtest_spv_deposit
+          run regtest_signet_light_vault
+          # A shared key takes 32.1. The program says so before the node has to deal with one.
+          for test in regtest_light_release regtest_light_wallet; do
+            if [[ "$CORE" == 32.* ]]; then run "$test"; continue; fi
+            if run "$test" > "$work_dir/log" 2>&1; then echo "Expected $test to need a newer version"; exit 1; fi
+            tail -n 1 "$work_dir/log"
+            grep -qF "The node is Bitcoin Core $CORE, and a shared key takes 32.1 or newer" "$work_dir/log"
+          done

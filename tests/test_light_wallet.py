@@ -205,6 +205,20 @@ class PayoutTests(unittest.TestCase):
             pays([], a={**own, "confirmations": 1})
 
 
+class VersionTests(unittest.TestCase):
+    def test_it_stops_before_a_node_that_is_too_old_for_a_shared_key(self):
+        rpc = mock.Mock()
+        for version in (320_100, 320_200, 330_000):
+            rpc.call.return_value = {"version": version}
+            light_wallet.able(rpc)
+        rpc.call.assert_called_with("getnetworkinfo")
+        for version, said in ((320_000, "32.0"), (310_400, "31.4"), (290_500, "29.5")):
+            rpc.call.return_value = {"version": version}
+            with self.assertRaisesRegex(RegtestError, f"^The node is Bitcoin Core {said}, and a shared key takes 32.1 "
+                                        "or newer$"):
+                light_wallet.able(rpc)
+
+
 class PageTests(unittest.TestCase):
     def test_takes_every_command_that_the_page_shows(self):
         part = PAGE.read_text(encoding="utf-8").split("\n## Sharing the release's key\n")[1].split("\n## ")[0]
@@ -214,6 +228,7 @@ class PageTests(unittest.TestCase):
         *options, rest = shlex.split(options)
         self.assertEqual(rest, "$@")
         steps = mock.Mock()
+        steps.BitcoinRPC.return_value.call.return_value = {"version": 320_100}
         for step in (steps.Wallet.return_value.share, steps.join, steps.pay, steps.sign, steps.send, steps.back):
             step.return_value = {}
         blocks = "".join(re.findall(r"^ *```sh\n(.*?)^ *```$", part, re.M | re.S))

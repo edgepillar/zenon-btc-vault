@@ -5,8 +5,9 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
-from regtest import RPC_LIMIT, BitcoinRPC, RegtestError
+from regtest import RPC_LIMIT, BitcoinRPC, RegtestError, RPCError, refusal
 
 
 class LimitTests(unittest.TestCase):
@@ -43,6 +44,30 @@ class LimitTests(unittest.TestCase):
             self.rpc.call("getblock", "00", 0)
         self.assertEqual(len(self.rpc.call("getblock", "00", 0, limit=4 * 1024 * 1024)), 3 * 1024 * 1024)
         self.assertGreater(3 * 1024 * 1024, RPC_LIMIT)
+
+
+class RefusalTests(unittest.TestCase):
+    def test_an_older_node_says_with_another_status_what_it_refuses(self):
+        def answers(status, body):
+            response = mock.Mock(status=status)
+            response.read.return_value = body.encode()
+            with mock.patch("regtest.HTTPConnection") as connection, tempfile.TemporaryDirectory() as directory:
+                connection.return_value.getresponse.return_value = response
+                cookie = Path(directory) / ".cookie"
+                cookie.write_text("__cookie__:secret")
+                return BitcoinRPC(8332, cookie).call("getblock", "00")
+
+        error = '{"result": null, "error": {"code": -5, "message": "Block not found"}, "id": "vault"}'
+        for status in (200, 404, 500):
+            with self.subTest(status=status), self.assertRaisesRegex(RPCError, "^getblock: RPC error -5$") as raised:
+                answers(status, error)
+            self.assertEqual(raised.exception.code, -5)
+        # Nothing of what else an answer holds counts, as of a node that is too busy or wants another password.
+        for status, body in ((401, ""), (503, "Work queue depth exceeded"), (500, '{"error": {"code": "-5"}}')):
+            with self.subTest(status=status), self.assertRaisesRegex(RegtestError, f"^getblock: HTTP {status}$"):
+                answers(status, body)
+        for body in ("[]", "null", '{"error": null}', '{"error": {"code": true}}'):
+            self.assertIsNone(refusal(body))
 
 
 if __name__ == "__main__":
