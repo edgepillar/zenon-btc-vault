@@ -321,7 +321,8 @@ test("an account or an asset that the node does not know has nothing, and a doma
       embedded: { settlement: {
         getAssetInfo: async () => found ? { maxBatchWithdrawal: 34n } : null, getPauseState: async () => ({ global: null }),
         getDomainInfo: async () => found ? {
-          receivedInputCount: 56, status: settlement.DomainStatus.ACTIVE, backlogSinceHeight: 0, pauseState: { relayPaused: false, submitPaused: false },
+          receivedInputCount: 56, status: settlement.DomainStatus.ACTIVE, backlogSinceHeight: 0,
+          pauseState: { relayPaused: false, submitPaused: false },
         } : null,
       } },
     },
