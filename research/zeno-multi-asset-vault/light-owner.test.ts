@@ -67,7 +67,7 @@ test("nothing goes out that could not come back, and no bitcoin before its depos
     step: name, reason: "the vault's word", method: name === "pay" ? null : name, evidence: null, wakeAt: null, outputKey: "",
     payment: name === "pay" ? { outputs: [], options: {} } : null,
   }) as Parameters<typeof guarded>[0]
-  const change = { hash: "ab".repeat(32), at: 900n }
+  const change = { hash: "ab".repeat(32), at: 900 }
   const fine: Asked = {
     most: async () => 700n, domain: async () => ({}), change: async () => undefined, lacking: async () => undefined,
   }
