@@ -52,8 +52,8 @@ SEQUENCE = 0xFFFFFFFD
 ANCHOR = "51024e73"
 # How `join` names a deposit's output in the wallet, and among how many outputs of a payment `back` looks for it.
 LABEL, OUTPUTS = "vault ", 8
-# The first version of Bitcoin Core with which the tests share a key. Versions 28 and 29 do not know such a key, and 30
-# and 31 even stop at it.
+# The first version of Bitcoin Core with which the tests share a key. 28.4 and 29.5 do not know such a key, and 30.6 and
+# 31.4 crash at it.
 LEAST_CORE = 320_100
 # What the node's numbers mean for whoever calls this. It does not say more, since its words can hold a private key.
 REASONS = {

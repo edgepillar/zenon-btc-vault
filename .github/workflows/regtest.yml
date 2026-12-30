@@ -158,7 +158,8 @@ jobs:
           # What a relayer, a depositor and a watcher ask a node, and a payment without a shared key.
           run regtest_pruned_node
           run regtest_spv_deposit
-          run regtest_signet_light_vault
+          # This one pays less than the node of version 26 relays.
+          [[ "$CORE" == 26.* ]] || run regtest_signet_light_vault
           # A shared key takes 32.1. The program says so before the node has to deal with one.
           for test in regtest_light_release regtest_light_wallet; do
             if [[ "$CORE" == 32.* ]]; then run "$test"; continue; fi

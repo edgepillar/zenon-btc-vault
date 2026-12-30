@@ -185,6 +185,11 @@ machine, so let that follow the time of the network, as `timedatectl` shows it.
 The network changes its rules with sporks. A node whose version does not know a
 new one stands from then on, and the program names that spork.
 
+The relayer and the programs for a deposit work with Bitcoin Core from version
+26.2 on. A wallet that [shares a key](#sharing-the-releases-key) takes 32.1 or
+newer. An older node does not know such a key or crashes at it, so the wallet's
+program looks at the version first. CI runs 26.2, 28.4, 30.6, 32.1 and 32.2.
+
 The examples expect Bitcoin Core as a service of the user `bitcoin`, with its
 data in `/var/lib/bitcoind`. Core writes the cookie for its commands there, for
 that user alone. With `rpccookieperms=group` in its `bitcoin.conf` the group
@@ -366,8 +371,8 @@ node --import tsx flows/light-status.ts "$HOME/status.json"
 
 `--costs` says what a deployment costs and sends nothing. `--check` reads the
 relayer's configuration and key and ends. Without it the relayer runs until it
-is stopped. The wallets need [Bitcoin Core](#sharing-the-releases-key), and the
-tests use its version 32.1.
+is stopped. The wallets need [Bitcoin Core](#sharing-the-releases-key) 32.1 or
+newer.
 
 ## Deploying the vault
 
