@@ -2,16 +2,16 @@ import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
-import { chainId } from "zeno-client"
+import { test, type TestContext } from "node:test"
+import { chainId, NotFoundError, StaleAnswerError } from "zeno-client"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
-import { checkModule, decided, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
+import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
-import { ConfigError, runtimeChange, type Snapshot, type VaultClient } from "./spv-client.js"
+import { ConfigError, runtimeChange, VaultClient, type Snapshot } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
 import { RevertedCall } from "./spv-relayer.js"
 
@@ -452,4 +452,117 @@ test("in random domains a program that is killed and loses answers never pays a 
     again += seen.calls - 1
   }
   assert.ok(killed > 300 && again > 100, `${killed} ${again}`)
+})
+
+// A domain whose batches a seed draws, and a client beside an executor of its operator's own. That one is ahead of Settlement and can
+// cut its last batch again, or it stands still, or another executor's batches come first. The domain's gateway lags behind Settlement, or
+// shows a batch that nobody else has, or a value that its proofs do not lead to. Either of them loses answers. Everything can go on
+// between any two answers.
+function batches(t: TestContext, seed: number) {
+  const { chance, below } = draws(seed)
+  interface Batch { root: string; head: string; record: string | null; used: number; last: bigint }
+  // Every batch that there ever was, by its state root.
+  const all = new Map<string, Batch>()
+  const cut = (last: bigint): Batch => {
+    const name = String(all.size).padStart(64, "0")
+    const batch = { root: name, head: `head ${name}`, record: chance(0.5) ? null : `record ${name}`, used: all.size, last }
+    all.set(name, batch)
+    return batch
+  }
+  const more = (chain: Batch[]) => (chain.at(-1)?.last ?? 0n) + BigInt(1 + below(3))
+  const settled = [cut(0n)]
+  // One that only the domain's gateway has.
+  const alone: Batch = { root: "ff".repeat(32), head: "alone", record: "alone", used: -1, last: 999n }
+  const [lost, lies] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.05 : 0]
+  let [own, stands, shown] = [settled.slice(), false, 1]
+  const move = () => {
+    if (chance(0.02)) stands = !stands
+    if (!stands) {
+      if (chance(0.3)) own.push(cut(more(own)))
+      if (chance(0.15) && own.length > settled.length) own = [...own.slice(0, -1), cut(more(own.slice(0, -1)))]
+    }
+    if (chance(0.2)) {
+      // The own executor's next batch, if it stands on the last one, or another executor's.
+      const next = own[settled.length - 1] === settled.at(-1) ? own[settled.length] : undefined
+      settled.push(next !== undefined && chance(0.8) ? next : cut(more(settled)))
+    }
+    // Where Settlement has taken another batch than the own executor's, that one starts again from there.
+    if (!stands && settled.some((batch, id) => own[id] !== batch)) own = settled.slice()
+    if (chance(0.3)) shown = Math.min(settled.length, shown + 1 + below(2))
+  }
+  const answer = async <T>(value: () => T): Promise<T> => {
+    if (chance(0.4)) move()
+    if (chance(lost)) throw new Error("Connection closed before the gateway replied")
+    const found = value()
+    if (chance(0.4)) move()
+    return found
+  }
+  // Where the gateway holds the answer, and whether Settlement holds the batch.
+  const at = (tag: string, asked: string | bigint) => {
+    const chain = tag === "pending" ? own : chance(lies) ? [...settled.slice(0, shown), alone] : settled.slice(0, shown)
+    const id = typeof asked === "bigint" ? Number(asked) : chain.length - 1
+    const batch = chain[id]
+    if (batch === undefined) throw new NotFoundError(`batch ${id} not found`, -32004)
+    if (tag === "latest" && chance(0.1)) throw new StaleAnswerError("zeno_read", `batch ${id} is old`)
+    return { id: BigInt(id), batch, held: settled[id] === batch }
+  }
+  const proof = (tag: string, asked: string | bigint, proofs: number, result: (batch: Batch) => object) => answer(() => {
+    const { id, batch, held } = at(tag, asked)
+    const found = { batchId: id, postStateRoot: batch.root, result: result(batch) }
+    if (tag === "latest" && chance(lies)) return { ...found, result: result(alone), check: { proofs, pathsChecked: false } }
+    return { ...held ? found : { unverified: found }, check: { proofs, pathsChecked: true } }
+  })
+  t.mock.method(globalThis, "setTimeout", (done: () => void) => {
+    move()
+    setImmediate(done)
+  })
+  const client = Object.assign(Object.create(VaultClient.prototype) as object, {
+    beside: true, options: { contract: "ab", zenon: { domainId: 1 } }, momentum: async () => await answer(() => 1n),
+    source: async (tag: string) => ({ tag, contracts: {
+      features: { storageQuota: true },
+      storage: async (_contract: string, key: string, asked: string | bigint) =>
+        await proof(tag, asked, 1, ({ head, record }) => ({ value: key === HEAD_KEY ? head : record })),
+      contract: async (_contract: string, asked: string | bigint) =>
+        await proof(tag, asked, 5, ({ used }) => ({ quota: { purchased: 9_999n, used: BigInt(used) } })),
+    }, gateway: { getBatch: async (_domain: number, asked: bigint) => await answer(() => {
+      const { batch, held } = at(tag, asked)
+      const { root: postStateRoot, last: lastInputSeq } = batch
+      return held ? { unproven: { lastInputSeq }, postStateRoot } : { unverified: { lastInputSeq, postStateRoot } }
+    }) } }),
+  }) as unknown as VaultClient
+  const newest = () => ({ shown: (settled[shown - 1] as Batch).last, settled: (settled.at(-1) as Batch).last })
+  return { client, all, below, newest, answers: lost + lies === 0 }
+}
+
+test("in random domains all that a round reads is of one batch", async (t) => {
+  const seen = { read: 0, again: 0, ahead: 0 }
+  for (const seed of seeds(1_000)) {
+    const { client, all, below, newest, answers } = batches(t, seed)
+    const reads: [string, (state: Snapshot) => Promise<unknown>][] = [
+      ["record", (state) => state.leaf("0xcd")], ["used", async (state) => (await state.quota())?.used],
+      ["last", async (state) => await state.inputs() - 1n],
+    ]
+    for (let round = 0; round < 5; round += 1) {
+      const before = newest().shown
+      try {
+        const state = await newestBatch(client)
+        const head = await state.leaf(`0x${HEAD_KEY}`)
+        const batch = [...all.values()].find((each) => each.head === head)
+        for (let some = below(6); some > 0; some -= 1) {
+          const [name, read] = reads[below(reads.length)] as (typeof reads)[number]
+          assert.equal(await read(state), batch?.[name as "last"], `world ${seed}: ${name} is of another batch`)
+        }
+        // Where the domain's gateway does not answer as it should, a batch of the own executor's has to do, however old it is.
+        assert.ok(batch !== undefined && (!answers || batch.last >= before), `world ${seed}: the domain's gateway had a newer batch`)
+        seen.read += 1
+        seen.ahead += Number(batch.last > newest().settled)
+      } catch (error) {
+        if (error instanceof assert.AssertionError) throw error
+        seen.again += 1
+      }
+    }
+    t.mock.reset()
+  }
+  // A round that names another batch in between would find it changed far more often.
+  assert.ok(seen.read > 4 * seen.again && seen.ahead > seen.read / 5, JSON.stringify(seen))
 })

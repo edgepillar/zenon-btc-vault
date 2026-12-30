@@ -2,8 +2,12 @@
 // without a devnet or Bitcoin Core.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { DomainInconsistentError, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type Chain } from "./spv-client.js"
+import { DomainInconsistentError, GatewayClient, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
+import { Hash, settlement, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
+import {
+  awaited, ConfigError, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type CallRecord, type Chain,
+  type ClientOptions,
+} from "./spv-client.js"
 import { follow, number, waiter, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -232,6 +236,101 @@ test("asks the gateway beside an own executor only while the domain's shows noth
   assert.deepEqual(await chain(true, ["latest"]), ["pending 3", ["latest", "pending"]])
   assert.deepEqual(await chain(true, ["latest", "pending"]), ["pending is down", ["latest", "pending"]])
   assert.deepEqual(await chain(false, ["latest"]), ["latest is down", ["latest"]])
+})
+
+test("starts with the node and one gateway, and with none that cannot serve it", async (t) => {
+  const started = async (down: string[], executor?: string, quotas: string[] = [], needsQuota = false) => {
+    const asked: string[] = []
+    t.mock.method(Zenon.getInstance(), "initialize", async (url: string) => {
+      if (down.includes(url)) throw new Error("connection refused")
+    })
+    t.mock.method(GatewayClient, "connect", async (url: string) => {
+      asked.push(url)
+      if (down.includes(url)) throw new Error(`${url} is down`)
+      return { contracts: async (domainId: number) => ({ domainId, features: { storageQuota: quotas.includes(url) } }) }
+    })
+    const zenon = { node: "node", gateway: "latest", executor, chainId: 69, domainId: 3 }
+    const said = await VaultClient.connect({ zenon, contract: "ab".repeat(32), needsQuota } as unknown as ClientOptions)
+      .then(({ beside }) => `beside ${beside}`, (error: Error) => `${error instanceof ConfigError ? "for good: " : ""}${error.message}`)
+    t.mock.reset()
+    return [said, asked]
+  }
+  assert.deepEqual(await started([]), ["beside false", ["latest"]])
+  assert.deepEqual(await started(["node"], "own"), ["The Zenon node does not answer: connection refused", []])
+  assert.deepEqual(await started(["latest"]), ["latest is down", ["latest"]])
+  // Beside an executor of the operator's own either of the two will do.
+  assert.deepEqual(await started([], "own"), ["beside true", ["latest", "own"]])
+  assert.deepEqual(await started(["latest"], "own"), ["beside true", ["latest", "own"]])
+  assert.deepEqual(await started(["own"], "own"), ["beside true", ["latest", "own"]])
+  assert.deepEqual(await started(["latest", "own"], "own"), ["latest is down", ["latest", "own"]])
+  // But not where the domain lacks what the configuration needs.
+  const lacking = "for good: Domain 3 keeps no storage quotas, so the storage alert cannot apply"
+  assert.deepEqual(await started([], undefined, ["latest"], true), ["beside false", ["latest"]])
+  assert.deepEqual(await started([], undefined, [], true), [lacking, ["latest"]])
+  assert.deepEqual(await started([], "own", ["latest"], true), [lacking, ["latest", "own"]])
+  assert.deepEqual(await started(["latest"], "own", [], true), [lacking, ["latest", "own"]])
+})
+
+// A client whose parts a test gives.
+const clientOf = (parts: object) => Object.assign(Object.create(VaultClient.prototype) as object, parts) as unknown as VaultClient
+
+test("takes a module's hash and its owner's rights only with all five proofs", async () => {
+  const module = async (tag: string, answer: object, upgradePolicy = "IMMUTABLE") => await clientOf({
+    beside: false, options: { contract: "ab" }, momentum: async () => 1n, source: async () => ({ tag, contracts: { contract: async () => {
+      const found = { batchId: 7n, postStateRoot: "33", result: { sourceCodeHash: "cd", upgradePolicy } }
+      return "held" in answer ? { ...found, check: { proofs: 5, pathsChecked: true }, ...answer }
+        : { unverified: found, check: { proofs: 5, pathsChecked: true } }
+    } } }),
+  }).module()
+  assert.deepEqual(await module("latest", { held: true }), { codeHash: "cd", immutable: true })
+  assert.deepEqual(await module("latest", { held: true }, "OWNER"), { codeHash: "cd", immutable: false })
+  assert.deepEqual(await module("pending", {}), { codeHash: "cd", immutable: true })
+  const [few, wrong] = [{ proofs: 4, pathsChecked: true }, { proofs: 5, pathsChecked: false }]
+  for (const answer of [{}, { held: true, check: few }, { held: true, check: wrong }]) {
+    await assert.rejects(module("latest", answer), /^Error: The read of the module is not verified$/)
+  }
+})
+
+test("tells a call that worked from one that the vault reverted, and from another contract's", async () => {
+  const hash = Hash.parse("0a".repeat(32))
+  const record = async (status: string, contractId = "ab") => {
+    const logged: string[] = []
+    const client = clientOf({
+      options: { contract: "ab" }, signer: { key: { address: "z1me" } }, receipt: async () => ({
+        receipt: { contractId, status, abortCode: 7, gasUsed: 90n }, returnData: "", globalInputIndex: 5n, batchId: 6n,
+      }),
+    }) as unknown as { record(...of: [string, number, number, Hash, (record: CallRecord) => void]): Promise<CallRecord> }
+    const ended = await client.record("refund", 10, 20, hash, ({ status: found }) => logged.push(found))
+      .then((found) => found, (error: Error) => `${error.name}: ${error.message}`)
+    return [ended, logged]
+  }
+  assert.deepEqual(await record("SUCCESS"), [{
+    method: "refund", caller: "z1me", evidenceBytes: 10, payloadBytes: 20, status: "SUCCESS", abortCode: 7, returnData: "", gasUsed: 90,
+    globalInputIndex: 5, batchId: 6, sendHash: "0a".repeat(32),
+  }, ["SUCCESS"]])
+  // The record comes first, since the call has spent its gas.
+  assert.deepEqual(await record("REVERTED"), ["RevertedCall: refund ended with REVERTED, abort code 7", ["REVERTED"]])
+  assert.deepEqual(await record("SUCCESS", "cd"), [`Error: The receipt of ${"0a".repeat(32)} is another contract's`, []])
+})
+
+test("an account or an asset that the node does not know has nothing, and a domain has to be there", async () => {
+  const asset = Hash.parse("0b".repeat(32))
+  const client = (found: boolean) => clientOf({
+    options: { zenon: { domainId: 3 } }, signer: { key: { address: "z1me" } }, zenon: {
+      ledger: { getAccountInfoByAddress: async () => found ? { balanceInfoMap: { [ZNN_ZTS.toString()]: { balance: 12n } } } : null },
+      embedded: { settlement: {
+        getAssetInfo: async () => found ? { maxBatchWithdrawal: 34n } : null, getPauseState: async () => ({ global: null }),
+        getDomainInfo: async () => found ? {
+          receivedInputCount: 56, status: settlement.DomainStatus.ACTIVE, backlogSinceHeight: 0,
+          pauseState: { relayPaused: false, submitPaused: false },
+        } : null,
+      } },
+    },
+  })
+  assert.deepEqual([await client(true).balance(ZNN_ZTS), await client(true).mostPaid(asset)], [12n, 34n])
+  assert.deepEqual([await client(false).balance(ZNN_ZTS), await client(false).mostPaid(asset)], [0n, 0n])
+  assert.deepEqual(await client(true).domain(), { domain: {}, received: 56n })
+  await assert.rejects(client(false).domain(), /^Error: Settlement has no domain 3$/)
 })
 
 test("a wait ends with its time, or with the Momentum that it is for", async () => {

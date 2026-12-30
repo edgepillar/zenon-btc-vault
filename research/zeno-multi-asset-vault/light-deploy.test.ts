@@ -92,8 +92,9 @@ const STORAGE = 1_000
 const SOON = 600
 
 // A deployment on a node, a Settlement and a gateway that a seed draws, with the client's own code between them. Settlement takes the
-// chunks in any order and only counts them. It pauses, blocks land late, answers get lost, the module or the purchase may fail, and the
-// program is killed and started again. Time passes only while the program waits.
+// chunks in any order and only counts them. It pauses, blocks land late, answers get lost, the module or the purchase may fail, the
+// gateway may show a wrong receipt before Settlement holds the batch, the executor stands still for a while, and the program is killed
+// and started again. Time passes only while the program waits.
 async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, pauses, fails] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.02 : 0, chance(0.5) ? 0.05 : 0, chance(0.3) ? 0.3 : 0]
@@ -104,7 +105,7 @@ async function world(t: TestContext, seed: number) {
   interface Input { sent: string; kind: "deploy" | "buy"; bytes: number; failed: boolean }
   const blocks: Block[] = []
   const inputs: Input[] = []
-  let [now, spent, until, executed, shown, run, wrong] = [100, 0, 0, 0, 0, 0, ""]
+  let [now, spent, until, down, executed, shown, run, wrong] = [100, 0, 0, 0, 0, 0, 0, ""]
   let record: { start: number; count: number; held: Set<number> } | undefined
   const live = () => record !== undefined && now < record.start + forgets
   const id = (index: number) => contractId(ADDRESS, BigInt(index), chainId("example")).toString()
@@ -137,7 +138,9 @@ async function world(t: TestContext, seed: number) {
     if (now > until && now < SOON && chance(pauses)) until = now + 1 + below(chance(0.5) ? 3 : 40)
     const next = blocks.find(({ received }) => received === undefined)
     if (next !== undefined && now > next.lands) next.received = take(next)
-    if (chance(0.5)) executed = inputs.length
+    // The domain's executor may be down for longer than the client waits for a receipt.
+    if (now < SOON && chance(0.005)) down = now + 100
+    if (now >= down && chance(0.5)) executed = inputs.length
     if (chance(0.3)) shown = executed
   }
   let die = (_: string) => {}
@@ -166,14 +169,19 @@ async function world(t: TestContext, seed: number) {
       hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? {} : undefined,
       data: Buffer.from(received ? "0000000000000001" : "00", "hex"),
     }
+    // Only the receive's own answer says whether a Momentum holds it.
+    const paired = (each: Block) => {
+      const receive = receives(each)
+      return { ...each, pairedAccountBlock: receive && { hash: receive.hash } }
+    }
     const ledger = {
-      getAccountBlocksByPage: async () => await answer(() => ({
-        list: blocks.filter(({ lands }) => lands <= now).reverse().map((each) => ({ ...each, pairedAccountBlock: receives(each) })),
+      getAccountBlocksByPage: async (_address: object, page = 0, size = 1_000) => await answer(() => ({
+        list: blocks.filter(({ lands }) => lands <= now).reverse().slice(page * size, page * size + size).map(paired),
       })),
       getAccountBlockByHash: async (hash: { toString(): string }) => await answer(() => {
         const each = blocks.find((other) => hash.toString().endsWith(other.hash))
         if (each === undefined) return null
-        return hash.toString().startsWith("receive") ? receives(each) : { ...each, pairedAccountBlock: receives(each) }
+        return hash.toString().startsWith("receive") ? receives(each) : paired(each)
       }),
     }
     const api = {
@@ -191,6 +199,9 @@ async function world(t: TestContext, seed: number) {
       finish,
       publish: async (made: ReturnType<typeof block>) => {
         await finish()
+        // By now Settlement has every block before, so the program can know which chunks it holds.
+        const { method, index = 0 } = made.call
+        if (method === "chunk" && live() && record?.held.has(index)) wrong = `it sends chunk ${index} again at ${now}`
         const hash = String(blocks.length + 1).padStart(64, "0")
         await answer(() => blocks.push({ ...made, hash, height: blocks.length + 1, lands: now + 1 + below(3) }))
         await finish()
@@ -214,14 +225,14 @@ async function world(t: TestContext, seed: number) {
       source: async () => ({ gateway: {
         getReceipt: async (hash: string) => await answer(() => {
           const index = inputs.findIndex(({ sent }) => sent === hash)
-          if (index < 0 || index >= shown) return { unverified: { tag: "pending" } }
-          const { failed: fell } = inputs[index] as Input
+          if (index < 0 || index >= shown && chance(0.8)) return { unverified: { tag: "pending" } }
+          const [held, { failed: fell }] = [index < shown, inputs[index] as Input]
           return { unverified: {
-            tag: "settled", globalInputIndex: BigInt(index),
-            receipt: { status: fell ? "OUT_OF_GAS" : "SUCCESS", contractId: id(index), gasUsed: 1n },
+            tag: "settled", globalInputIndex: BigInt(index), held,
+            receipt: { status: fell === held ? "OUT_OF_GAS" : "SUCCESS", contractId: id(held ? index : index + 1), gasUsed: 1n },
           } }
         }),
-        verifyReceipt: async () => true,
+        verifyReceipt: async (_hash: string, { held }: { held: boolean }) => held,
       } }),
     }) as unknown as VaultClient
     const order = {
@@ -235,6 +246,7 @@ async function world(t: TestContext, seed: number) {
     const killed = new Promise<string>((resolve) => { die = (why) => { run += 1; resolve(why) } })
     const last = await Promise.race([start().catch((error: unknown) => String(error)), killed])
     assert.equal(wrong, "", `world ${seed}: ${wrong}`)
+    assert.doesNotMatch(last ?? "", /receipt/, `world ${seed}: it gives up on a receipt`)
     const deployed = inputs.findIndex((input) => input.kind === "deploy" && !input.failed)
     if (deployed >= 0 && last === id(deployed)) break
     assert.ok(now < 2 * SOON, `world ${seed}: at ${now} still ${last}, and the last pause ended at ${until}`)
@@ -249,7 +261,7 @@ test("in random domains it deploys once and buys once, and no pause keeps it up 
   let runs = 0
   for (const seed of seeds(30)) {
     runs += (await world(t, seed)).runs
-    t.mock.restoreAll()
+    t.mock.reset()
   }
   assert.ok(runs > 60, `${runs}`)
 })
