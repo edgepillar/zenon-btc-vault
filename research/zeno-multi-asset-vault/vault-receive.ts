@@ -7,7 +7,7 @@
 //
 //   tsx vault-receive.ts deposit.json
 import { readFile } from "node:fs/promises"
-import { AccountBlockTemplate, QSR_ZTS, Zenon, ZNN_ZTS, type Hash } from "znn-typescript-sdk"
+import { AccountBlockTemplate, QSR_ZTS, Zenon, ZNN_ZTS, type Address, type Hash } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher } from "./spv-account.js"
 import {
   checkKey, ConfigError, frontier, isInteger, isText, loadKey, settle, waiting, type KeyConfig, type ZenonConfig,
@@ -50,6 +50,30 @@ export function worth({ amount, tokenStandard }: Pick<Payment, "amount" | "token
   return BigInt(amount.toString()) >= LEAST ? NAMES.get(tokenStandard.toString()) : undefined
 }
 
+// Takes every payment that is worth a block, and says each and what the account holds then. `publish` gives the block to the
+// network and returns its hash.
+export async function receiveAll(
+  ledger: Pick<Zenon["ledger"], "getUnreceivedBlocksByAddress" | "getAccountInfoByAddress">, address: Address,
+  publish: (block: AccountBlockTemplate) => Promise<Hash>, say: (line: string, what: object) => void,
+): Promise<void> {
+  let left = 0
+  for (const payment of await waiting(async (index) => await ledger.getUnreceivedBlocksByAddress(address, index), PAGES)) {
+    const token = worth(payment)
+    if (token === undefined) {
+      left += 1
+      continue
+    }
+    const received = await publish(AccountBlockTemplate.receive(payment.hash))
+    say("RECEIVED", {
+      token, amount: payment.amount.toString(), from: payment.address.toString(), sendHash: payment.hash.toString(),
+      receiveHash: received.toString(),
+    })
+  }
+  const info = await ledger.getAccountInfoByAddress(address)
+  const held = [...NAMES].map(([standard, name]) => [name, (info?.balanceInfoMap[standard]?.balance ?? 0n).toString()])
+  say("HOLDS", { address: address.toString(), ...Object.fromEntries(held), left })
+}
+
 async function main(configPath: string): Promise<void> {
   const { zenon: { node, chainId }, key: named } = parseReceiveConfig(await readFile(configPath, "utf8"))
   const key = await loadKey(named)
@@ -60,23 +84,8 @@ async function main(configPath: string): Promise<void> {
   // A node that lags does not know every payment yet.
   await frontier(zenon)
   const publisher = new AccountPublisher(accountNode(zenon, key), key, settle)
-  let left = 0
-  const page = async (index: number) => await zenon.ledger.getUnreceivedBlocksByAddress(key.address, index)
-  for (const payment of await waiting(page, PAGES)) {
-    const token = worth(payment)
-    if (token === undefined) {
-      left += 1
-      continue
-    }
-    const received = await publisher.publish(AccountBlockTemplate.receive(payment.hash))
-    console.log("VAULT_RECEIVED", JSON.stringify({
-      token, amount: payment.amount.toString(), from: payment.address.toString(), sendHash: payment.hash.toString(),
-      receiveHash: received.toString(),
-    }))
-  }
-  const info = await zenon.ledger.getAccountInfoByAddress(key.address)
-  const held = [...NAMES].map(([standard, name]) => [name, (info?.balanceInfoMap[standard]?.balance ?? 0n).toString()])
-  console.log("VAULT_HOLDS", JSON.stringify({ address: named.address, ...Object.fromEntries(held), left }))
+  await receiveAll(zenon.ledger, key.address, async (block) => await publisher.publish(block), (line, what) =>
+    console.log(`VAULT_${line}`, JSON.stringify(what)))
 }
 
 runProgram(import.meta.url, "VAULT_RECEIVE", main)

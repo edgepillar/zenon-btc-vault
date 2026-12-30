@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { Hash, QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
 import { ConfigError, waiting } from "./spv-client.js"
-import { parseReceiveConfig, worth, type Payment } from "./vault-receive.js"
+import { parseReceiveConfig, receiveAll, worth, type Payment } from "./vault-receive.js"
 
 const payment = (tokenStandard: Payment["tokenStandard"], amount: bigint): Payment =>
   ({ hash: Hash.parse("ab".repeat(32)), address: "z1from", amount, tokenStandard })
@@ -27,6 +27,32 @@ test("takes ZNN and QSR, and leaves dust and other tokens", () => {
   assert.equal(worth(payment(QSR_ZTS, 5_000_000_000n)), "QSR")
   assert.equal(worth(payment(ZNN_ZTS, 999_999n)), undefined)
   assert.equal(worth(payment("zts1other", 5_000_000_000n)), undefined)
+})
+
+test("receives what is worth a block, once each, and says what it has left and what the account holds", async () => {
+  const from = (id: string, tokenStandard: Payment["tokenStandard"], amount: bigint) =>
+    ({ ...payment(tokenStandard, amount), hash: Hash.parse(id.repeat(32)) })
+  const run = async (list: Payment[], known: boolean) => {
+    const [received, lines]: [string[], [string, object][]] = [[], []]
+    const ledger = {
+      getUnreceivedBlocksByAddress: async () => ({ list, count: list.length, more: false }),
+      getAccountInfoByAddress: async () => known ? { balanceInfoMap: { [ZNN_ZTS.toString()]: { balance: 7n } } } : null,
+    } as unknown as Parameters<typeof receiveAll>[0]
+    await receiveAll(ledger, "z1me" as unknown as Parameters<typeof receiveAll>[1], async (block) => {
+      received.push(block.fromBlockHash.toString().slice(0, 2))
+      return Hash.parse("ee".repeat(32))
+    }, (line, what) => lines.push([line, what]))
+    return [received, lines]
+  }
+  const [znn, qsr] = [from("0a", ZNN_ZTS, 1_000_000n), from("0b", QSR_ZTS, 5_000_000n)]
+  const said = (token: string, amount: string, id: string) => ["RECEIVED", {
+    token, amount, from: "z1from", sendHash: id.repeat(32), receiveHash: "ee".repeat(32),
+  }]
+  assert.deepEqual(await run([from("0c", ZNN_ZTS, 5n), znn, from("0d", "zts1other", 5_000_000n), qsr], true), [["0a", "0b"], [
+    said("ZNN", "1000000", "0a"), said("QSR", "5000000", "0b"), ["HOLDS", { address: "z1me", ZNN: "7", QSR: "0", left: 2 }],
+  ]])
+  // An account that has never had a block is none that the node knows.
+  assert.deepEqual(await run([], false), [[], [["HOLDS", { address: "z1me", ZNN: "0", QSR: "0", left: 0 }]]])
 })
 
 test("reads every page of what waits, as the node counts it", async () => {
