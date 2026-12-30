@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `43b9ae2`, passed on 30 December 2026 in 99 minutes once the
+The latest run, at `a8a8240`, passed on 30 December 2026 in 103 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -36,12 +36,12 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 36 seconds of proof of work, and by then
+   contract with a call that took 10 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
    [`light-status.ts`](light-status.ts) looked from outside and found nothing
-   wrong.
+   wrong. It also said that a batch pays out 1,000 ZNN at most, and no QSR yet.
 2. [`light-deposit.ts`](light-deposit.ts) said what to pay for a deposit of 7
    ZNN, and the depositor's wallet paid 0.0125 BTC in block 103. As soon as the
    node had taken the relayer's call with that block, the connection broke
@@ -57,19 +57,21 @@ that can break the connection.
    the first that the CSV delay of six blocks allows.
 4. The relayer lost its Zenon node and told its operator so. Then the flow
    killed it, and the node came back. Core mined a heavier branch that confirmed
-   the same refund in block 110 and led at block 121, and Settlement's
-   administrator paused the domain. The relayer started again and told its
-   operator that the node was back, which only it could know from what the
-   killed one had written down. It told of the pause too, and kept its answer
-   back for three rounds. `light-status.ts` named the pause, the branch and the
-   13 blocks that the client lacked, and ended with an error. Once the pause was
-   over, the relayer sent the answer in two pieces. Then the administrator
-   announced another runtime for the domain. The relayer told its operator from
-   which Momentum on that can come, and `light-status.ts` named it.
-5. The refund's old proof failed (code 1), and the new one did too (code 7)
-   until the branch had led for the contract's delay. Then
-   [`light-refund.ts`](light-refund.ts) got the 7 ZNN back with 742,513 gas. By
-   then the administrator had paused what Settlement pays out.
+   the same refund in block 110, under a coinbase of 12,000 bytes, and led at
+   block 121, and Settlement's administrator paused the domain. The relayer
+   started again and told its operator that the node was back, which only it
+   could know from what the killed one had written down. It told of the pause
+   too, and kept its answer back for three rounds. `light-status.ts` named the
+   pause, the branch and the 13 blocks that the client lacked, and ended with an
+   error. Once the pause was over, the relayer sent the answer in two pieces.
+   Then the administrator announced another runtime for the domain. The relayer
+   told its operator from which Momentum on that can come, and `light-status.ts`
+   named it.
+5. The refund's old proof failed (code 1), and the new one did too, since the
+   vault did not have that coinbase (code 14). Once the branch had led for the
+   contract's delay, [`light-refund.ts`](light-refund.ts) sent the coinbase in
+   two pieces, with 1,175,707 and 834,393 gas, and got the 7 ZNN back with
+   716,300. By then the administrator had paused what Settlement pays out.
    [`vault-withdraw.ts`](vault-withdraw.ts) said until when, `light-status.ts`
    named it, and the program for a deposit handed nothing over. The flow stopped
    the domain's executor and lifted the pause. So nobody but the depositor was
@@ -82,19 +84,25 @@ that can break the connection.
    The depositor's program asked for no bitcoin before the announced change.
    Told its hash, it did. The change went into force, the relayer told its
    operator so, and all that follows ran on the new runtime.
-6. The depositor paid for two more deposits, in blocks 122 and 124. When the
-   program had just sent its call for the first of them, the domain's executor
-   and its gateway stopped, and the flow killed the program. Settlement took the
-   call all the same. The relayer told its operator that the gateway's port
-   refused connections. The gateway came back before the executor, and showed a
-   state without the call. The program, started again, said that the account's
-   last call was missing there, and so did the one for the other deposit. Once
-   the executor was back, one found its deposit registered. The other registered
-   its own, and the connection broke once more, right after the node had taken
-   that call. The program found it at the node 20 seconds later, waited for its
-   receipt and took the authorization. The account made three calls for both
-   deposits and the authorization, and none of them twice.
-7. [`light-release.ts`](light-release.ts) watched the other deposit without a
+6. The depositor paid for another deposit of 7 ZNN in block 122. The next one
+   was to be in QSR, and the program refused it: Settlement takes no QSR on a
+   domain until its administrator has set how much of it a batch may pay out.
+   The administrator announced that bound, set it with the same call after the
+   devnet's delay of six Momentums, and sent the depositor 60 QSR, which
+   `vault-receive.ts` took. Then the depositor paid for a deposit of 50 QSR in
+   block 124, with a fee of 10 QSR. When the program had just sent its call for
+   the deposit in ZNN, the domain's executor and its gateway stopped, and the
+   flow killed the program. Settlement took the call all the same. The relayer
+   told its operator that the gateway's port refused connections. The gateway
+   came back before the executor, and showed a state without the call. The
+   program, started again, said that the account's last call was missing there,
+   and so did the one for the other deposit. Once the executor was back, one
+   found its deposit registered. The other registered the QSR, and the
+   connection broke once more, right after the node had taken that call. The
+   program found it at the node 20 seconds later, waited for its receipt and
+   took the authorization. The account made three calls for both deposits and
+   the authorization, and none of them twice.
+7. [`light-release.ts`](light-release.ts) watched the deposit in QSR without a
    key of its own. It waited until Settlement had finalized the deposit and the
    authorization, and then let the payout out. Both wallets signed it, each of
    them twice. It pays no fee itself, so a second transaction paid 1,385 sats
@@ -118,15 +126,15 @@ Four of the programs first got a clock that ran eleven minutes ahead:
 To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
-The relayer has the receipts of 77 calls, all of them successful, with
-51,418,646 gas and 1,082,058 for the dearest, of the 2 million that the flow
+The relayer has the receipts of 78 calls, all of them successful, with
+51,771,956 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 83 signs of life to a monitor.
+own executor. It gave 86 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52624780102/job/162848008747)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52744001930/job/163244044860)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -175,16 +183,19 @@ the devnet is up:
 | [`c7b45ea`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52501620077/job/162424705173) | 29 | 98 | Two accounts begin without fused QSR and do proof of work |
 | [`eb637f3`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52581913264/job/162700743786) | 29 | 97 | The depositor's program goes by the newer of two states as well |
 | [`43b9ae2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52624780102/job/162848008747) | 30 | 99 | A read of a gateway that lags is tried for 18 seconds, where it had been 48. The [run before it](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52604967669/job/162780224561) at `98e142d` passed too, but the release's program failed 13 rounds, since a finalized batch needs the longer time |
+| [`f6b89b6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52725213598/job/163180697108) | 30 | 99 | The deposit that is paid out is in QSR, which Settlement takes only once its administrator has set a bound. Three runs before it passed with nothing new in the flow: at [`6267e7f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52660672049), [`f845170`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52678814032) and [`5e0389e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52703639166/job/163108779088) |
+| [`7ab8a6f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52735591561/job/163215778916) | 30 | 102 | The refund's block has a long coinbase, and the depositor's program sends it in two pieces. Until then the flow also saw a refund fail that came too early (code 7) |
+| [`a8a8240`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52744001930/job/163244044860) | 30 | 103 | `light-status.ts` shows how much of each coin a batch may pay out |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
 took 457,236, exactly what the contract's tests measure for it.
 
-Nine attempts failed. The first stopped at the flow's type check. In the second
-the flow decided for the relayer itself and sent an input every few Momentums,
-while the devnet settled about a batch a minute. Its backlog grew, and a
-register waited longer for its batch than the flow allowed. The relayer now
-sends an input only when the client's clock would stand, and the flow waits
+Eleven attempts failed. The first stopped at the flow's type check. In the
+second the flow decided for the relayer itself and sent an input every few
+Momentums, while the devnet settled about a batch a minute. Its backlog grew,
+and a register waited longer for its batch than the flow allowed. The relayer
+now sends an input only when the client's clock would stand, and the flow waits
 longer for a batch. Two failed before the run at `dc0c3dd`. In one the
 depositor's programs did their work, but the flow then followed the refund's
 receipt with a tool that has to see it from the start. In the other the devnet's
@@ -198,8 +209,14 @@ of the next one, and could not sign that.
 [`light_wallet.py`](../../vault_evidence/light_wallet.py) now locks such outputs
 in the wallet. The ninth, before the run at `b5595e1`, broke the connection
 [too early](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52134146901),
-at the question before a call. So the program registered the deposit after
-that, as it should, and the flow had expected no second try.
+at the question before a call. So the program registered the deposit after that,
+as it should, and the flow had expected no second try. The tenth, at `5e0389e`,
+[ended](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52702005885)
+after seven minutes: a connection of GitHub's machine held a port that the
+devnet needs. Each job now reserves these ports at its start. In the eleventh,
+at `b582e30`, the flow
+[asked](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52710966917)
+for the QSR before a Momentum held the payment.
 
 ### On the public Signet
 

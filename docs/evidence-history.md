@@ -944,6 +944,17 @@ that, and in the second a finalized batch has its longer wait back.
 [2026-12-30 light vault one retry manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-one-retry.json) ·
 [2026-12-30 light vault one retry checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-one-retry)
 
+A ninety-sixth added the logs of eight devnet runs of the vault on a light
+client. Three passed with nothing new in the flow, at `6267e7f`, `f845170` and
+`5e0389e`. At `f6b89b6` the deposit that is paid out was in QSR for the first
+time, at `7ab8a6f` the refund's block had a coinbase of 12,000 bytes, which the
+depositor's program sent in two pieces, and at `a8a8240` `light-status.ts` also
+showed how large a deposit may be. Two failed: at `5e0389e` a port of the devnet
+was taken, and at `b582e30` the flow asked for a payment before a Momentum held
+it.
+[2026-12-30 light vault qsr long coinbase manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-qsr-long-coinbase.json) ·
+[2026-12-30 light vault qsr long coinbase checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-qsr-long-coinbase)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

@@ -82,9 +82,10 @@ depositor needs more quota: the deposit comes back even when none is left.
      `the_root_is_regtests_genesis_block`.
 2. **A deposit needs its output.** Bitcoin must have settled an output that
    commits to the caller, the asset, the amount and the recipient. Each output
-   takes one deposit.
-   - Code: `register`, `settled`, `check_funding`.
-   - Tests: `a_deposit_needs_a_settled_funding_output_with_its_terms`.
+   takes one deposit, and nothing of one counts for another.
+   - Code: `register`, `settled`, `check_funding`, `key`.
+   - Tests: `a_deposit_needs_a_settled_funding_output_with_its_terms`,
+     `two_deposits_in_both_coins_are_apart`.
 3. **A vault authorizes once.** Only its depositor gets the authorization, under
    the terms of the deposit and before a refund.
    - Code: `authorize`, `load`.
@@ -118,7 +119,10 @@ depositor needs more quota: the deposit comes back even when none is left.
    - Code: `coinbase`, `start`, `read`, `witness_under`, `same_tree`.
    - Tests: `pieces_go_on_where_the_last_one_ended`,
      `every_cut_reads_the_same_coinbase`, `only_a_whole_coinbase_counts`,
-     `a_witness_is_proven_under_the_coinbase_of_its_block`.
+     `a_witness_is_proven_under_the_coinbase_of_its_block`,
+     `every_transaction_of_a_block_is_proven_and_no_other`,
+     `a_branch_deeper_than_the_coinbases_is_refused`,
+     `a_transaction_of_sixty_four_bytes_is_refused_in_either_form`.
 8. **A used-up storage quota keeps neither the public chain out nor a deposit
    in.** While there is room, no `relay`, `tick`, `authorize`, `coinbase` or
    `refund` takes more quota than it gives back. The vault takes no deposit
@@ -351,9 +355,11 @@ node --import tsx flows/vault-key.ts "$HOME/owner.key.json" < "$HOME/owner.passw
 Keep a copy of both files elsewhere, since the deposit comes back to this
 account. What somebody sends to an account counts only once the account has
 received it. [`vault-receive.ts`](../vault-receive.ts) takes the ZNN and QSR
-that wait for it, and leaves payments below a hundredth of a coin alone. It
-works with the configuration of each program that has a key. Run it while no
-other program of the same account sends something.
+that wait for it, and leaves payments below a hundredth of a coin alone. A
+payment waits there once a Momentum holds it, some ten seconds or more after it
+was sent. If the program took nothing, run it again. It works with the
+configuration of each program that has a key. Run it while no other program of
+the same account sends something.
 
 The programs start from `/opt/spv-relayer`, each with a configuration of its
 own, in which every path is absolute. The next sections show them all:
@@ -639,8 +645,9 @@ owner's account holds it with the fee. With the payment's `txid` in the
 configuration it waits until the client has settled the payment's block, and
 then registers the deposit. `rules` is the file that the build writes beside the
 module, with the module's hash. The program ends if that is not `codeHash`.
-`amount` is the deposit in the asset's smallest unit, which comes back in full,
-and `sats` the bitcoin. The program attaches the module's fee to the deposit.
+`asset` is `ZNN` or `QSR`, `amount` the deposit in its smallest unit, which comes
+back in full, and `sats` the bitcoin. The program attaches the module's fee to
+the deposit.
 
 The bitcoin can be paid out to a Taproot address only, one that starts with
 `bc1p`. `recipient` is that address as the `witness_program` that
