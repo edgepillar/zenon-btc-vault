@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
-import { test } from "node:test"
-import { Hash } from "znn-typescript-sdk"
-import { deploy, parseDeployConfig, poor, type DeployIO, type LightDeployConfig } from "./light-deploy.js"
-import { ConfigError } from "./spv-client.js"
+import { test, type TestContext } from "node:test"
+import { chainId, contractId } from "zeno-client"
+import { Hash, KeyStore, SETTLEMENT_ADDRESS } from "znn-typescript-sdk"
+import { MNEMONIC } from "../src/devnet.js"
+import { deploy, deploying, parseDeployConfig, poor, type DeployIO, type LightDeployConfig } from "./light-deploy.js"
+import { draws, seeds } from "./random-draws.js"
+import { ConfigError, VaultClient } from "./spv-client.js"
 
 test("takes the configuration that the contract's page shows, before and after there is a contract", async () => {
   // check-relayer.sh copies the page here.
@@ -81,4 +84,171 @@ test("sends nothing if it is only asked for the costs or the account holds too l
   assert.equal(await run(50, undefined, true), undefined)
   await assert.rejects(run(50), /holds 149 of the 150 units of ZNN/)
   assert.deepEqual(world.sent, [])
+})
+
+const ADDRESS = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12).address
+const STORAGE = 1_000
+// Pauses come only in the first Momentums, and so many after them the deployment has to be done.
+const SOON = 600
+
+// A deployment on a node, a Settlement and a gateway that a seed draws, with the client's own code between them. Settlement takes the
+// chunks in any order and only counts them. It pauses, blocks land late, answers get lost, the module or the purchase may fail, and the
+// program is killed and started again. Time passes only while the program waits.
+async function world(t: TestContext, seed: number) {
+  const { chance, below } = draws(seed)
+  const [lost, kills, pauses, fails] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.02 : 0, chance(0.5) ? 0.05 : 0, chance(0.3) ? 0.3 : 0]
+  // Settlement forgets a payload in chunks after 2,880 Momentums.
+  const forgets = chance(0.3) ? 80 : 2_880
+  interface Call { method: string; hash?: string; index?: number; count?: number; bytes?: number }
+  interface Block { hash: string; height: number; toAddress: object; data: Buffer; call: Call; lands: number; received?: boolean }
+  interface Input { sent: string; kind: "deploy" | "buy"; bytes: number; failed: boolean }
+  const blocks: Block[] = []
+  const inputs: Input[] = []
+  let [now, spent, until, executed, shown, run, wrong] = [100, 0, 0, 0, 0, 0, ""]
+  let record: { start: number; count: number; held: Set<number> } | undefined
+  const live = () => record !== undefined && now < record.start + forgets
+  const id = (index: number) => contractId(ADDRESS, BigInt(index), chainId("example")).toString()
+  const failed = (input: Input) => inputs.indexOf(input) < executed && input.failed
+  // Whether Settlement takes the call.
+  const take = ({ hash, call: { method, index = 0, count = 0, bytes = 0 } }: Block): boolean => {
+    if (now < until) return false
+    if (method === "start") {
+      if (live()) return false
+      record = { start: now, count, held: new Set() }
+    } else if (method === "buy") {
+      if (inputs.some((input) => input.kind === "buy" && !failed(input))) wrong = `it buys twice at ${now}`
+      inputs.push({ sent: hash, kind: "buy", bytes, failed: chance(fails) })
+    } else {
+      if (record === undefined || !live()) return false
+      if (method === "chunk") {
+        if (record.held.has(index)) return false
+        record.held.add(index)
+      } else {
+        if (record.held.size < record.count) return false
+        record = undefined
+        if (inputs.some((input) => input.kind === "deploy" && !failed(input))) wrong = `it deploys twice at ${now}`
+        inputs.push({ sent: hash, kind: "deploy", bytes: 0, failed: chance(fails) })
+      }
+    }
+    return true
+  }
+  const pass = () => {
+    now += 1
+    if (now > until && now < SOON && chance(pauses)) until = now + 1 + below(chance(0.5) ? 3 : 40)
+    const next = blocks.find(({ received }) => received === undefined)
+    if (next !== undefined && now > next.lands) next.received = take(next)
+    if (chance(0.5)) executed = inputs.length
+    if (chance(0.3)) shown = executed
+  }
+  let die = (_: string) => {}
+  // What the program asks takes no time, but the answer may be lost, and nothing comes back once the program is killed.
+  const answers = (mine: number) => async <T>(value: () => T): Promise<T> => {
+    if (chance(kills)) die("killed")
+    if (mine !== run) return await new Promise(() => {})
+    const found = value()
+    if (chance(lost)) throw new Error("Connection closed before the node replied")
+    return found
+  }
+  t.mock.method(Date, "now", () => 10_000 * now + spent)
+  t.mock.method(globalThis, "setTimeout", (done: () => void, ms = 0) => {
+    const mine = run
+    for (spent += ms; spent >= 10_000; spent -= 10_000) pass()
+    if (now > 2 * SOON) die("waiting")
+    setImmediate(() => { if (mine === run) done() })
+  })
+  const start = async () => {
+    const answer = answers(run)
+    const wait = async (value: () => boolean) => {
+      while (!await answer(value)) await new Promise<void>((resolve) => setTimeout(resolve, 2_000))
+    }
+    const block = (call: Call) => ({ toAddress: SETTLEMENT_ADDRESS, call, data: Buffer.from(JSON.stringify(call)) })
+    const receives = ({ hash, received, lands }: Block) => received === undefined ? undefined : {
+      hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? {} : undefined,
+      data: Buffer.from(received ? "0000000000000001" : "00", "hex"),
+    }
+    const ledger = {
+      getAccountBlocksByPage: async () => await answer(() => ({
+        list: blocks.filter(({ lands }) => lands <= now).reverse().map((each) => ({ ...each, pairedAccountBlock: receives(each) })),
+      })),
+      getAccountBlockByHash: async (hash: { toString(): string }) => await answer(() => {
+        const each = blocks.find((other) => hash.toString().endsWith(other.hash))
+        if (each === undefined) return null
+        return hash.toString().startsWith("receive") ? receives(each) : { ...each, pairedAccountBlock: receives(each) }
+      }),
+    }
+    const api = {
+      getPeripheryConfig: async () => await answer(() => ({ znnPerByteOfPayload: 1n, znnPerByteOfState: 1n })),
+      getChunkedInputRecord: async () => await answer(() =>
+        record === undefined ? null : { receivedCount: record.held.size, isExpired: !live() }),
+      chunkedInputStart: (_d: number, _c: object, _l: bigint, hash: Hash, _s: bigint, count: number) =>
+        block({ method: "start", hash: hash.toString(), count }),
+      chunkedInputChunk: (_d: number, hash: Hash, index: number) => block({ method: "chunk", hash: hash.toString(), index }),
+      chunkedInputFinalize: (_d: number, hash: Hash) => block({ method: "finalize", hash: hash.toString() }),
+      buyStorage: (_d: number, _c: Hash, bytes: bigint) => block({ method: "buy", bytes: Number(bytes) }),
+    }
+    const finish = async () => { await wait(() => (blocks.at(-1)?.lands ?? 0) <= now) }
+    const publisher = {
+      finish,
+      publish: async (made: ReturnType<typeof block>) => {
+        await finish()
+        const hash = String(blocks.length + 1).padStart(64, "0")
+        await answer(() => blocks.push({ ...made, hash, height: blocks.length + 1, lands: now + 1 + below(3) }))
+        await finish()
+        return Hash.parse(hash)
+      },
+    }
+    const held = (contract: string, batch: number) => inputs.slice(0, batch).reduce((sum, { kind, bytes, failed: fell }) =>
+      sum + (kind === "buy" && !fell && contract !== "" ? bytes : 0), 0)
+    const client = (contract: string) => Object.assign(Object.create(VaultClient.prototype) as object, {
+      options: { contract, zenon: { domainId: 1 } }, beside: false, zenon: { ledger, embedded: { settlement: api } },
+      signer: { key: { address: ADDRESS }, plasmaLimit: 1n, publisher }, contractId: Hash.parse("00".repeat(32)),
+      momentum: async () => await answer(() => BigInt(now)),
+      domain: async () => await answer(() => ({ received: BigInt(inputs.length) })),
+      balance: async () => await answer(() => 10n ** 9n), close: () => {},
+      chain: async () => await answer(() => chainId("example").toString()),
+      module: async () => await answer(() => ({ codeHash: "code", immutable: true })),
+      snapshot: async () => await answer(() => {
+        const batch = shown
+        return { inputs: async () => BigInt(batch), quota: async () => ({ purchased: held(contract, batch), used: 0 }) }
+      }),
+      source: async () => ({ gateway: {
+        getReceipt: async (hash: string) => await answer(() => {
+          const index = inputs.findIndex(({ sent }) => sent === hash)
+          if (index < 0 || index >= shown) return { unverified: { tag: "pending" } }
+          const { failed: fell } = inputs[index] as Input
+          return { unverified: {
+            tag: "settled", globalInputIndex: BigInt(index),
+            receipt: { status: fell ? "OUT_OF_GAS" : "SUCCESS", contractId: id(index), gasUsed: 1n },
+          } }
+        }),
+        verifyReceipt: async () => true,
+      } }),
+    }) as unknown as VaultClient
+    const order = {
+      domainId: 1, network: "example", address: ADDRESS, payload: new Uint8Array(50_000).fill(7), codeHash: "code",
+      prices: { znnPerByteOfPayload: 1n, znnPerByteOfState: 1n },
+    }
+    return await deploy(deploying(client("dd".repeat(32)), async (contract) => client(contract), order, () => {}), STORAGE)
+  }
+  for (;;) {
+    run += 1
+    const killed = new Promise<string>((resolve) => { die = (why) => { run += 1; resolve(why) } })
+    const last = await Promise.race([start().catch((error: unknown) => String(error)), killed])
+    assert.equal(wrong, "", `world ${seed}: ${wrong}`)
+    if (last === id(inputs.findIndex((input) => input.kind === "deploy" && !input.failed))) break
+    assert.ok(now < 2 * SOON, `world ${seed}: at ${now} still ${last}, and the last pause ended at ${until}`)
+    pass()
+  }
+  const bought = inputs.filter(({ kind, failed: fell }) => kind === "buy" && !fell).reduce((sum, { bytes }) => sum + bytes, 0)
+  assert.equal(bought, STORAGE, `world ${seed}`)
+  return { runs: run, blocks: blocks.length }
+}
+
+test("in random domains it deploys once and buys once, and no pause keeps it up for long", async (t) => {
+  let runs = 0
+  for (const seed of seeds(100)) {
+    runs += (await world(t, seed)).runs
+    t.mock.restoreAll()
+  }
+  assert.ok(runs > 200, `${runs}`)
 })

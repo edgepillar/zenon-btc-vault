@@ -16,7 +16,7 @@
 //   tsx light-deploy.ts [--costs] deploy.json
 import { readFile } from "node:fs/promises"
 import { chainId, contractId, parseInterface, prepareDeploy, sha3, WASM_DEPLOYER } from "zeno-client"
-import { EMPTY_ADDRESS, Hash, settlement, ZNN_ZTS } from "znn-typescript-sdk"
+import { EMPTY_ADDRESS, Hash, settlement, ZNN_ZTS, type Address } from "znn-typescript-sdk"
 import { HEAD_KEY, OwnCalls, checkModule } from "./light-owner.js"
 import {
   checkCommon, ConfigError, isInteger, isText, loadKey, message, retried, TimedOut, VaultClient, type KeyConfig, type ZenonConfig,
@@ -110,27 +110,22 @@ const shown = (value: object) => JSON.stringify(value, (_, each: unknown) => typ
 const say = (what: string, value: object) => console.log(`LIGHT_DEPLOY_${what}`, shown(value))
 const WAIT_MS = 10_000
 
-async function main(configPath: string, only: boolean): Promise<void> {
-  const config = parseDeployConfig(await readFile(configPath, "utf8"))
-  const { zenon, vault, network, storage } = config
-  const wasm = await readFile(vault.module)
-  if (hex(sha3(wasm)) !== vault.codeHash) throw new ConfigError(`${vault.module} has the hash ${hex(sha3(wasm))}, not the agreed one`)
-  const iface = parseInterface(JSON.parse(await readFile(vault.interface, "utf8")))
-  const key = await loadKey(config.key)
-  const connect = async (contract: string) =>
-    await VaultClient.connect({ zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit) })
+// What a deployment hands over, and what Settlement asks for it.
+export interface Order {
+  domainId: number
+  network: string
+  address: Address
+  payload: Uint8Array
+  codeHash: string
+  prices: { znnPerByteOfPayload: bigint; znnPerByteOfState: bigint }
+}
 
-  let client = await connect(vault.contract ?? WASM_DEPLOYER.toString())
-  // A node that lags would show less ZNN than the account has, and no deployment of an earlier run.
-  await client.momentum()
-  if (await client.chain() !== chainId(network).toString()) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
-  const { interfaceEncodings } = (await client.source("latest")).contracts
-  const forGood = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: EMPTY_ADDRESS }
-  const payload = prepareDeploy(wasm, forGood, iface, { interfaceEncodings })
-  const api = client.zenon.embedded.settlement
-  const prices = await api.getPeripheryConfig()
-  if (prices === null) throw new Error("Settlement names no prices")
-  if (vault.contract !== undefined) await checkModule(client, network, vault.contract, vault.codeHash)
+// What the program does with its clients. `connect` opens one for a contract that is there only later. `say` takes its lines.
+export function deploying(
+  first: VaultClient, connect: (contract: string) => Promise<VaultClient>, order: Order, say: (what: string, value: object) => void,
+): DeployIO & { close(): void } {
+  let client = first
+  const { domainId, network, address, payload, codeHash, prices } = order
   // Says each reason to wait once.
   let told = ""
   const waits = (reason: string) => {
@@ -154,20 +149,7 @@ async function main(configPath: string, only: boolean): Promise<void> {
       }
     }
   }
-  const quota = async () => {
-    for (;;) {
-      const state = await retried(async () => await client.snapshot("latest", `0x${HEAD_KEY}`))
-      const lacking = await own.lacking(async () => await retried(async () => await state.inputs()))
-      if (lacking === undefined) {
-        const found = await retried(async () => await state.quota())
-        if (found === undefined) throw new ConfigError("The domain keeps no storage quotas")
-        return found.purchased
-      }
-      waits(lacking)
-      await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
-    }
-  }
-  const contract = await deploy({
+  return {
     earlier: async () => await client.handedOver(payload),
     deliver: async () => await client.deliver(payload),
     deployed: async (sent) => {
@@ -175,31 +157,70 @@ async function main(configPath: string, only: boolean): Promise<void> {
       if (result === undefined) return undefined
       const { receipt: { contractId: made, gasUsed }, globalInputIndex } = result
       // The ID follows from the account and the place of its input, so nobody else can have made another contract of it.
-      const expected = contractId(key.address, globalInputIndex, chainId(network)).toString()
+      const expected = contractId(address, globalInputIndex, chainId(network)).toString()
       if (made !== expected) throw new Error(`The receipt names the contract ${made}, not ${expected}`)
-      say("CONTRACT", { contract: made, codeHash: vault.codeHash, gasUsed: Number(gasUsed) })
+      say("CONTRACT", { contract: made, codeHash, gasUsed: Number(gasUsed) })
       client.close()
       client = await connect(made)
-      await retried(async () => await checkModule(client, network, made, vault.codeHash))
+      await retried(async () => await checkModule(client, network, made, codeHash))
       return made
     },
-    quota,
+    quota: async () => {
+      for (;;) {
+        const state = await retried(async () => await client.snapshot("latest", `0x${HEAD_KEY}`))
+        const lacking = await own.lacking(async () => await retried(async () => await state.inputs()))
+        if (lacking === undefined) {
+          const found = await retried(async () => await state.quota())
+          if (found === undefined) throw new ConfigError("The domain keeps no storage quotas")
+          return found.purchased
+        }
+        waits(lacking)
+        await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
+      }
+    },
     costs: async (deploys, bytes) => {
       const costs: Costs = {
         deploy: deploys ? settlement.planChunkedInput(payload, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0).fee : 0n,
         storage: BigInt(bytes) * prices.znnPerByteOfState,
         held: await client.balance(ZNN_ZTS),
       }
-      say("COSTS", { caller: key.address.toString(), payloadBytes: payload.length, storageBytes: bytes, ...costs })
+      say("COSTS", { caller: address.toString(), payloadBytes: payload.length, storageBytes: bytes, ...costs })
       return costs
     },
     buy: async (made, bytes, price) => {
-      const bought = await client.publish(api.buyStorage(zenon.domainId, Hash.parse(made), BigInt(bytes), price))
-      if (await landed("purchase", await client.accepted(bought)) === undefined) throw new Error("The storage is not bought")
+      const block = client.zenon.embedded.settlement.buyStorage(domainId, Hash.parse(made), BigInt(bytes), price)
+      const bought = await client.accepted(await client.publish(block))
+      if (await landed("purchase", bought) === undefined) throw new Error("The storage is not bought")
     },
-  }, storage, vault.contract, only)
-  if (!only) say("STORAGE", { contract, purchased: await quota() })
-  client.close()
+    close: () => client.close(),
+  }
+}
+
+async function main(configPath: string, only: boolean): Promise<void> {
+  const config = parseDeployConfig(await readFile(configPath, "utf8"))
+  const { zenon, vault, network, storage } = config
+  const wasm = await readFile(vault.module)
+  if (hex(sha3(wasm)) !== vault.codeHash) throw new ConfigError(`${vault.module} has the hash ${hex(sha3(wasm))}, not the agreed one`)
+  const iface = parseInterface(JSON.parse(await readFile(vault.interface, "utf8")))
+  const key = await loadKey(config.key)
+  const connect = async (contract: string) =>
+    await VaultClient.connect({ zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit) })
+
+  const client = await connect(vault.contract ?? WASM_DEPLOYER.toString())
+  // A node that lags would show less ZNN than the account has, and no deployment of an earlier run.
+  await client.momentum()
+  if (await client.chain() !== chainId(network).toString()) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
+  const { interfaceEncodings } = (await client.source("latest")).contracts
+  const forGood = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: EMPTY_ADDRESS }
+  const payload = prepareDeploy(wasm, forGood, iface, { interfaceEncodings })
+  const prices = await client.zenon.embedded.settlement.getPeripheryConfig()
+  if (prices === null) throw new Error("Settlement names no prices")
+  if (vault.contract !== undefined) await checkModule(client, network, vault.contract, vault.codeHash)
+  const order = { domainId: zenon.domainId, network, address: key.address, payload, codeHash: vault.codeHash, prices }
+  const io = deploying(client, connect, order, say)
+  const contract = await deploy(io, storage, vault.contract, only)
+  if (!only) say("STORAGE", { contract, purchased: await io.quota(contract ?? "") })
+  io.close()
 }
 
 const only = process.argv[2] === "--costs"
