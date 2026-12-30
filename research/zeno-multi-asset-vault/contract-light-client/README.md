@@ -265,10 +265,10 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    workflow](../../../.github/workflows/light-devnet.yml) picks a root four days
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
-   mainnet's tip, makes the room and keeps the client there for an hour. On 29
-   December 2026 it was [level after 35
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 73 million gas,
-   and the vault could take a deposit after 81 minutes and 147 million.
+   mainnet's tip, makes the room and keeps the client there for an hour. On 30
+   December 2026 it was [level after 45
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 93 million gas,
+   and the vault could take a deposit after 89 minutes and 164 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
