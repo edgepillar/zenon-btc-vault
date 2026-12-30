@@ -139,7 +139,7 @@ async function world(t: TestContext, seed: number) {
     const next = blocks.find(({ received }) => received === undefined)
     if (next !== undefined && now > next.lands) next.received = take(next)
     // The domain's executor may be down for longer than the client waits for a receipt.
-    if (now < SOON && chance(0.005)) down = now + 100
+    if (now >= down && now < SOON && chance(0.02)) down = now + 100
     if (now >= down && chance(0.5)) executed = inputs.length
     if (chance(0.3)) shown = executed
   }
