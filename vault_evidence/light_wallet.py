@@ -153,9 +153,9 @@ def pay(wallet, payment, feerate):
         if "fee" not in known:
             require(txid not in mempool, f"Another wallet has made the payment {txid}, which waits for a block")
             continue
-        require(known["confirmations"] == 0, f"The payment {txid} has lost its coins to something else, which has "
-                f"{-known['confirmations']} blocks. Before it has {SETTLED} the payment could still count, so pay again "
-                "then")
+        lost = -known["confirmations"]
+        require(lost == 0, f"The payment {txid} has lost its coins to something else, which has {lost} blocks. Before "
+                f"it has {SETTLED} the payment could still count, so pay again then")
         versions.append((txid in mempool, -known["fee"], txid, known["hex"]))
     options, before = {**payment["options"], "add_to_wallet": False}, None
     if versions:
@@ -196,7 +196,8 @@ def same(rpc, psbt, payout):
 def check(rpc, payout, blocks, age=AGE):
     """Whether what `light_release.py` has said of the payment still holds."""
     held = rpc.call("gettxout", payout["txid"], payout["vout"], True)
-    require(held is not None, "Something has spent the output, or waits in the mempool to do so")
+    require(held is not None, "Something has spent the output, or waits in the mempool to do so, or the node does not "
+            "have the payment's block yet")
     newest = rpc.call("getblockheader", held["bestblock"])
     tip, silent = newest["height"], silence(newest, age)
     require(tip - held["confirmations"] + 1 == payout["height"], "The payment lies in another block now. Ask again")

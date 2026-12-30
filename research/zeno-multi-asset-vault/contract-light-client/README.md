@@ -985,9 +985,10 @@ between the two rounds of a signature.
 the output's descriptor, since Core takes none without. No other step touches
 it, and it never leaves the machine. A
 [test](../../../tests/regtest_light_wallet.py) goes through these steps with
-Bitcoin Core 32.1 on regtest, once with a node that restarts between the rounds
-and once with a third signer who never signs. That deposit has mainnet's delay
-of 1,008 blocks, and the depositor takes it back after them. In the
+Bitcoin Core 32 on regtest: with a node that restarts between the rounds, with a
+node for each of the two signers, and with a third signer who never signs. The
+last deposit has mainnet's delay of 1,008 blocks, and the depositor takes it
+back after them. In the
 [devnet run](../spv-devnet-runs.md#the-vault-on-a-light-client) two wallets
 share the keys of three deposits this way. They sign the payout of one, and the
 depositor's wallet takes the bitcoin of another back, for which the vault pays
