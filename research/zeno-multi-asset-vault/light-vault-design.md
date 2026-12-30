@@ -24,7 +24,7 @@ domain runs it.
 | What a depositor sends, and the programs that do | [`light_owner.py`](../../vault_evidence/light_owner.py), [`light-deposit.ts`](light-deposit.ts), [`light-refund.ts`](light-refund.ts) |
 | When a payout may go out, and the program that says so | [`light_release.py`](../../vault_evidence/light_release.py), [`light-release.ts`](light-release.ts) |
 | What the programs know of the module, from its build | [`light_rules.py`](../../vault_evidence/light_rules.py), [`light-rules.ts`](light-rules.ts) |
-| A release key that several wallets share | [`light_wallet.py`](../../vault_evidence/light_wallet.py), [`regtest_light_wallet.py`](../../tests/regtest_light_wallet.py) |
+| A release key that several wallets share | [`light_wallet.py`](../../vault_evidence/light_wallet.py), [`regtest_light_wallet.py`](../../tests/regtest_light_wallet.py), [`light_wallet_world.py`](../../tests/light_wallet_world.py) |
 | How the vault stands, for anybody outside | [`light_status.py`](../../vault_evidence/light_status.py), [`light-status.ts`](light-status.ts) |
 
 ## The light client

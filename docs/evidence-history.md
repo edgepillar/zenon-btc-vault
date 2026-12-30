@@ -955,6 +955,17 @@ it.
 [2026-12-30 light vault qsr long coinbase manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-qsr-long-coinbase.json) ·
 [2026-12-30 light vault qsr long coinbase checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-qsr-long-coinbase)
 
+A ninety-seventh added nine logs. One is of the rehearsal on mainnet's own
+blocks of that day, and one of 12.8 million random worlds and 4.8 million races
+of the light client. Three devnet runs, at `558f7e8`, `33cdcc4` and `2161f44`,
+have the fixes that random worlds of the owner's programs led to. The other four
+play a deposit's bitcoin with wallets of Bitcoin Core. 1,055 worlds of the
+payment alone passed, and four of six faults put into it came up. With the
+payout and the refund too, two payments for one deposit could confirm in 126 of
+959 worlds before the last fix, and in none of 735 with it.
+[2026-12-30 light vault random worlds manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-random-worlds.json) ·
+[2026-12-30 light vault random worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-random-worlds)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

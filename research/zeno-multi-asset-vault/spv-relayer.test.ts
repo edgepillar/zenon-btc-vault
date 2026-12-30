@@ -697,7 +697,8 @@ test("presents an answer alone and holds back calls that need more quota than is
   })
   const advance = `The vault has ${PROPOSAL_QUOTA - 1} bytes of storage quota left, and its advance_checkpoint needs ${PROPOSAL_QUOTA}`
   const firstNeed = `The vault has ${first - 1} bytes of storage quota left, and its finalize_checkpoint needs ${first}`
-  const later = `The vault has ${CHECKPOINT_HASH_QUOTA - 1} bytes of storage quota left, and its finalize_checkpoint needs ${CHECKPOINT_HASH_QUOTA}`
+  const later = `The vault has ${CHECKPOINT_HASH_QUOTA - 1} bytes of storage quota left, and its finalize_checkpoint needs ` +
+    String(CHECKPOINT_HASH_QUOTA)
   assert.deepEqual(events, [
     `submit ${PRESENT_CHAIN} 113`, `raised quota: ${advance}`, "sleep 100",
     "submit advance_checkpoint 113", `cleared quota: ${advance}`,

@@ -50,6 +50,7 @@ with a private branch has to win.
    - Code: `relay`, `HeaderChain::verify`, `median_time`.
    - Tests: `the_client_agrees_with_bitcoin_core`,
      `a_header_keeps_bitcoins_bounds_on_time`,
+     `a_header_keeps_the_bound_on_time_across_inputs`,
      `a_header_needs_a_version_of_today`,
      `a_client_with_a_later_root_keeps_the_same_bounds`.
 2. **The best chain is the one with the most work, and the first of equals.** A
@@ -120,8 +121,14 @@ cargo test --release --locked
 ```
 
 `WORLDS` and `RACES` set how many random worlds and races run, and `FIRST` the
-first of them. The comparison with Bitcoin Core needs a node's answers. From the
-root of the repository:
+first of them. CI runs 2,000 worlds and 1,000 races with every change, always
+the same ones. On 30 December 2026 another 12.8 million worlds and 4.8 million
+races
+[passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52767459568)
+on sixteen machines.
+
+The comparison with Bitcoin Core needs a node's answers. From the root of the
+repository:
 
 ```sh
 python3 -B -m tests.regtest_light_client_core path/to/empty-directory path/to/bitcoind answers.txt

@@ -15,8 +15,8 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `a8a8240`, passed on 30 December 2026 in 103 minutes once the
-devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
+The latest run, at `2161f44`, passed on 30 December 2026 in 103 minutes once
+the devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
 of each deposit. The relayer is a service of systemd with a user of its own,
@@ -36,7 +36,7 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 10 seconds of proof of work, and by then
+   contract with a call that took 82 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -127,14 +127,14 @@ To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
 The relayer has the receipts of 78 calls, all of them successful, with
-51,771,956 gas and 1,084,341 for the dearest, of the 2 million that the flow
+51,792,163 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 86 signs of life to a monitor.
+own executor. It gave 85 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52744001930/job/163244044860)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52787613692/job/163392286651)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -186,6 +186,7 @@ the devnet is up:
 | [`f6b89b6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52725213598/job/163180697108) | 30 | 99 | The deposit that is paid out is in QSR, which Settlement takes only once its administrator has set a bound. Three runs before it passed with nothing new in the flow: at [`6267e7f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52660672049), [`f845170`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52678814032) and [`5e0389e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52703639166/job/163108779088) |
 | [`7ab8a6f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52735591561/job/163215778916) | 30 | 102 | The refund's block has a long coinbase, and the depositor's program sends it in two pieces. Until then the flow also saw a refund fail that came too early (code 7) |
 | [`a8a8240`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52744001930/job/163244044860) | 30 | 103 | `light-status.ts` shows how much of each coin a batch may pay out |
+| [`2161f44`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52787613692/job/163392286651) | 30 | 103 | Nothing in the flow. The programs miss no payment while the queue moves, take whichever version of a block comes first, and send the chunks that Settlement lacks. Two runs before it passed with some of that: at [`558f7e8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52773014117/job/163342355701) and [`33cdcc4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52775076056/job/163349420066) |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
@@ -279,27 +280,28 @@ outside have the configurations that the contract's page shows. Their
 ask of public nodes and check for their work. Nobody pays anything, so there is
 no deposit.
 
-The latest run, at `5ee355f`, passed on 29 December 2026 in 148 minutes once the
-devnet was up. It took block 981,576 as the root and built the module with the
+The latest run, at `1b898ab`, passed on 30 December 2026 in 156 minutes once the
+devnet was up. It took block 981,620 as the root and built the module with the
 [commands on the vault's page](contract-light-client/README.md#building-the-module),
 in a folder that the system owns. Then it built it again from the root's height
 alone, with its other node, and got the same bytes.
 [`light-deploy.ts`](light-deploy.ts) deployed these 54,576 bytes with code hash
-`384dd940…`, and bought the storage in two steps. The relayer was a
+`cd9efd8d…`, and bought the storage in two steps. The relayer was a
 [service of systemd](contract-light-client/README.md#as-a-service), with the
-rules that the build wrote. The client then lay 592 blocks behind mainnet, four
-days. The relayer handed eight blocks to a call and had the client level after
-35 minutes and 77 calls with 73.3 million gas, of the billion that its budget
-allows a day. Then it made the room for blocks to come. After 81 minutes in all,
-206 calls and 147 million gas the vault had room for 2,500 blocks and would have
-taken a deposit. The relayer went on to 3,100, so that it need not call for
-every block, which made 159 calls of `fill` with 90.4 million gas.
+rules that the build wrote. The client then lay 695 blocks behind mainnet,
+almost five days. The relayer handed eight blocks to a call and had the client
+level after 45 minutes and 103 calls with 93.3 million gas, of the billion that
+its budget allows a day. Then it made the room for blocks to come. After 89
+minutes in all, 231 calls and 164 million gas the vault had room for 2,500
+blocks and would have taken a deposit. The relayer went on to 3,100, so that it
+need not call for every block, which made 159 calls of `fill` with 88.7 million
+gas.
 
-In the hour after that seven more blocks came. The relayer handed four of them
-over in one call of 0.8 million gas, and the last three still waited for a
-fourth. In the median Settlement held a block in the client 9 minutes after the
-node had it, and 19 minutes at most. The dearest of all 240 calls took 979,502
-gas of the 2 million that an input may use.
+In the hour after that six more blocks came. The relayer handed five of them
+over with the two before in two calls of up to 0.8 million gas, and the last one
+still waited for others. In the median Settlement held a block in the client 11
+minutes after the node had it, and 18 minutes at most. The dearest of all 265
+calls took 980,102 gas of the 2 million that an input may use.
 
 Somebody outside looked five times, a quarter of an hour apart, and found
 nothing wrong. The relayer ran for more than two hours, renewed its client of
@@ -309,7 +311,13 @@ work: the difficulty had fallen by 5.9 percent at block 981,792, and the blocks
 after that count for less. A [test](../../tests/light_vault_history.py) plays
 the rest with ten weeks of blocks.
 [`light-mainnet-receipt.json`](light-mainnet-receipt.json) has every call.
-[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52522242649/job/162494339987)
+[Rehearsal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52763681868/job/163310571140)
+
+The run at `5ee355f` passed on 29 December in 148 minutes, with block 981,576 as
+its root. Its client was level after 35 minutes, and the vault ready for a
+deposit after 81. Of the seven blocks in the hour after that, Settlement held
+four 9 minutes after the node in the median and 19 at most.
+[At `5ee355f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52522242649/job/162494339987)
 
 It was the first with what the programs learned to read since the day before:
 the nodes' own warnings, a second pause, an announced change of the runtime,
