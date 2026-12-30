@@ -434,6 +434,41 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(answer["records"], b"".join(compact(node.header(height)) for height in range(29, 33)).hex())
         self.assertEqual(answer["last"], node.hash(32).hex())
 
+    def test_the_command_line_hands_each_option_on(self):
+        chain = grow(GENESIS, 30)
+        key, head = b"head".hex(), storage(chain)[b"head"].hex()
+        nodes, asked = "--rpc-port 8332 --cookie a --rpc-port 8342 --cookie b".split(), []
+
+        def answer(name, said):
+            def call(*given, **more):
+                asked.append((name, given, more))
+                return said
+            return patch.object(light_relayer, name, call)
+
+        def run(line, values):
+            """What the program asks of its parts with the command line that the relayer's service gives it."""
+            asked.clear()
+            argv = patch("sys.argv", ["light_relayer", *nodes, *line.split()])
+            view, waits = light_relayer.View("connected", chain), light_relayer.Action("wait", "")
+            with argv, patch("sys.stdin", StringIO(json.dumps({"momentum": 90, "values": values}))), \
+                    redirect_stdout(StringIO()), answer("look_all", [view, view]), answer("choose", (1, {})), \
+                    answer("decide", waits), answer("begin", waits):
+                light_relayer.main()
+            return {name: (given, more) for name, given, more in asked}
+
+        common = "decide --depth 432 --delay 6480 --patience 360 --steps 2 --room 2500 --margin 30 --lag-alert 3"
+        rules = Rules(432, 6_480, 360, 2, margin=30, room=2_500)
+        found = run(f"{common} --age-alert 180 --last 7 --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room",
+                    {key: head})
+        self.assertEqual(found["choose"][0][1:3], (3, 180))
+        (_, node, *given), more = found["decide"]
+        self.assertEqual((node, given, more), (chain, [rules, 90, (34, b"\xab"), 7, 0, 0, 2, "room"], {}))
+        found = run(f"{common} --last 0 --filling 0", {key: head})
+        self.assertEqual(found["choose"][0][1:3], (3, None))
+        self.assertEqual(found["decide"][0][3:], (90, None, 0, None, None, 0, None))
+        # A vault that nobody has called yet has no client to decide from.
+        self.assertEqual(run(f"{common} --last 7 --filling 0", {key: None}), {"begin": ((rules, 90, 7), {})})
+
     def test_evidence_from_below_the_root_goes_up_to_a_kept_block(self):
         height, refund = 108, MAIN[107].transactions[1].txid
         chain = Chain(1, MAIN)

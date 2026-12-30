@@ -45,6 +45,22 @@ class KeyTests(unittest.TestCase):
     def test_shares_keys_that_no_address_of_the_wallet_has(self):
         self.assertEqual(wallet().share(7), {"release": key("own", 2, 7), "refund": key("own", 3, 7)})
 
+    def test_asks_for_the_private_key_only_to_join(self):
+        asked = []
+
+        def keys(options):
+            asked.append(options["private"])
+            return [{"descriptors": [{"desc": f"tr({PLACES['own']}tpubown/0/*)#abcdefgh"}]}]
+
+        watching = Wallet(node(gethdkeys=keys, decodescript={"address": "bc1p"}), "vault")
+        watching.share(0)
+        self.assertEqual(asked, [False])
+        with mock.patch.multiple(light_wallet, descriptor=mock.DEFAULT, taproot=mock.DEFAULT,
+                                 output=lambda *_: ("bc1p", bytes(32), bytes(32))), \
+                self.assertRaisesRegex(RegtestError, "no private keys"):
+            join(watching, 0, [key("own", 2), key("other", 2)], key("other", 3), 6)
+        self.assertEqual(asked, [False, False, True])
+
     def test_needs_a_taproot_account(self):
         self.assertIsNone(ACCOUNT.fullmatch("tr([0a1b2c3d/86h/1h/0h]tpub/1/*)#abcdefgh"))
         with self.assertRaisesRegex(RegtestError, "no Taproot account"):
@@ -66,6 +82,10 @@ class KeyTests(unittest.TestCase):
                 ([other, key("other", 2).replace("4e", "5e")], refund, 6, "None of the keys")):
             with self.subTest(keys=keys, back=back, delay=delay), self.assertRaisesRegex(RegtestError, reason):
                 join(wallet(), 0, keys, back, delay)
+        # The shortest and the longest delay are no reason.
+        for delay in (1, 65_535):
+            with self.assertRaisesRegex(RegtestError, "None of the keys"):
+                join(wallet(), 0, [other, key("other", 2).replace("4e", "5e")], refund, delay)
 
 
 class PayoutTests(unittest.TestCase):
@@ -92,7 +112,7 @@ class PayoutTests(unittest.TestCase):
         made = {}
 
         def create(inputs, outputs, locktime, replaceable, version, psbt_version):
-            made.update(inputs=inputs, outputs=outputs, version=version)
+            made.update(inputs=inputs, outputs=outputs, version=version, rest=(locktime, replaceable, psbt_version))
             return "payout"
 
         decoded = {"payout": {"tx": {"txid": "01"}}, "signed": {"tx": {"txid": "01"}}, "other": {"tx": {"txid": "02"}},
@@ -100,7 +120,7 @@ class PayoutTests(unittest.TestCase):
         rpc = node(createpsbt=create, decodepsbt=decoded.get, decodescript=lambda script: {"address": script})
         self.assertEqual([same(rpc, psbt, PAYOUT) for psbt in ("signed", "other", "version 2")], [True, False, False])
         self.assertEqual(made, {
-            "inputs": [{"txid": "aa" * 32, "vout": 0, "sequence": 0xFFFFFFFD}], "version": 3,
+            "inputs": [{"txid": "aa" * 32, "vout": 0, "sequence": 0xFFFFFFFD}], "version": 3, "rest": (0, True, 0),
             "outputs": [{PAYOUT["script"]: "0.00001000"}, {light_wallet.ANCHOR: "0"}]})
 
     def test_pays_the_fee_from_the_coin_that_pays_it_already(self):
@@ -109,14 +129,79 @@ class PayoutTests(unittest.TestCase):
                  {"txid": "c3", "vout": 2, "amount": Decimal("0.03"), "spendable": True}]
         self.assertEqual(light_wallet._coin(wallet(gettxspendingprevout=[{}], listunspent=coins), "01"),
                          ({"txid": "c3", "vout": 2}, Decimal("0.03")))
-        paying = {"gettxspendingprevout": [{"spendingtxid": "02"}], "listunspent": coins,
+        # Something in the mempool spends the payout's anchor, and so it does with the coin that it pays with.
+        held = {"value": Decimal("0.01"), "scriptPubKey": {"address": "own"}}
+        paying = {"gettxspendingprevout": lambda asked: [{"spendingtxid": "02"} if asked == [{"txid": "01", "vout": 1}]
+                                                         else {}],
+                  "listunspent": lambda least: coins if least < 2 else [],
                   "getrawtransaction": {"vin": [{"txid": "01", "vout": 1}, {"txid": "c4", "vout": 0}]},
-                  "gettxout": {"value": Decimal("0.01"), "scriptPubKey": {"address": "own"}}}
+                  "gettxout": lambda txid, vout, mempool: held if (txid, vout, mempool) == ("c4", 0, False) else None}
         for ismine, coin in ((True, "c4"), (False, "c3")):
             found, _ = light_wallet._coin(wallet(**paying, getaddressinfo={"ismine": ismine}), "01")
             self.assertEqual(found["txid"], coin)
         with self.assertRaisesRegex(RegtestError, "no confirmed coin"):
             light_wallet._coin(wallet(gettxspendingprevout=[{}], listunspent=coins[:1]), "01")
+
+    def test_signs_only_with_a_key_of_the_release(self):
+        found = {"musig2_participant_pubkeys": [{"participant_pubkeys": ["02", "03"]}]}
+        nonces = []
+        own = wallet(utxoupdatepsbt="asked", walletprocesspsbt=lambda psbt, *_: {"psbt": f"{psbt} and signed"},
+                     decodepsbt=lambda _: {"inputs": [{**found, "musig2_pubnonces": nonces}]},
+                     finalizepsbt={"complete": False})
+        with mock.patch.multiple(light_wallet, check=mock.DEFAULT, unsigned=mock.DEFAULT, same=lambda *_: True):
+            for psbt in (None, "given"):
+                nonces.clear()
+                with self.assertRaisesRegex(RegtestError, "does not hold a key of the output's release"):
+                    light_wallet.sign(own, PAYOUT, 2, psbt)
+                nonces.append("nonce")
+                self.assertEqual(light_wallet.sign(own, PAYOUT, 2, psbt), {
+                    "psbt": f"{psbt or 'asked'} and signed", "signers": 2, "nonces": 1, "signatures": 0,
+                    "complete": False})
+
+    def test_the_fee_leaves_an_output_that_nodes_relay(self):
+        """Both transactions that pay their own fee here have one output, which takes what the fee leaves."""
+        made = []
+
+        def create(inputs, outputs, *rest):
+            made.append((inputs, outputs, rest))
+            return "raw"
+
+        sizes = {"final": {"txid": "01", "vsize": 100}, "child": {"txid": "02", "vsize": 151}}
+        shared = {"decoderawtransaction": sizes.get, "createrawtransaction": create, "createpsbt": create}
+        own = wallet(**shared, getrawchangeaddress="change", finalizepsbt={"complete": True, "hex": "final"},
+                     signrawtransactionwithwallet={"complete": True, "hex": "child"},
+                     submitpackage={"package_msg": "success", "tx-results": {}})
+
+        def send(sats):
+            coin = {"txid": "c1", "vout": 3}, Decimal(sats) / 10**8
+            with mock.patch.multiple(light_wallet, same=lambda *_: True, _coin=lambda *_: coin):
+                return light_wallet.send(own, PAYOUT, "psbt", 1.5)
+
+        # The package has 251 bytes, and a part of a satoshi counts as a whole one.
+        self.assertEqual(send(330 + 377), {"txid": "01", "feeTxid": "02", "fee": 377})
+        self.assertEqual(made[-1], ([{"txid": "01", "vout": 1}, {"txid": "c1", "vout": 3}],
+                                    [{"change": "0.00000330"}], (0, True, 3)))
+        for sats, fee in ((329 + 377, 377), (329, 0)):
+            with self.assertRaisesRegex(RegtestError, f"The coin of {sats} sats cannot pay {fee} sats"):
+                send(sats)
+
+        # A refund, whose output somebody has moved behind one without an address and one of the wallet's own.
+        labels = {"savings": ["savings"], "deposit": ["vault 3"]}
+        found = [{}, {"address": "savings"}, {"address": "deposit"}]
+
+        def back(sats):
+            held = [{"scriptPubKey": script, "value": Decimal(sats) / 10**8, "confirmations": 6} for script in found]
+            return light_wallet.back(wallet(
+                **shared, gettxout=lambda txid, vout, mempool: held[vout] if vout < 3 and not mempool else None,
+                getaddressinfo=lambda address: {"labels": labels[address]}, getnewaddress="own", utxoupdatepsbt="psbt",
+                walletprocesspsbt={"complete": True, "hex": "child"}, getblockcount=105, sendrawtransaction="02",
+                testmempoolaccept=[{"allowed": True, "txid": "02"}]), "aa" * 32, 6, 1.5)
+
+        self.assertEqual(back(330 + 227), {"txid": "02", "sent": True, "sats": 330})
+        self.assertEqual(made[-1], ([{"txid": "aa" * 32, "vout": 2, "sequence": 6}], [{"own": "0.00000330"}],
+                                    (0, True, 2)))
+        with self.assertRaisesRegex(RegtestError, "The output of 556 sats cannot pay 227 sats"):
+            back(329 + 227)
 
     def test_pays_with_no_output_of_a_deposit(self):
         """Core counts them among the wallet's coins, but the wallet alone cannot sign for them."""
