@@ -17,8 +17,10 @@
 // It ends with 0 once the vault has what the owner wants, or before the transaction is there, once it has said what to pay.
 //
 //   tsx light-deposit.ts deposit.json
-import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
+import { settlement } from "znn-typescript-sdk"
+import {
+  checkLightOwner, checkModule, lightIO, recordKey, TOKENS, type LightOwnerConfig, type LightState, type LightStep,
+} from "./light-owner.js"
 import { readRules } from "./light-rules.js"
 import { changing, ConfigError, isInteger, isText, unpaying, type CallRecord, type RuntimeChange } from "./spv-client.js"
 import { follow, isHash, open, reversed, runProgram } from "./spv-owner.js"
@@ -54,8 +56,6 @@ interface Step extends LightStep {
   // What the owner's wallet has to pay, as Bitcoin Core's `send` takes it.
   payment: { outputs: Record<string, string>[]; options: Record<string, number> } | null
 }
-
-const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
 
 function fail(message: string): never {
   throw new ConfigError(`The deposit's configuration ${message}`)

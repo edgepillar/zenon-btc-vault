@@ -8,7 +8,8 @@
 // one, or if it cannot tell.
 //
 //   tsx light-status.ts status.json
-import { decided, HEAD_KEY, recordKey } from "./light-owner.js"
+import { settlement } from "znn-typescript-sdk"
+import { decided, HEAD_KEY, recordKey, TOKENS } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
 import {
   changing, checkNode, checkPlace, ConfigError, isInteger, retried, unpaying, VaultClient, type NodeConfig, type PlaceConfig,
@@ -66,7 +67,9 @@ export function parseStatusConfig(text: string): LightStatusConfig {
 }
 
 // What Settlement and the contract say beside the client. The oldest input without a batch waits since the Momentum
-// `waitingSince`, if there is one, and a domain without storage quotas has no `quotaLeft`.
+// `waitingSince`, if there is one, and a domain without storage quotas has no `quotaLeft`. `mostPaid` is how much of each
+// coin a batch may pay out, in its smallest unit. The vault could not pay back more in one deposit, and Settlement takes
+// none of a coin that has 0 there.
 export interface Around {
   momentum: number
   codeHash: string | null
@@ -76,6 +79,7 @@ export interface Around {
   unpaid: string | null
   change: RuntimeChange | null
   waitingSince: number | null
+  mostPaid: Record<keyof typeof TOKENS, string>
 }
 
 export function around(
@@ -103,8 +107,9 @@ async function main(configPath: string): Promise<void> {
   const batch = await client.snapshot("latest", `0x${HEAD_KEY}`)
   const values: Record<string, string | null> = { [HEAD_KEY]: await batch.leaf(`0x${HEAD_KEY}`) }
   if (txid !== undefined) values[recordKey(txid)] = await batch.leaf(`0x${recordKey(txid)}`)
-  const [kept, module, { domain }, momentum, change] = await Promise.all([
-    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number), client.change(),
+  const most = async (coin: keyof typeof TOKENS) => String(await client.mostPaid(settlement.assetIdFromZts(TOKENS[coin])))
+  const [kept, module, { domain }, momentum, change, ZNN, QSR] = await Promise.all([
+    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number), client.change(), most("ZNN"), most("QSR"),
   ])
   const survey = await decided<Survey>(values, async (known) => await python(repository, [
     "vault_evidence.light_status", "--rpc-port", String(rpcPort), "--cookie", cookie,
@@ -118,7 +123,7 @@ async function main(configPath: string): Promise<void> {
   const seen = {
     momentum, ...module, quotaLeft: kept === undefined ? null : kept.purchased - kept.used, closed: closed?.reason ?? null,
     unpaid: unpaid?.toString() ?? null, change: change ?? null,
-    waitingSince: waitingSince === undefined ? null : Number(waitingSince),
+    waitingSince: waitingSince === undefined ? null : Number(waitingSince), mostPaid: { ZNN, QSR },
   }
   const findings = { ...around(seen, limits, codeHash, knownChange), ...survey.findings }
   console.log("LIGHT_STATUS", JSON.stringify({ ...survey, ...seen, findings }))

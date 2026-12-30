@@ -971,10 +971,12 @@ for anybody with a Bitcoin node of their own:
 
 It prints what it sees and ends with status 0, or with 1 if something needs
 attention or it cannot tell. With a payment's `txid` it also says what the vault
-holds for it. A finding can pass by itself, so one alone is no reason for an
-alarm. Run it on another machine than the relayer's, every five minutes, and let
-it report to a monitor elsewhere each time that all is well. This line in
-`crontab -e` does both:
+holds for it. `mostPaid` says how much of each coin the domain pays out in a
+batch at most, in the coin's smallest unit, and so how large a deposit may be. A
+coin with 0 there is one that Settlement does not take. A finding can pass by
+itself, so one alone is no reason for an alarm. Run it on another machine than
+the relayer's, every five minutes, and let it report to a monitor elsewhere each
+time that all is well. This line in `crontab -e` does both:
 
 ```crontab
 */5 * * * * cd /opt/spv-relayer && timeout 4m node --import tsx flows/light-status.ts "$HOME/status.json" > "$HOME/status.log" && curl --fail --silent --max-time 20 --output /dev/null https://monitor.example/ping/vault
@@ -1033,14 +1035,14 @@ explorers show a block, so that they can be compared without a node too.
   deposits after some days. The client goes on for about half a year, until the
   room is used up.
 - A domain bounds what its contracts may pay out of an asset in one batch, at
-  1,000 ZNN in Zeno's own runbook, but not what goes in. The vault pays a
-  deposit back in one call, which fails above that bound. So such a deposit
-  would stay in the vault until Settlement's administrator raises the bound, and
-  the owner's program hands none over. A larger one has to come in parts, each
-  with a payment of its own. Settlement takes no ZNN or QSR at all until the
-  administrator has set such a bound for that coin, and the program says so
-  before anybody pays. By [Zeno's
-  specification](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#219-withdrawal-caps-and-the-withdrawal-window)
+  1,000 ZNN in Zeno's own runbook, but not what goes in. `light-status.ts` shows
+  that bound for each coin. The vault pays a deposit back in one call, which
+  fails above that bound. So such a deposit would stay in the vault until
+  Settlement's administrator raises the bound, and the owner's program hands
+  none over. A larger one has to come in parts, each with a payment of its own.
+  Settlement takes no ZNN or QSR at all until the administrator has set such a
+  bound for that coin, and the program says so before anybody pays. By
+  [Zeno's specification](https://github.com/Zeno-L2/zeno-docs/blob/dfd12b806e6a222ff18d7624bb57ca302b149947/phase-2/SPEC.md#219-withdrawal-caps-and-the-withdrawal-window)
   a domain on mainnet will also bound how much more of an asset leaves it in a
   day than has come in. If many leave at once, a refund can wait at Settlement
   for another day, and anybody can relay it then.
