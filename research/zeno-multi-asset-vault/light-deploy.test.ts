@@ -235,7 +235,8 @@ async function world(t: TestContext, seed: number) {
     const killed = new Promise<string>((resolve) => { die = (why) => { run += 1; resolve(why) } })
     const last = await Promise.race([start().catch((error: unknown) => String(error)), killed])
     assert.equal(wrong, "", `world ${seed}: ${wrong}`)
-    if (last === id(inputs.findIndex((input) => input.kind === "deploy" && !input.failed))) break
+    const deployed = inputs.findIndex((input) => input.kind === "deploy" && !input.failed)
+    if (deployed >= 0 && last === id(deployed)) break
     assert.ok(now < 2 * SOON, `world ${seed}: at ${now} still ${last}, and the last pause ended at ${until}`)
     pass()
   }
