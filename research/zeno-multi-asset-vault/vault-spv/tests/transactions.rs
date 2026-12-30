@@ -454,6 +454,13 @@ fn every_transaction_of_a_block_is_proven_and_no_other() {
             // Any other byte refuses the proof. So does any other place, but for
             // one behind the last transaction, where an odd tree repeats it.
             for (witness, proof) in [(false, &plain), (true, &whole)] {
+                // It ends with the transaction.
+                for length in [proof.len() - 1, proof.len() + 1] {
+                    let mut changed = proof.clone();
+                    changed.resize(length, 0);
+                    let refused = proven(block, witness, &changed);
+                    assert_eq!(refused, Err(Error::Malformed));
+                }
                 let step = if size < 8 { 1 } else { proof.len() / 8 };
                 for position in (random.below(step)..proof.len()).step_by(step) {
                     let mut changed = proof.clone();
@@ -511,15 +518,23 @@ fn a_proof_needs_the_coinbase_as_the_block_has_it() {
     assert_eq!(proven(later.tip(), true, &proof), expected);
     let proof = tx_proof(&later, id);
     assert!(proven(later.tip(), false, &proof).is_ok());
-    // A null txid alone makes no coinbase.
-    txdata[0].input[0].previous_output.vout = 0;
-    let spending = holding(txdata);
-    let proof = tx_proof(&spending, id);
-    let header = serialize(&spending.tip().header);
-    let hash = spending.tip().block_hash().to_byte_array();
-    let linked = FinalChain::verify(&header, 1, &hash).unwrap();
-    let refused = linked.verify_transaction(&TxProof::decode(&proof).unwrap());
-    assert_eq!(refused.unwrap_err(), Error::NotCoinbase);
+    // Half of a null outpoint makes no coinbase, nor does one beside another input.
+    let changes: [fn(&mut Reference); 3] = [
+        |coinbase| coinbase.input[0].previous_output.vout = 0,
+        |coinbase| coinbase.input[0].previous_output.txid = Txid::from_byte_array([7; 32]),
+        |coinbase| coinbase.input.push(coinbase.input[0].clone()),
+    ];
+    for change in changes {
+        let mut txdata = txdata.clone();
+        change(&mut txdata[0]);
+        let spending = holding(txdata);
+        let proof = tx_proof(&spending, id);
+        let header = serialize(&spending.tip().header);
+        let hash = spending.tip().block_hash().to_byte_array();
+        let linked = FinalChain::verify(&header, 1, &hash).unwrap();
+        let refused = linked.verify_transaction(&TxProof::decode(&proof).unwrap());
+        assert_eq!(refused.unwrap_err(), Error::NotCoinbase);
+    }
 }
 
 #[test]

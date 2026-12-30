@@ -34,3 +34,29 @@ pub(crate) fn branch_root(leaf: [u8; 32], index: u32, branch: &[u8]) -> Result<[
     }
     Ok(node)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn a_branch_is_no_deeper_than_the_verifier_takes() {
+        let leaf = [5; 32];
+        let branch = [[7; 32]; MAX_BRANCH_DEPTH + 1];
+        let deepest = branch[1..].as_flattened();
+        // The last leaf lies on the right at every level.
+        let last = (1 << MAX_BRANCH_DEPTH) - 1;
+        let root = branch[1..].iter().fold(leaf, |node, sibling| {
+            Sha256::digest(Sha256::digest([*sibling, node].concat())).into()
+        });
+        assert_eq!(branch_root(leaf, last, deepest), Ok(root));
+        for (index, branch) in [
+            (last + 1, deepest),
+            (0, branch.as_flattened()),
+            (0, &deepest[1..]),
+        ] {
+            assert_eq!(branch_root(leaf, index, branch), Err(Error::Malformed));
+        }
+    }
+}
