@@ -32,6 +32,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
+      # The runner's own connections may take a port of this range, and then a container of the devnet does not start.
+      - name: Keep the devnet's ports for the devnet
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=35990-36010
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -75,6 +78,9 @@ jobs:
       SIGNET_DATA: /mnt/signet-node
       SIGNET_SECOND: /mnt/signet-second
     steps:
+      # The runner's own connections may take a port of this range, and then a container of the devnet does not start.
+      - name: Keep the devnet's ports for the devnet
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=35990-36010
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -153,6 +159,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
+      # The runner's own connections may take a port of this range, and then a container of the devnet does not start.
+      - name: Keep the devnet's ports for the devnet
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=35990-36010
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
