@@ -225,6 +225,7 @@ test("a status needs limits, and no key", () => {
 test("a status finds what is wrong around the client", () => {
   const well = {
     momentum: 1_000, codeHash: "01", immutable: true, quotaLeft: 262_144, closed: null, unpaid: null, change: null, waitingSince: 820,
+    mostPaid: { ZNN: "100000000000", QSR: "0" },
   }
   assert.deepEqual(around(well, LIMITS, "01"), {})
   assert.deepEqual(around({ ...well, quotaLeft: null, waitingSince: null }, LIMITS), {})

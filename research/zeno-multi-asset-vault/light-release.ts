@@ -12,8 +12,8 @@
 // It ends with 1 if no payout may go out any more, with the reason.
 //
 //   tsx light-release.ts release.json
-import { Address, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { checkModule, recordKey } from "./light-owner.js"
+import { Address, settlement } from "znn-typescript-sdk"
+import { checkModule, recordKey, TOKENS } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
 import { readRules } from "./light-rules.js"
 import {
@@ -62,8 +62,6 @@ interface State {
   vault: { momentum: string }
   deposit: { record: string | null }
 }
-
-const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
 
 function fail(message: string): never {
   throw new ConfigError(`The release's configuration ${message}`)

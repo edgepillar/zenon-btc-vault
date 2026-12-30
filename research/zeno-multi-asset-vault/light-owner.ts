@@ -5,6 +5,7 @@
 // relayer's does. spv-owner.ts takes the steps.
 import { createHash } from "node:crypto"
 import { chainId } from "zeno-client"
+import { QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
 import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
 import type { ModuleRules } from "./light-rules.js"
 import {
@@ -13,6 +14,9 @@ import {
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 import { newest } from "./spv-relayer-service.js"
+
+// The coins that the vault takes.
+export const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
 
 export interface LightOwnerConfig {
   zenon: ZenonConfig

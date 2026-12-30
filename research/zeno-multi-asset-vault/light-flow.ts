@@ -11,7 +11,7 @@ import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 import { parseInterface, prepareCall, sha3, type ReceiptResult, type Tag } from "zeno-client"
-import { AccountBlockTemplate, Address, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import { AccountBlockTemplate, Address, Hash, KeyFile, KeyStore, settlement, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
   ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_WS_URL, keyPair, publishBlock, sendAndWait, waitFor,
 } from "../src/devnet.js"
@@ -21,7 +21,7 @@ import {
 import type { LightDeployConfig } from "./light-deploy.js"
 import type { LightDepositConfig } from "./light-deposit.js"
 import { openLink } from "./light-link.js"
-import { HEAD_KEY, type LightOwnerConfig } from "./light-owner.js"
+import { HEAD_KEY, TOKENS, type LightOwnerConfig } from "./light-owner.js"
 import type { LightRefundConfig } from "./light-refund.js"
 import type { LightReleaseConfig } from "./light-release.js"
 import type { LightStatusConfig } from "./light-status.js"
@@ -379,7 +379,12 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     console.log(stdout.trim())
     const line = stdout.split("\n").find((each) => each.startsWith("LIGHT_STATUS {")) ?? "LIGHT_STATUS {}"
     const seen = JSON.parse(line.slice("LIGHT_STATUS ".length)) as {
-      deposit?: string | null; findings?: Record<string, string>
+      deposit?: string | null; findings?: Record<string, string>; mostPaid?: Record<string, string>
+    }
+    // What a batch may pay out of each coin, as Settlement has it.
+    for (const [coin, token] of Object.entries(TOKENS)) {
+      const asset = await api.getAssetInfo(DOMAIN_ID, settlement.assetIdFromZts(token))
+      assert.equal(seen.mostPaid?.[coin], String(asset?.maxBatchWithdrawal ?? 0n), coin)
     }
     return { ended: code, deposit: seen.deposit, findings: Object.keys(seen.findings ?? {}) }
   }
