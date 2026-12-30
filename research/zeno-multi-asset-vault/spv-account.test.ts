@@ -337,7 +337,8 @@ async function world(seed: number) {
     mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
     return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32 < part
   }
-  const plasma = BASE * (chance(0.2) ? 1.1 : chance(0.3) ? 3 : 10)
+  // In whole units, as the node counts it.
+  const plasma = chance(0.2) ? 110_000 : BASE * (chance(0.3) ? 3 : 10)
   const [lost, busy, kills, strange] = [chance(0.5) ? 0.2 : 0, chance(0.5) ? 0.6 : 0.1, chance(0.5) ? 0.03 : 0, chance(0.3) ? 0.02 : 0]
   let price = 1_000
   const network = new Network(plasma, () => price)
