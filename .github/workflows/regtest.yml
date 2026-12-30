@@ -160,6 +160,13 @@ jobs:
           run regtest_spv_deposit
           # This one pays less than the node of version 26 relays.
           [[ "$CORE" == 26.* ]] || run regtest_signet_light_vault
+          # With a transaction index the programs find a transaction in another way.
+          if [[ "$CORE" == 32.* ]]; then
+            printf '#!/bin/sh\nexec "%s" "$@" -txindex=1\n' "$work_dir/bitcoind" > "$work_dir/indexed"
+            chmod +x "$work_dir/indexed"
+            mkdir "$work_dir/with-index"
+            python3 -B -m tests.regtest_light_release "$work_dir/with-index" "$work_dir/indexed"
+          fi
           # A shared key takes 32.1. The program says so before the node has to deal with one.
           for test in regtest_light_release regtest_light_wallet; do
             if [[ "$CORE" == 32.* ]]; then run "$test"; continue; fi
