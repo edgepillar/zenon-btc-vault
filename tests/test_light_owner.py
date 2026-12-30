@@ -5,6 +5,8 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 import io
 import json
+from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 import unittest
@@ -16,10 +18,13 @@ from tests.test_light_relayer import GENESIS, RAW, grow, learned as stored
 from tests.test_spv_evidence import MAIN
 from vault_evidence import light_owner
 from vault_evidence.light_owner import (
-    AUTHORIZED, FUNDING, READING, REFUND, REFUNDED, REGISTERED, LightTerms, Vault, deposit, refund, vault_key)
-from vault_evidence.light_relayer import PIECE, Client
+    AUTHORIZED, CSV_DELAY, FUNDING, READING, REFUND, REFUNDED, REGISTERED, LightTerms, Settled, Vault, agreed, deposit,
+    refund, vault_key)
+from vault_evidence.light_relayer import FILL, KEPT, LEVEL, PIECE, Client
+from vault_evidence.spv_deposit import ALL
 from vault_evidence.spv_evidence import hash256
 
+CONTRACT = Path(__file__).resolve().parents[1] / "research/zeno-multi-asset-vault/contract-light-client"
 # The x coordinates of the generator and of twice it are keys on the curve.
 KEYS = (bytes.fromhex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
         bytes.fromhex("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"))
@@ -62,9 +67,42 @@ def record(state=1, coinbase=b"", depositor=TERMS.owner):
                  coinbase)
 
 
-def learned(*chains, room=ROOM):
+def learned(*chains, room=ROOM, **more):
     """What a client stores in a vault that takes deposits."""
-    return stored(*chains, room=room)
+    return stored(*chains, room=room, **more)
+
+
+class ContractTests(unittest.TestCase):
+    def test_the_terms_commit_to_what_the_contract_takes(self):
+        lines = (CONTRACT / "fixture.txt").read_text(encoding="ascii").splitlines()
+        fixture = dict(line.split(" ", 1) for line in lines if " " in line)
+        chain, contract, recipient, refund_key = (
+            bytes.fromhex(fixture[name]) for name in ("chain_id", "contract_id", "recipient", "refund_key"))
+        znn = bytes(22) + bytes.fromhex("14e66318c6318c6318c6")
+        terms = LightTerms(chain, contract, bytes(1) + b"\xa1" * 19, znn, int(fixture["deposit"]), recipient,
+                           refund_key, KEYS[0], CSV_DELAY, sats=int(fixture["payout_sats"]))
+        # The contract's tests register with this funding, whose transaction carries the commitment.
+        self.assertEqual(fixture["admit"].count(terms.commitment.hex()), 1)
+        self.assertEqual(terms.outputs, ((1_250_000, b"\x51\x20" + terms.output_key),
+                                         (0, b"\x6a\x20" + terms.commitment)))
+
+    def test_the_numbers_are_those_of_the_contract(self):
+        source, rules = ((CONTRACT / f"src/{name}.rs").read_text(encoding="utf-8") for name in ("lib", "regtest"))
+
+        def number(text, name):
+            return int(re.search(rf"\b{name}: u\d+ = ([\d_]+);", text)[1])
+
+        def settled(name):
+            return Settled(*map(int, re.search(rf"{name}: Settled = Settled {{\s*depth: (\d+),\s*delay: (\d+),", rules)
+                                .groups()))
+
+        self.assertEqual([number(source, name) for name in ("REGISTERED", "AUTHORIZED", "REFUNDED", "FILL")],
+                         [REGISTERED, AUTHORIZED, REFUNDED, FILL])
+        self.assertEqual([number(rules, name) for name in ("CSV_DELAY", "ROOM")], [CSV_DELAY, light_owner.ROOM])
+        self.assertEqual((settled("FUNDING"), settled("REFUND")), (FUNDING, REFUND))
+        self.assertIn(f"const LEAST_ROOM: u32 = {LEVEL} * ROOM;", source)
+        # A hash of 32 bytes and its leaf for each of the blocks that share one.
+        self.assertEqual(KEPT, 96 // int(re.search(r"kept: (\d+),", rules)[1]))
 
 
 class DepositTests(unittest.TestCase):
@@ -114,6 +152,10 @@ class DepositTests(unittest.TestCase):
         for node, expected in ((Node(other, {}), "wait"), (Node(grow(chain, 1), {}), "pay")):
             self.assertEqual(deposit(client, None, node, TERMS, None, 20, 20).step, expected)
         self.assertIn("no relayer", deposit(client, None, Node(chain, {}), TERMS, None, 21, 20).reason)
+        # The time counts from the last input on.
+        later = Client(learned(chain, GENESIS, 0, 300, last=5_000))
+        self.assertEqual([deposit(later, None, Node(chain, {}), TERMS, None, momentum, 20).step
+                          for momentum in (5_020, 5_021)], ["pay", "wait"])
         # The owner's node still catches up with the network.
         self.assertIn("The node's chain ends at block 29 and the client's at 30",
                       deposit(client, None, Node(grow(GENESIS, 29), {}), TERMS, None, 20, 20).reason)
@@ -128,6 +170,8 @@ class DepositTests(unittest.TestCase):
         step = deposit(client, None, long, TERMS, FUNDING_TX, 20, 20)
         self.assertEqual(step.step, "refused")
         self.assertIn("too long", step.reason)
+        longest = Node(chain, {FUNDING_TX: (10, PAID)}, coinbase=light_owner.LONGEST_FUNDING)
+        self.assertEqual(deposit(client, None, longest, TERMS, FUNDING_TX, 20, 20).step, "register")
         # The owner has taken the bitcoin back already, or can do so with the next block. The vault keeps what it holds.
         for blocks, unspent, expected in ((0, True, "register"), (1, True, "refused"), (0, False, "refused")):
             later = Node(grow(chain, blocks), {FUNDING_TX: (10, PAID)}, unspent=unspent)
@@ -178,6 +222,14 @@ class DepositTests(unittest.TestCase):
             self.assertEqual(answer["payment"]["outputs"], [
                 {f"address of 5120{terms.output_key.hex()}": "0.00050000"}, {"data": terms.commitment.hex()}])
         self.assertNotEqual(replace(TERMS, csv_delay=1_008).output_key, TERMS.output_key)
+        # Terms that no vault takes stop before anybody pays.
+        self.assertEqual(agreed(asked["terms"], 22), TERMS)
+        for more in ({"amount": 1}, {"amount": (1 << 64) - 1}, {"sats": 330}, {"sats": ALL}):
+            agreed({**asked["terms"], **more}, 22)
+        for more in ({"amount": 0}, {"amount": 1 << 64}, {"sats": 329}, {"sats": ALL + 1}, {"owner": "11" * 19},
+                     {"recipient": "00" * 32}):
+            with self.assertRaises(RegtestError):
+                agreed({**asked["terms"], **more}, 22)
 
 
 class RefundTests(unittest.TestCase):
@@ -208,6 +260,21 @@ class RefundTests(unittest.TestCase):
         node = Node(chain, {}, unspent=False)
         node.low = 25
         self.assertIn("It has looked from block 25 on", ask(320, record(), node, [REFUND_TX]).reason)
+
+    def test_a_block_up_to_the_root_is_settled(self):
+        chain = grow(GENESIS, 30)
+        # The client's clock says nothing about such a block, and it holds no more of it than a hash, if that.
+        for root, expected in ((21, "refund"), (20, "refund"), (19, "wait")):
+            client = Client(learned(chain, GENESIS, 0, 300, root=root))
+            node = Node(chain, {REFUND_TX: (20, None)})
+            step = refund(client, record(), node, TERMS.owner, FUNDING_TX, [REFUND_TX], 100)
+            self.assertEqual(step.step, expected)
+        # It has to be the root of the node's chain.
+        for root in (20, 21):
+            client = Client(learned(grow(GENESIS, 30, salt=1), GENESIS, 0, 300, root=root))
+            step = refund(client, record(), node, TERMS.owner, FUNDING_TX, [REFUND_TX], 100)
+            self.assertEqual(step.step, "wait")
+            self.assertIn("is not on the node's chain", step.reason)
 
     def test_it_says_when_nobody_keeps_the_client_running(self):
         chain = grow(GENESIS, 30)
@@ -259,6 +326,10 @@ class RefundTests(unittest.TestCase):
                          [("coinbase", 0), ("coinbase", 2 * PIECE), ("refund", None), ("coinbase", 0)])
         self.assertEqual((steps[0].evidence, steps[1].evidence), (coinbase[:PIECE], coinbase[2 * PIECE:]))
         self.assertTrue(steps[2].evidence.endswith(b" witness apart"))
+        for size, expected in ((light_owner.WHOLE, "refund"), (light_owner.WHOLE + 1, "coinbase")):
+            node = Node(chain, {REFUND_TX: (20, None)}, coinbase=size)
+            step = refund(client, record(), node, TERMS.owner, FUNDING_TX, [REFUND_TX], 100)
+            self.assertEqual(step.step, expected)
 
 
 class NodeTests(unittest.TestCase):
@@ -293,7 +364,7 @@ class NodeTests(unittest.TestCase):
         held = MAIN[107].transactions[1]
 
         def call(method, txid, *more):
-            self.assertEqual(txid, held.txid[::-1].hex())
+            self.assertEqual((txid, more), (held.txid[::-1].hex(), (0,) if method == "getrawtransaction" else ()))
             if code is not None:
                 raise RPCError(method, code)
             return {"getmempoolentry": {"vsize": 150}, "getrawtransaction": held.raw.hex()}[method]
@@ -307,6 +378,12 @@ class NodeTests(unittest.TestCase):
         code = -28
         with self.assertRaises(RPCError):
             node.waiting(held.txid)
+
+    def test_it_names_blocks_to_the_node_as_the_node_does(self):
+        shown = MAIN[107].hash[::-1].hex()
+        answers = {("getblockcount",): 108, ("getblockhash", 108): shown, ("getblockheader", shown): {"time": 5}}
+        node = light_owner.Node(SimpleNamespace(call=lambda *call: answers[call]))
+        self.assertEqual((node.low, node.hash(108), node.newest()), (0, MAIN[107].hash, {"time": 5}))
 
     def test_an_output_that_the_mempool_spends_is_spent(self):
         asked = []

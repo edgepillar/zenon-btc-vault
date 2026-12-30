@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
 import { awaited, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type Chain } from "./spv-client.js"
-import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
+import { follow, number, waiter, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
 const state = (momentum: number, revision = "1"): OwnerState => ({
@@ -232,4 +232,23 @@ test("asks the gateway beside an own executor only while the domain's shows noth
   assert.deepEqual(await chain(true, ["latest"]), ["pending 3", ["latest", "pending"]])
   assert.deepEqual(await chain(true, ["latest", "pending"]), ["pending is down", ["latest", "pending"]])
   assert.deepEqual(await chain(false, ["latest"]), ["latest is down", ["latest"]])
+})
+
+test("a wait ends with its time, or with the Momentum that it is for", async () => {
+  const past: bigint[] = []
+  let momentum = 9n
+  const wait = waiter({ momentum: async () => { past.push(momentum); return momentum++ } } as unknown as VaultClient)
+  const start = Date.now()
+  await wait(60_000, 9n)
+  assert.deepEqual(past, [9n])
+  await wait(0, 1_000n)
+  await wait(30)
+  assert.deepEqual(past, [9n])
+  assert.ok(Date.now() - start >= 29)
+  await wait(30, 1_000n)
+  assert.ok(Date.now() - start >= 58 && Date.now() - start < 30_000)
+})
+
+test("a number from the vault's storage reads as one, and an absent one as none", () => {
+  assert.deepEqual([number(null), number("0a"), number("ff".repeat(32))], [null, "10", ((1n << 256n) - 1n).toString()])
 })

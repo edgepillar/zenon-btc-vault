@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+from struct import pack
 import sys
 from types import SimpleNamespace
 import unittest
@@ -11,11 +12,12 @@ from unittest import mock
 from regtest import RegtestError
 from tests.light_records import record as written
 from tests.test_light_owner import FUNDING_TX, TERMS
-from tests.test_light_relayer import GENESIS, grow, learned, place
+from tests.test_light_relayer import GENESIS, Node, grow, learned, place
 from vault_evidence import light_status
 from vault_evidence.light_owner import AUTHORIZED, vault_key
 from vault_evidence.light_relayer import PLACE_SIZE, Client, Missing
 from vault_evidence.light_status import survey
+from vault_evidence.spv_evidence import Header
 
 
 def held_by(chain):
@@ -53,6 +55,12 @@ class StatusTests(unittest.TestCase):
         self.assertEqual((seen["lacks"], list(findings)), (4, ["silent", "behind"]))
         self.assertIn("for 61 Momentums", findings["silent"])
         self.assertIn("lacks 4", findings["behind"])
+        # The time counts from the last input on.
+        values = learned(chain, GENESIS, 0, 300, last=5_000)
+        self.assertEqual([list(look(values, chain, momentum=momentum)[1]) for momentum in (5_060, 5_061)],
+                         [[], ["silent"]])
+        # A node that has got to the root says nothing against the client either.
+        self.assertEqual(look(learned(chain, GENESIS, 0, 300, root=10), grow(GENESIS, 10))[1], {})
 
     def test_it_names_another_branch(self):
         chain = grow(GENESIS, 30)
@@ -78,6 +86,11 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(list(survey(Client(held_by(chain)), chain, 50, 3, 60, age=age, now=now)[1]), expected)
         self.assertEqual(list(survey(Client(held_by(chain)), grow(chain, 4), 50, 3, 60, age=1, now=60)[1]),
                          ["old", "behind"])
+        # What counts is the time in the newest block.
+        header = grow(chain, 1).header(31)
+        newer = Node([*chain.blocks, Header(header[:68] + pack("<I", 7_200) + header[72:])])
+        for now, expected in ((7_200 + 10_799, []), (7_200 + 10_800, ["old"])):
+            self.assertEqual(list(survey(Client(held_by(chain)), newer, 50, 3, 60, age=180, now=now)[1]), expected)
 
     def test_it_passes_on_what_the_node_warns_of(self):
         chain = grow(GENESIS, 30)

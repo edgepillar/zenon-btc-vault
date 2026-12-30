@@ -40,6 +40,18 @@ class RootTests(unittest.TestCase):
         for first, height in ((2_006, 2_015), (2_006, 2_046), (2_017, 2_030), (2_007, 2_016)):
             with self.assertRaises(RegtestError):
                 derive(b"".join(headers[first - 2_006:]), first, height)
+        with self.assertRaises(RegtestError):
+            derive(b"".join(headers) + bytes(1), 2_006, 2_030)
+        # Each block has to follow the one before, from the root's tenth ancestor on or from its period's start on.
+        for height, oldest in ((2_020, 2_010), (2_030, 2_016)):
+            for at in range(2_006, height + 2):
+                broken = list(headers)
+                broken[at - 2_006] = headers[at - 2_006][:-1] + b"\x01"
+                if oldest <= at < height:
+                    with self.assertRaises(RegtestError):
+                        derive(b"".join(broken), 2_006, height)
+                else:
+                    derive(b"".join(broken), 2_006, height)
         headers[20] = headers[20][:-1] + b"\x01"
         with self.assertRaises(RegtestError):
             derive(b"".join(headers), 2_006, 2_030)

@@ -3,10 +3,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS,
+  AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS, type Zenon,
 } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
-import { AccountPublisher, offer, type AccountNode } from "./spv-account.js"
+import { accountNode, AccountPublisher, offer, type AccountNode } from "./spv-account.js"
 
 const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
 const call = (data: string, toAddress = SETTLEMENT_ADDRESS) =>
@@ -110,11 +110,82 @@ test("signs a block again as the price rises and while others pay more", async (
   assert.ok(network.published.every((pays, version) => version === 0 || pays > network.published[version - 1]))
 })
 
+test("pays more after two Momentums without the block, or as soon as the price has passed it", async () => {
+  // What it has published by each Momentum, from the first on.
+  const seen = async (plasma: number, price: (now: bigint) => number, until: bigint) => {
+    const network = new Network(plasma, price, (_, now) => now >= until)
+    const counts: number[] = []
+    const { pass } = network
+    network.pass = () => {
+      counts.push(network.published.length)
+      pass.call(network)
+    }
+    await publisher(network).publish(call("slow"))
+    return [counts, network.published]
+  }
+  assert.deepEqual(await seen(1_000_000, () => 1_000, 105n), [[1, 1, 2, 2, 3, 3], [125_000, 156_250, 195_313]])
+  // The price is what the block pays, and then above it.
+  assert.deepEqual(await seen(1_000_000, (now) => now < 101n ? 1_000 : 1_250, 102n), [[1, 1, 2], [125_000, 156_250]])
+  assert.deepEqual(await seen(1_000_000, (now) => now < 101n ? 1_000 : 1_251, 102n), [[1, 2, 2], [125_000, 156_375]])
+  // What the first version pays counts for the next one. All that the account has may be just the price.
+  assert.deepEqual(await seen(250_000, () => 1_000, 103n), [[1, 1, 2, 2], [125_000, 156_250]])
+  assert.deepEqual(await seen(130_000, (now) => now < 101n ? 1_000 : 1_300, 102n), [[1, 2, 2], [125_000, 130_000]])
+  // An account that has given all it has waits, also while the price lies above that.
+  assert.deepEqual(await seen(125_000, () => 1_000, 105n), [[1, 1, 1, 1, 1, 1], [125_000]])
+  assert.deepEqual(await seen(125_000, (now) => now > 100n && now < 105n ? 1_300 : 1_000, 105n), [[1, 1, 1, 1, 1, 1], [125_000]])
+})
+
+test("an account with just enough plasma for the price publishes at once", async () => {
+  const network = new Network(BASE)
+  await publisher(network).publish(call("just enough"))
+  assert.deepEqual([network.published, network.proofs, network.now], [[BASE], 0, 101n])
+})
+
 test("waits for the price to fall if the account cannot pay it", async () => {
   // It could pay 1.1 times the lowest price, and the node asks for more until Momentum 110.
   const network = new Network(110_000, (now) => now < 110n ? 1_500 : 1_050)
   await publisher(network).publish(call("later"))
   assert.deepEqual([network.published, network.proofs, network.taken.length], [[110_000], 0, 1])
+  // Its QSR may give the lowest price and nothing more.
+  const least = new Network(BASE, (now) => now < 110n ? 1_500 : 1_000)
+  await publisher(least).publish(call("later"))
+  assert.deepEqual([least.published, least.proofs, least.taken.length], [[BASE], 0, 1])
+})
+
+test("needs no newer version once a Momentum has taken the last one on its way", async () => {
+  const network = new Network(1_000_000, () => 1_000, () => false)
+  const { publish } = network
+  network.publish = async (block) => {
+    const last = network.pool.get(1)
+    if (last !== undefined) {
+      network.pool.clear()
+      network.taken.push(last)
+    }
+    await publish(block)
+  }
+  const hash = await publisher(network).publish(call("taken"))
+  assert.deepEqual([network.published, network.taken.map((block) => block.hash.toString())], [[125_000], [hash.toString()]])
+})
+
+test("reads the account's next height, its oldest open block and the price as the node gives them", async () => {
+  const at = (height: number) => new AccountBlockTemplate({ ...call(String(height)), height, hash: EMPTY_HASH })
+  const read = (frontier: AccountBlockTemplate | null, open: number[], answer: object = {}) => accountNode({
+    ledger: {
+      getFrontierAccountBlock: async () => frontier, getFrontierMomentum: async () => ({ hash: EMPTY_HASH, height: 900 }),
+      getUnconfirmedBlocksByAddress: async () => ({ list: open.map(at) }),
+      getAccountBlockByHash: async () => open.length > 0 ? { confirmationDetail: open.length > 1 ? {} : undefined } : null,
+    },
+    embedded: { plasma: {} }, client: { sendRequest: async () => ({ availablePlasma: 5, basePlasma: 6, ...answer }) },
+  } as unknown as Zenon, key)
+  assert.deepEqual([(await read(null, []).next()).height, (await read(at(7), []).next()).height], [1, 8])
+  assert.equal((await read(at(7), []).next()).momentumAcknowledged.height, 900)
+  assert.deepEqual([await read(null, []).pending(), (await read(null, [9, 7, 8]).pending())?.height], [undefined, 7])
+  // One that the node does not know, one that no Momentum holds yet, and one in a Momentum.
+  const confirmed = await Promise.all([[], [1], [1, 2]].map(async (open) => await read(null, open).confirmed(EMPTY_HASH)))
+  assert.deepEqual(confirmed, [false, false, true])
+  // A node before Dynamic Plasma names no price of the moment.
+  assert.deepEqual(await read(null, []).quote(call("price")), { available: 5, base: 6, asked: 6 })
+  assert.deepEqual(await read(null, [], { requiredFusedPlasma: 9 }).quote(call("price")), { available: 5, base: 6, asked: 9 })
 })
 
 test("counts an earlier version that a Momentum took after all", async () => {

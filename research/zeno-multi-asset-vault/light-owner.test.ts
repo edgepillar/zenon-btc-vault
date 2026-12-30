@@ -1,12 +1,16 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
+import { chainId } from "zeno-client"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
-import { decided, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
+import { checkModule, decided, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
+import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
-import { ConfigError, runtimeChange, type Snapshot } from "./spv-client.js"
+import { ConfigError, runtimeChange, type Snapshot, type VaultClient } from "./spv-client.js"
 
 const COMMON = {
   zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
@@ -36,6 +40,22 @@ const WRONG: object[] = [
   { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
   { vault: { ...DEPOSIT.vault, rules: undefined } },
 ]
+
+test("nothing goes to another network, to another module, or to one that somebody could change", async () => {
+  const agreed = "01".repeat(32)
+  const check = async (chain: string, codeHash: string, immutable: boolean) => await checkModule({
+    chain: async () => chain, module: async () => ({ codeHash, immutable }),
+  } as unknown as VaultClient, "example", "ab".repeat(32), agreed)
+  const chain = chainId("example").toString()
+  assert.equal(await check(chain, agreed, true), chain)
+  const module = /^Error: The contract (ab){32} has another module, or one that its owner can change$/
+  for (const [on, codeHash, immutable, said] of [
+    ["another chain", agreed, true, /^Error: The gateway's domain is not on the network example$/],
+    [chain, "02".repeat(32), true, module], [chain, agreed, false, module], [chain, "02".repeat(32), false, module],
+  ] as const) {
+    await assert.rejects(check(on, codeHash, immutable), (error) => error instanceof ConfigError && said.test(`Error: ${error.message}`))
+  }
+})
 
 test("beside an executor of the owner's own they go by the batch with more inputs, or by the one that is there", async () => {
   const seen = async (latest: bigint | undefined, pending?: bigint) => {
@@ -240,6 +260,53 @@ test("a decision gets each value that it asks for once", async () => {
   assert.deepEqual(await decided<{ step: string }>({ a: "00" }, ask, fetch), { step: "00 null" })
   assert.deepEqual(read, ["b"])
   await assert.rejects(decided<{ step: string }>({ a: "00" }, async () => ({ missing: "a" }), fetch), /asks for a again/)
+})
+
+test("the decision hears of the state, of the module's rules and of what the owner has configured", async () => {
+  // A decision that asks for one more value and then answers what it was asked.
+  const repository = await mkdtemp(join(tmpdir(), "light-owner-"))
+  await mkdir(join(repository, "vault_evidence"))
+  await writeFile(join(repository, "vault_evidence", "light_owner.py"), [
+    "import json, sys", "asked = json.load(sys.stdin)",
+    "print(json.dumps({'args': sys.argv[1:], 'asked': asked} if 'ff' in asked['values'] else {'missing': 'ff'}))",
+  ].join("\n"))
+  const head = Buffer.from("head").toString("hex")
+  const key = recordKey("aa".repeat(32))
+  const stored: Record<string, string> = { [`0x${head}`]: "01", [`0x${key}`]: "02", "0xff": "03" }
+  const client = {
+    beside: false, momentum: async () => 5_000n, domain: async () => ({ domain: "open", received: 9n }), newest: async () => undefined,
+    snapshot: async () => ({
+      inputs: async () => 9n, leaf: async (name: string) => stored[name] ?? null, quota: async () => ({ purchased: 1_000, used: 300 }),
+    }),
+  } as unknown as VaultClient
+  const settled = { funding: { depth: 144, delay: 2_160 }, refund: { depth: 288, delay: 4_320 } }
+  const rules = { ...settled, client: { kept: 8 }, csvDelay: 1_008, room: 2_500 } as ModuleRules
+  const { from, quiet, ...least } = { ...DEPOSIT, repository }
+  const ask = async (config: Parameters<typeof lightIO>[1], way: "deposit" | "refund", of: string | null) => {
+    const io = lightIO(client, config, rules, way, { deposit: "named" }, of)
+    const { state, domain } = await io.read()
+    return { state, domain, told: await io.decide(state) as unknown }
+  }
+  const told = (way: "deposit" | "refund", values: object, more: object) => ({
+    args: ["--rpc-port", "8332", "--cookie", COMMON.bitcoin.cookie, way],
+    asked: {
+      deposit: "named", momentum: 5_000, values: { [head]: "01", ...values, ff: "03" }, from: 0,
+      rules: { kept: 8, settled: way === "deposit" ? settled.funding : settled.refund, csvDelay: 1_008, room: 2_500 }, ...more,
+    },
+  })
+  try {
+    // Before the payment there is no record to read. Only a deposit needs storage.
+    assert.deepEqual(await ask(least, "deposit", null), {
+      state: { vault: { momentum: "5000", head: "01", spare: 700 }, deposit: { record: null } }, domain: "open",
+      told: told("deposit", {}, { spare: 700 }),
+    })
+    assert.deepEqual(await ask({ ...least, from, quiet }, "refund", key), {
+      state: { vault: { momentum: "5000", head: "01" }, deposit: { record: "02" } }, domain: "open",
+      told: told("refund", { [key]: "02" }, { from, quiet }),
+    })
+  } finally {
+    await rm(repository, { recursive: true })
+  }
 })
 
 test("a state may lack the account's newest call until it holds what Settlement had received", async () => {
