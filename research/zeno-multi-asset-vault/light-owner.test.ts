@@ -10,6 +10,7 @@ import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
+import { draws, seeds } from "./random-draws.js"
 import { ConfigError, runtimeChange, type Snapshot, type VaultClient } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
 import { RevertedCall } from "./spv-relayer.js"
@@ -344,15 +345,7 @@ class Killed extends Error {}
 // may refuse one, executors run its inputs with those of others, may be down and may revert the call, and the gateway shows an older
 // state now and then. The program loses answers, gives up waiting, and is killed and started again. It returns how often that happened.
 async function world(seed: number) {
-  let state = seed
-  // mulberry32
-  const draw = () => {
-    state = state + 0x6d2b79f5 | 0
-    let mixed = Math.imul(state ^ state >>> 15, 1 | state)
-    mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
-    return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32
-  }
-  const chance = (part: number) => draw() < part
+  const { chance, below } = draws(seed)
   const [lost, kills, faults, behind] = [chance(0.5) ? 0.1 : 0, chance(0.5) ? 0.03 : 0, chance(0.5) ? 0.3 : 0, chance(0.5) ? 0.5 : 0]
   interface Call { hash: string; lands: number; arrives: number; input?: number; refused?: boolean; reverts: boolean }
   const calls: Call[] = []
@@ -405,7 +398,7 @@ async function world(seed: number) {
     })
     return await follow({
       read: async () => {
-        held = await answer(() => batches.at(chance(behind) ? -1 - Math.floor(draw() * 8) : -1) ?? batches[0] ?? 0)
+        held = await answer(() => batches.at(chance(behind) ? -1 - below(8) : -1) ?? batches[0] ?? 0)
         // The vault's head follows the chain.
         return { state: { vault: { momentum: String(now), head: String(held >> 3) }, deposit: calls.some((call) => done(call, held)) } }
       },
@@ -418,8 +411,8 @@ async function world(seed: number) {
         // None that is still out, and none that has worked.
         const open = calls.find((call) => call.refused !== true && (call.input === undefined || call.input >= executed || !call.reverts))
         if (open !== undefined) twice ??= `at ${now} it pays again, after ${JSON.stringify(calls)}`
-        const [lands, reverts] = [now + 1 + Math.floor(draw() * 5), chance(faults)]
-        const call: Call = { hash: String(calls.length), lands, arrives: lands + 1 + Math.floor(draw() * 5), reverts }
+        const [lands, reverts] = [now + 1 + below(5), chance(faults)]
+        const call: Call = { hash: String(calls.length), lands, arrives: lands + 1 + below(5), reverts }
         await answer(() => calls.push(call))
         await until(() => now >= call.lands || undefined)
         await until(() => call.input ?? call.refused)
@@ -432,7 +425,7 @@ async function world(seed: number) {
       wait: async () => {
         if (dead) throw new Killed()
         assert.ok(now < 20_000, `world ${seed}: it never ends`)
-        for (let some = Math.floor(draw() * 6); some >= 0; some -= 1) pass()
+        for (let some = below(6); some >= 0; some -= 1) pass()
       },
       log: () => {},
     }, 1)
@@ -451,7 +444,7 @@ async function world(seed: number) {
 
 test("in random domains a program that is killed and loses answers never pays a deposit twice", async () => {
   let [killed, again] = [0, 0]
-  for (let seed = 1; seed <= Number(process.env.WORLDS ?? 1_000); seed += 1) {
+  for (const seed of seeds(1_000)) {
     const seen = await world(seed)
     assert.equal(seen.twice, undefined, `world ${seed}: ${seen.twice}`)
     killed += seen.killed

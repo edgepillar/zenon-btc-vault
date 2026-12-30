@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { QSR_ZTS, settlement, ZNN_ZTS, type TokenStandard } from "znn-typescript-sdk"
+import { draws, seeds } from "./random-draws.js"
 import { ConfigError, type VaultClient } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
 import {
@@ -160,16 +161,7 @@ test("goes by what Settlement holds of a batch and of a message", async () => {
 // A domain whose batches, payments, gateway and other users a seed draws. Everything can go on between any two answers. A seed always
 // leads to the same course.
 async function world(seed: number) {
-  let state = seed
-  // mulberry32
-  const draw = () => {
-    state = state + 0x6d2b79f5 | 0
-    let mixed = Math.imul(state ^ state >>> 15, 1 | state)
-    mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
-    return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32
-  }
-  const chance = (part: number) => draw() < part
-  const below = (count: number) => Math.floor(draw() * count)
+  const { chance, below } = draws(seed)
   interface Message { outboxId: string; batchId: bigint; recipient: string | null; assetId: string | null; amount: string | null }
   const [size, phase] = [1 + below(3), below(300)]
   const [others, pauses, lost, lags] = [chance(0.5) ? 0.2 : 0, chance(0.3) ? 0.02 : 0, chance(0.5) ? 0.1 : 0, chance(0.5)]
@@ -280,7 +272,7 @@ async function world(seed: number) {
 
 test("in random domains it ends only once every payment has been sent", async () => {
   let [made, late] = [0, 0]
-  for (let seed = 1; seed <= Number(process.env.WORLDS ?? 1_000); seed += 1) {
+  for (const seed of seeds(1_000)) {
     const { batches, sent, now, lines, calls, refused, alone } = await world(seed)
     made += calls
     // Only what somebody else does meanwhile, or a pause, can make a call too late.

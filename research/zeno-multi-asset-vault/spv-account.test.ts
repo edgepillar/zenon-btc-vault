@@ -6,6 +6,7 @@ import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS, type Zenon,
 } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
+import { draws, seeds } from "./random-draws.js"
 import { accountNode, AccountPublisher, offer, type AccountNode } from "./spv-account.js"
 
 const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
@@ -329,14 +330,7 @@ test("only waits for a pending block of another kind", async () => {
 class Killed extends Error {}
 
 async function world(seed: number) {
-  let state = seed
-  // mulberry32
-  const chance = (part: number) => {
-    state = state + 0x6d2b79f5 | 0
-    let mixed = Math.imul(state ^ state >>> 15, 1 | state)
-    mixed = mixed + Math.imul(mixed ^ mixed >>> 7, 61 | mixed) ^ mixed
-    return ((mixed ^ mixed >>> 14) >>> 0) / 2 ** 32 < part
-  }
+  const { chance } = draws(seed)
   // In whole units, as the node counts it.
   const plasma = chance(0.2) ? 110_000 : BASE * (chance(0.3) ? 3 : 10)
   const [lost, busy, kills, strange] = [chance(0.5) ? 0.2 : 0, chance(0.5) ? 0.6 : 0.1, chance(0.5) ? 0.03 : 0, chance(0.3) ? 0.02 : 0]
@@ -451,7 +445,7 @@ async function world(seed: number) {
 
 test("in random networks each call lands once, in its order", async () => {
   const seen = { killed: 0, failed: 0 }
-  for (let seed = 1; seed <= Number(process.env.WORLDS ?? 200); seed += 1) {
+  for (const seed of seeds(200)) {
     const { killed, failed } = await world(seed)
     seen.killed += killed
     seen.failed += failed
