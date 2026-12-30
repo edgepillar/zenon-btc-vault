@@ -386,16 +386,17 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
 
   // Lets the depositor's program get the deposit back, and brings it to the depositor's account on L1 with another program,
   // which relays and releases it unless an executor comes first. If Settlement pays nothing out at first, `paused` runs once
-  // the program says so.
-  const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint, paused?: () => Promise<void>) => {
+  // the program says so. The coinbase of the refund's block goes first in so many `pieces`, if it is long.
+  const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint, paused?: () => Promise<void>, pieces = 0) => {
     const address = user.address.toString()
     const unreceived = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
     const existing = new Set(unreceived.list.map((block) => block.hash.toString()))
     const got = await runRefund("refund.json", deposit)
-    assert.deepEqual([got.ended, got.steps], [0, ["refund", "refunded"]])
-    assert.deepEqual(got.made.map(({ method, status }) => [method, status]), [["refund", "SUCCESS"]])
+    const methods = [...Array<string>(pieces).fill("coinbase"), "refund"]
+    assert.deepEqual([got.ended, got.steps], [0, [...methods, "refunded"]])
+    assert.deepEqual(got.made.map(({ method, status }) => [method, status]), methods.map((method) => [method, "SUCCESS"]))
     // The program has waited until Settlement held the call's batch.
-    const { sendHash } = got.made[0]
+    const { sendHash } = got.made[pieces]
     const paid = (await ctx.gateway.getReceipt(sendHash)).unverified
     assert.ok(paid.tag !== "pending" && await ctx.gateway.verifyReceipt(sendHash, paid))
     expectStatus(paid, "SUCCESS")

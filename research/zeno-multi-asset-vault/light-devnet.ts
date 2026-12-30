@@ -8,13 +8,14 @@
 // depositor's own program, light-deposit.ts, says what to pay, the depositor's wallet pays it, and the program
 // registers the deposit once the client has settled the payment. The depositor takes the one authorization, but no
 // payout comes, so after the CSV delay the wallet takes the bitcoin back. Then the relayer is killed, Core mines a
-// heavier branch that confirms this refund one block later, and Settlement's administrator pauses the domain. The
-// relayer starts again, tells its operator of the pause and sends nothing. Once the pause is over it answers with the
-// branch, and the refund's old proof stops working. The depositor's other program, light-refund.ts, waits until the new
-// branch has led for the contract's delay and gets the deposit back. By then the administrator has paused what
-// Settlement pays out. Somebody outside sees that, and the depositor's program hands nothing over. The executor has
-// stopped when the pause ends, so nobody relays the withdrawal but vault-withdraw.ts, with the depositor's own account.
-// Then the relayer's process ends as in a crash, and systemd starts it again while its Zenon node is down.
+// heavier branch that confirms this refund one block later, and Settlement's administrator pauses the domain. That
+// block has a long coinbase, as those of a pool that pays its miners from it. The relayer starts again, tells its
+// operator of the pause and sends nothing. Once the pause is over it answers with the branch, and the refund's old
+// proof stops working. The depositor's other program, light-refund.ts, waits until the new branch has led for the
+// contract's delay, hands the coinbase over in two pieces and gets the deposit back. By then the administrator has
+// paused what Settlement pays out. Somebody outside sees that, and the depositor's program hands nothing over. The
+// executor has stopped when the pause ends, so nobody relays the withdrawal but vault-withdraw.ts, with the depositor's
+// own account. Then the relayer's process ends as in a crash, and systemd starts it again while its Zenon node is down.
 //
 // Meanwhile the administrator has announced a change of the domain's runtime. The relayer tells its operator, and somebody
 // outside sees it. The depositor's program asks for no bitcoin then, unless the depositor names the change. It goes into
@@ -64,9 +65,9 @@ import { cookieDirectory } from "./light-service.js"
 const [artifact, work, repo] = process.argv.slice(2)
 // The contract's errors, and vault-spv's for a block that is not in the best chain.
 const BITCOIN_EVIDENCE = 1
-const TOO_EARLY = 7
 const REGISTERED = 10
 const CLOSED = 13
+const MISSING_PIECE = 14
 // For how long nobody reaches the Zenon node after a cut, in milliseconds.
 const CUT = 20_000
 const BLOCK_NOT_IN_CHAIN = "06"
@@ -270,11 +271,12 @@ async function lightVault(ctx: Ctx) {
     await told(heard, "raised", COMING, "change")
     const watched = await status("status-change.json", LIMITS)
     assert.ok(watched.ended === 1 && watched.findings.includes("change"), JSON.stringify(watched))
-    const refunding = await prove(main.refundTxidRpc, "--witness")
+    // The coinbase of this block does not fit one call.
+    const refunding = await prove(main.refundTxidRpc, "--witness", "--apart")
     assert.equal(refunding.height, fork.refundHeight)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
     await call(user, "refund", refund(old.evidence), { abortCode: BITCOIN_EVIDENCE, returnData: BLOCK_NOT_IN_CHAIN })
-    await call(user, "refund", refund(refunding.evidence), { abortCode: TOO_EARLY })
+    await call(user, "refund", refund(refunding.evidence), { abortCode: MISSING_PIECE })
 
     // The depositor's program waits for the delay, and proves the refund wherever the root is by then. Settlement does not pay
     // it out at first, and says so to everybody. Then nobody but the depositor is left to bring it to L1.
@@ -288,9 +290,9 @@ async function lightVault(ctx: Ctx) {
       assert.deepEqual([barred.ended, barred.payment], [null, undefined])
       await docker("stop", ctx.executor)
       await setPause(false, settlement.PauseScope.PAUSE_RELAY)
-    })
+    }, 2)
     await startExecutor(ctx.executor)
-    const { evidence } = await prove(main.refundTxidRpc, "--witness")
+    const { evidence } = await prove(main.refundTxidRpc, "--witness", "--apart")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
     // Nobody has to start a relayer again whose process has ended by itself, also while its node is still down.
     const nodeIsBack = vault.links.relayer.cut()
@@ -491,7 +493,7 @@ async function lightVault(ctx: Ctx) {
     await late("light-status", "LIGHT_STATUS", "status-1.json", `The Zenon node stands at Momentum ${enforced - 1}, .* spork "${SPORK}"`)
 
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v15", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v16", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       refund: { height: refunding.height, txid: main.refundTxidRpc, ...back },
