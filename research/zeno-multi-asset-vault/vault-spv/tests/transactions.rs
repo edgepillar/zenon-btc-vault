@@ -400,7 +400,8 @@ fn a_changed_refund_is_one_only_by_the_rule() {
 
 /// A proof that this block, the only one linked, holds a transaction, with its
 /// witness or without. Returns its txid and its bytes. With the coinbase read
-/// apart the answer has to be the same, but for the proof's own coinbase.
+/// apart the proof's own one does not count, and the answer has to be the same as
+/// with the right one in the proof.
 fn proven(block: &bitcoin::Block, witness: bool, proof: &[u8]) -> Result<([u8; 32], usize), Error> {
     let header = serialize(&block.header);
     let chain = FinalChain::verify(&header, 1, &block.block_hash().to_byte_array())?;
@@ -412,17 +413,35 @@ fn proven(block: &bitcoin::Block, witness: bool, proof: &[u8]) -> Result<([u8; 3
     let answer = answer.map(|found| (found.txid, found.tx.len()));
     #[cfg(feature = "pieces")]
     {
-        let coinbase = serialize(&strip(&block.txdata[0]));
-        let Ok(vault_spv::Progress::Whole(coinbase)) = vault_spv::Reading::start(&coinbase) else {
+        let read = serialize(&strip(&block.txdata[0]));
+        let Ok(vault_spv::Progress::Whole(coinbase)) = vault_spv::Reading::start(&read) else {
             panic!("a short coinbase is whole");
         };
-        let apart = if witness {
-            chain.verify_witness_under(&coinbase, &WitnessProof::decode(proof)?)
+        let (apart, whole) = if witness {
+            let shown = WitnessProof::decode(proof)?;
+            let right = WitnessProof {
+                coinbase: &read,
+                ..shown
+            };
+            (
+                chain.verify_witness_under(&coinbase, &shown),
+                chain.verify_witness(&right),
+            )
         } else {
-            chain.verify_transaction_under(&coinbase, &TxProof::decode(proof)?)
+            let shown = TxProof::decode(proof)?;
+            let right = TxProof {
+                coinbase: &read,
+                ..shown
+            };
+            (
+                chain.verify_transaction_under(&coinbase, &shown),
+                chain.verify_transaction(&right),
+            )
         };
-        let apart = apart.map(|found| (found.txid, found.tx.len()));
-        assert!(answer.is_err() || answer == apart, "{}", hex(proof));
+        let [apart, whole] =
+            [apart, whole].map(|found| found.ok().map(|found| (found.txid, found.tx.len())));
+        assert_eq!(apart, whole, "{}", hex(proof));
+        assert!(answer.is_err() || answer.ok() == apart, "{}", hex(proof));
     }
     answer
 }
@@ -482,6 +501,39 @@ fn every_transaction_of_a_block_is_proven_and_no_other() {
         }
     }
     assert!(repeated > 20, "{repeated} places repeat a transaction");
+}
+
+/// Such a transaction reads as two hashes, and so as a node of the tree. In the tree
+/// of the txids it is the one without its witness that counts, and in the other
+/// tree the one with it.
+#[test]
+fn a_transaction_of_sixty_four_bytes_is_refused_in_either_form() {
+    // With one empty item for a witness it is four bytes longer than without.
+    for (script, base, plain, whole) in [
+        (0, 60, true, false),
+        (3, 63, true, true),
+        (4, 64, false, false),
+        (5, 65, true, true),
+    ] {
+        let mut tx = filler(5);
+        tx.input[0].witness = Witness::from_slice(&[[0u8; 0]]);
+        tx.output = vec![TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51; script]),
+        }];
+        assert_eq!((tx.base_size(), tx.total_size()), (base, base + 4));
+        let id = tx.compute_txid();
+        let mut chain = Chain::new();
+        chain.mine(vec![filler(6), tx], 0);
+        let answer = |taken: bool, size: usize| match taken {
+            true => Ok((id.to_byte_array(), size)),
+            false => Err(Error::SixtyFourByteTransaction),
+        };
+        let proof = tx_proof(&chain, id);
+        assert_eq!(proven(chain.tip(), false, &proof), answer(plain, base));
+        let proof = encode_witness_proof(&chain, id);
+        assert_eq!(proven(chain.tip(), true, &proof), answer(whole, base + 4));
+    }
 }
 
 /// A chain with one block that holds these transactions, whatever they are.
@@ -564,4 +616,13 @@ fn a_branch_deeper_than_the_coinbases_is_refused() {
     };
     let refused = linked.verify_transaction(&proof);
     assert_eq!(refused.unwrap_err(), Error::MerkleMismatch);
+    #[cfg(feature = "pieces")]
+    {
+        let read = serialize(&first);
+        let Ok(vault_spv::Progress::Whole(coinbase)) = vault_spv::Reading::start(&read) else {
+            panic!("a short coinbase is whole");
+        };
+        let refused = linked.verify_transaction_under(&coinbase, &proof);
+        assert_eq!(refused.unwrap_err(), Error::MerkleMismatch);
+    }
 }
