@@ -103,10 +103,12 @@ export class AccountPublisher {
   }
 
   // Waits for a block that an earlier run left behind, which goes first. Only
-  // a call to Settlement is this program's own to sign again.
+  // a call to Settlement is this program's own to sign again. That run may
+  // have signed it more than once, and a Momentum can take a version that this
+  // one never saw. So any block in its place ends the wait.
   async finish(): Promise<void> {
     const left = await this.node.pending()
-    if (left !== undefined) await this.land(left, left.toAddress.toString() === SETTLEMENT_ADDRESS.toString())
+    if (left !== undefined) await this.land(left, left.toAddress.toString() === SETTLEMENT_ADDRESS.toString(), true)
   }
 
   private sign(tx: AccountBlockTemplate, place: Place, fusedPlasma: number): AccountBlockTemplate {
@@ -135,8 +137,8 @@ export class AccountPublisher {
   }
 
   // Waits until a Momentum holds the block or, if `again`, another version of
-  // it that pays more.
-  private async land(block: AccountBlockTemplate, again: boolean): Promise<Hash> {
+  // it that pays more. With `any` it takes whatever block has its place.
+  private async land(block: AccountBlockTemplate, again: boolean, any = false): Promise<Hash> {
     const versions = [block]
     let since: bigint | undefined
     return await this.settle(`a Momentum to take ${block.hash}`, async () => {
@@ -144,7 +146,10 @@ export class AccountPublisher {
         if (await this.node.confirmed(hash)) return hash
       }
       const made = await this.node.made(block.height)
-      if (made !== undefined && !among(made, versions) && await this.node.confirmed(made)) throw taken(block.height)
+      if (made !== undefined && !among(made, versions) && await this.node.confirmed(made)) {
+        if (any) return made
+        throw taken(block.height)
+      }
       if (!again) return undefined
       const { fusedPlasma: pays } = versions[versions.length - 1]
       const { available, asked } = await this.node.quote(block)
