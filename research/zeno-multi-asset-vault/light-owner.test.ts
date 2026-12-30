@@ -455,8 +455,9 @@ test("in random domains a program that is killed and loses answers never pays a 
 })
 
 // A domain whose batches a seed draws, and a client beside an executor of its operator's own. That one is ahead of Settlement and can
-// cut its last batch again, or it stands still, or another executor's batches come first. The domain's gateway lags behind Settlement or
-// runs ahead of the node, and either of them loses answers. Everything can go on between any two answers.
+// cut its last batch again, or it stands still, or another executor's batches come first. The domain's gateway lags behind Settlement, or
+// shows a batch that nobody else has, or a value that its proofs do not lead to. Either of them loses answers. Everything can go on
+// between any two answers.
 function batches(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   interface Batch { root: string; head: string; record: string | null; used: number; last: bigint }
@@ -470,7 +471,10 @@ function batches(t: TestContext, seed: number) {
   }
   const more = (chain: Batch[]) => (chain.at(-1)?.last ?? 0n) + BigInt(1 + below(3))
   const settled = [cut(0n)]
-  let [own, stands, shown, lost] = [settled.slice(), false, 1, chance(0.5) ? 0.05 : 0]
+  // One that only the domain's gateway has.
+  const alone: Batch = { root: "ff".repeat(32), head: "alone", record: "alone", used: -1, last: 999n }
+  const [lost, lies] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.05 : 0]
+  let [own, stands, shown] = [settled.slice(), false, 1]
   const move = () => {
     if (chance(0.02)) stands = !stands
     if (!stands) {
@@ -478,7 +482,8 @@ function batches(t: TestContext, seed: number) {
       if (chance(0.15) && own.length > settled.length) own = [...own.slice(0, -1), cut(more(own.slice(0, -1)))]
     }
     if (chance(0.2)) {
-      const next = own[settled.length]
+      // The own executor's next batch, if it stands on the last one, or another executor's.
+      const next = own[settled.length - 1] === settled.at(-1) ? own[settled.length] : undefined
       settled.push(next !== undefined && chance(0.8) ? next : cut(more(settled)))
     }
     // Where Settlement has taken another batch than the own executor's, that one starts again from there.
@@ -494,7 +499,7 @@ function batches(t: TestContext, seed: number) {
   }
   // Where the gateway holds the answer, and whether Settlement holds the batch.
   const at = (tag: string, asked: string | bigint) => {
-    const chain = tag === "pending" ? own : settled.slice(0, shown)
+    const chain = tag === "pending" ? own : chance(lies) ? [...settled.slice(0, shown), alone] : settled.slice(0, shown)
     const id = typeof asked === "bigint" ? Number(asked) : chain.length - 1
     const batch = chain[id]
     if (batch === undefined) throw new NotFoundError(`batch ${id} not found`, -32004)
@@ -504,6 +509,7 @@ function batches(t: TestContext, seed: number) {
   const proof = (tag: string, asked: string | bigint, proofs: number, result: (batch: Batch) => object) => answer(() => {
     const { id, batch, held } = at(tag, asked)
     const found = { batchId: id, postStateRoot: batch.root, result: result(batch) }
+    if (tag === "latest" && chance(lies)) return { ...found, result: result(alone), check: { proofs, pathsChecked: false } }
     return { ...held ? found : { unverified: found }, check: { proofs, pathsChecked: true } }
   })
   t.mock.method(globalThis, "setTimeout", (done: () => void) => {
@@ -524,19 +530,20 @@ function batches(t: TestContext, seed: number) {
       return held ? { unproven: { lastInputSeq }, postStateRoot } : { unverified: { lastInputSeq, postStateRoot } }
     }) } }),
   }) as unknown as VaultClient
-  return { client, all, below, lost, settled: () => (settled[shown - 1] as Batch).last }
+  const newest = () => ({ shown: (settled[shown - 1] as Batch).last, settled: (settled.at(-1) as Batch).last })
+  return { client, all, below, newest, answers: lost + lies === 0 }
 }
 
 test("in random domains all that a round reads is of one batch", async (t) => {
-  const seen = { read: 0, again: 0 }
+  const seen = { read: 0, again: 0, ahead: 0 }
   for (const seed of seeds(1_000)) {
-    const { client, all, below, lost, settled } = batches(t, seed)
+    const { client, all, below, newest, answers } = batches(t, seed)
     const reads: [string, (state: Snapshot) => Promise<unknown>][] = [
       ["record", (state) => state.leaf("0xcd")], ["used", async (state) => (await state.quota())?.used],
       ["last", async (state) => await state.inputs() - 1n],
     ]
     for (let round = 0; round < 5; round += 1) {
-      const before = settled()
+      const before = newest().shown
       try {
         const state = await newestBatch(client)
         const head = await state.leaf(`0x${HEAD_KEY}`)
@@ -545,9 +552,10 @@ test("in random domains all that a round reads is of one batch", async (t) => {
           const [name, read] = reads[below(reads.length)] as (typeof reads)[number]
           assert.equal(await read(state), batch?.[name as "last"], `world ${seed}: ${name} is of another batch`)
         }
-        // While the domain's gateway does not answer, a batch of the own executor's has to do, however old it is.
-        assert.ok(batch !== undefined && (lost > 0 || batch.last >= before), `world ${seed}: the domain's gateway had a newer batch`)
+        // Where the domain's gateway does not answer as it should, a batch of the own executor's has to do, however old it is.
+        assert.ok(batch !== undefined && (!answers || batch.last >= before), `world ${seed}: the domain's gateway had a newer batch`)
         seen.read += 1
+        seen.ahead += Number(batch.last > newest().settled)
       } catch (error) {
         if (error instanceof assert.AssertionError) throw error
         seen.again += 1
@@ -556,5 +564,5 @@ test("in random domains all that a round reads is of one batch", async (t) => {
     t.mock.reset()
   }
   // A round that names another batch in between would find it changed far more often.
-  assert.ok(seen.read > 4 * seen.again, JSON.stringify(seen))
+  assert.ok(seen.read > 4 * seen.again && seen.ahead > seen.read / 5, JSON.stringify(seen))
 })
