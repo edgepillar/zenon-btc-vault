@@ -302,6 +302,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-30-light-vault-one-retry.json":
         ("e9db4e1f10f7ade387c1a4519def7fce7a0f626a845fb8e6e452f4d09df56702",
          "manifest-2026-12-30-light-vault-one-retry.json", "SHA256SUMS-2026-12-30-light-vault-one-retry"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-30-light-vault-qsr-long-coinbase.json":
+        ("28586f946a844e78ed79f74d5b27336cf8ebb531e28b6146863c20fd2d78a7cb",
+         "manifest-2026-12-30-light-vault-qsr-long-coinbase.json", "SHA256SUMS-2026-12-30-light-vault-qsr-long-coinbase"),
 }
 
 
