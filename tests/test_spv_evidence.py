@@ -2,14 +2,16 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+from struct import pack
 import sys
 import unittest
 from unittest import mock
 
-from regtest import RegtestError
+from regtest import RegtestError, RPCError
 from vault_evidence import spv_evidence
-from vault_evidence.spv_evidence import (Block, Chain, Parameters, advance, answer_proposal, evidence,
-                                         final_evidence, prove, tx_proof, witness_proof)
+from vault_evidence.spv_evidence import (Block, Chain, NotInBlocks, Parameters, advance, answer_proposal, evidence,
+                                         final_evidence, find_one, hash256, merkle_branch, parse_transaction, prove,
+                                         tx_proof, witness_proof)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,6 +111,29 @@ class FakeRPC:
         return [self.hashes.index(call[1]) + 1 for call in self.calls if call[0] == "getblock" and call[2] == verbosity]
 
 
+def folded(leaf, index, branch):
+    """The root that a branch leads to, as the contract's verifier folds it."""
+    for level, other in enumerate(branch):
+        leaf = hash256(other + leaf if index >> level & 1 else leaf + other)
+    return leaf
+
+
+def variable(number):
+    """Bitcoin's compact form of a number."""
+    for limit, mark, size in ((0xfd, b"", 1), (1 << 16, b"\xfd", 2), (1 << 32, b"\xfe", 4)):
+        if number < limit:
+            return mark + number.to_bytes(size, "little")
+
+
+def block_of(coinbase, *transactions):
+    """A block with these transactions, whose root is folded from the last one's branch."""
+    raw = [coinbase, *transactions]
+    txids = [parse_transaction(each)[0].txid for each in raw]
+    last = len(raw) - 1
+    header = pack("<I", 4) + bytes(32) + folded(txids[last], last, merkle_branch(txids, last)) + pack("<III", 0, 0, 0)
+    return Block(header + variable(len(raw)) + b"".join(raw))
+
+
 def run(rpc, *flags):
     """The evidence CLI's output against `rpc`."""
     argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", *flags]
@@ -146,6 +171,143 @@ class EncodingTests(unittest.TestCase):
             Block(bytes(changed))
         with self.assertRaisesRegex(RegtestError, "do not link"):
             Chain(1, [MAIN[0], MAIN[2]])
+
+
+class ParsingTests(unittest.TestCase):
+    """What the blocks of the tests' small chains do not have."""
+
+    def test_reads_numbers_of_every_size(self):
+        read = spv_evidence._varint
+        for number, raw in ((0, "00"), (252, "fc"), (253, "fdfd00"), (0xffff, "fdffff"), (0x1_0000, "fe00000100"),
+                            (0xffff_ffff, "feffffffff"), (1 << 32, "ff0000000001000000")):
+            data = bytes.fromhex(raw)
+            self.assertEqual(read(b"\x07" + data + b"\x09", 1), (number, 1 + len(data)))
+            self.assertEqual(read(data, 0), (number, len(data)))
+            for cut in range(len(data)):
+                with self.assertRaisesRegex(RegtestError, "Truncated Bitcoin"):
+                    read(data[:cut], 0)
+
+    def test_reads_transactions_with_many_parts_and_long_scripts(self):
+        inputs = [bytes([at % 256]) * 36 + variable(at) + b"\x51" * at + b"\xff" * 4 for at in range(260)]
+        outputs = [(at, b"\x52" * (at * 300)) for at in range(254)]
+        body = (variable(260) + b"".join(inputs) + variable(254)
+                + b"".join(value.to_bytes(8, "little") + variable(len(script)) + script for value, script in outputs))
+        stacks = [[b"\x53" * (at % 3)] * (at % 4) for at in range(260)]
+        stacks[7] = [b"\x54" * 70_000]
+        witnesses = b"".join(variable(len(stack)) + b"".join(variable(len(item)) + item for item in stack)
+                             for stack in stacks)
+        start, end = pack("<I", 2), pack("<I", 9)
+        for raw, held in ((start + body + end, []), (start + b"\x00\x01" + body + witnesses + end, stacks)):
+            found, at = parse_transaction(b"\x07" + raw + b"\x09", 1)
+            self.assertEqual((found.raw, at), (raw, 1 + len(raw)))
+            self.assertEqual((found.outputs, found.witnesses), (outputs, held))
+            self.assertEqual(found.txid, hash256(start + body + end))
+        with self.assertRaisesRegex(RegtestError, "needs an input"):
+            parse_transaction(start + variable(0) + variable(1) + bytes(9) + end)
+
+    def test_every_leaf_of_a_tree_leads_to_its_root(self):
+        leaves = [hash256(bytes([at])) for at in range(70)]
+        for count in range(1, len(leaves) + 1):
+            # Bitcoin repeats the last hash of a level with an odd number of them.
+            level = leaves[:count]
+            while len(level) > 1:
+                level += level[-1:] * (len(level) % 2)
+                level = [hash256(b"".join(pair)) for pair in zip(level[::2], level[1::2])]
+            self.assertEqual(spv_evidence._merkle_root(leaves[:count]), level[0])
+            for index in range(count):
+                self.assertEqual(folded(leaves[index], index, merkle_branch(leaves[:count], index)), level[0])
+        with mock.patch.object(spv_evidence, "MAX_BRANCH_DEPTH", 3):
+            merkle_branch(leaves[:8], 7)
+            with self.assertRaisesRegex(RegtestError, "deeper than the verifier accepts"):
+                merkle_branch(leaves[:9], 8)
+
+    def test_proves_what_fits_and_no_coinbase(self):
+        def paying(size):
+            """A transaction of so many bytes with one output."""
+            script = size - 4 - 1 - 41 - 1 - 8 - 3 - 4
+            return (pack("<I", 2) + b"\x01" + b"\x11" * 36 + b"\x00" + bytes(4) + b"\x01" + bytes(8) + variable(script)
+                    + b"\x51" * script + bytes(4))
+
+        coinbase = MAIN[0].transactions[0].raw
+        for size, fits in ((65_535, True), (65_536, False)):
+            block = block_of(coinbase, paying(size))
+            chain, txid = Chain(7, [block]), block.transactions[1].txid
+            self.assertEqual(len(block.transactions[1].raw), size)
+            if fits:
+                self.assertTrue(tx_proof(chain, txid).endswith(b"\xff\xff" + block.transactions[1].raw))
+                continue
+            with self.assertRaisesRegex(RegtestError, "exceeds 65,535 bytes"):
+                tx_proof(chain, txid)
+        for build in (tx_proof, witness_proof):
+            with self.assertRaisesRegex(RegtestError, "cannot prove the coinbase"):
+                build(chain, block.transactions[0].txid)
+
+    def test_the_last_commitment_of_a_coinbase_counts(self):
+        raw = MAIN[FORK_HEIGHT - 1].transactions[1].raw
+        txid = parse_transaction(raw)[0].txid
+        commitment = hash256(hash256(bytes(32) + hash256(raw)) + b"\x07" * 32)
+        mark = spv_evidence.WITNESS_COMMITMENT
+
+        def proven(*scripts, reserved=(b"\x07" * 32,)):
+            outputs = b"".join(bytes(8) + variable(len(script)) + script for script in scripts)
+            coinbase = (pack("<I", 2) + b"\x00\x01\x01" + bytes(32) + b"\xff" * 4 + b"\x02\x51\x51" + b"\xff" * 4
+                        + variable(len(scripts)) + outputs + variable(len(reserved))
+                        + b"".join(variable(len(item)) + item for item in reserved) + bytes(4))
+            block = block_of(coinbase, raw)
+            proof = witness_proof(Chain(7, [block]), txid)
+            self.assertIn(b"\x07" * 32 + pack(">H", len(block.transactions[0].stripped)), proof)
+
+        # A script may go on behind it, and others may stand before it.
+        for scripts in ([mark + commitment], [mark + commitment + b"\x51"], [mark + bytes(32), mark + commitment],
+                        [mark + commitment, mark + commitment[:31]], [mark + commitment, b"\x51" * 40]):
+            proven(*scripts)
+        for scripts in ([mark + commitment, mark + bytes(32)], [mark + commitment[::-1]]):
+            with self.assertRaisesRegex(RegtestError, "does not commit to the block's witnesses"):
+                proven(*scripts)
+        for scripts, reserved in (([b"\x51"], (b"\x07" * 32,)), ([mark + commitment], ()),
+                                  ([mark + commitment], (b"\x07" * 31,)), ([mark + commitment], (b"\x07" * 32,) * 2)):
+            with self.assertRaisesRegex(RegtestError, "Expected a BIP 141 witness commitment"):
+                proven(*scripts, reserved=reserved)
+
+
+class SearchTests(unittest.TestCase):
+    def test_an_index_names_blocks_of_the_active_chain_within_the_bounds(self):
+        txid = MAIN[FORK_HEIGHT - 1].transactions[1].txid
+        for low, end in ((108, 108), (1, 114), (108, 114), (1, 108)):
+            rpc = FakeRPC(MAIN, index=True)
+            self.assertEqual((find_one(rpc, [txid], low, end), rpc.read(1)), ((txid, 108), []))
+        with self.assertRaisesRegex(NotInBlocks, "below the loaded blocks"):
+            find_one(FakeRPC(MAIN, index=True), [txid], 109, 114)
+        # The index still knows a block that another one has replaced, and one that is the newest of all.
+        for confirmations, read in ((-1, list(range(114, 107, -1))), (1, [])):
+            rpc = FakeRPC(MAIN, index=True)
+            call = rpc.call
+            rpc.call = lambda method, *params, **more: (
+                {"height": 108, "confirmations": confirmations} if method == "getblockheader"
+                else call(method, *params, **more))
+            self.assertEqual((find_one(rpc, [txid], 1, 114), rpc.read(1)), ((txid, 108), read))
+
+    def test_says_what_to_do_about_a_block_that_the_node_has_pruned(self):
+        txid = MAIN[FORK_HEIGHT - 1].transactions[1].txid
+
+        def pruned(code):
+            rpc = FakeRPC(MAIN)
+            call = rpc.call
+
+            def answer(method, *params, **more):
+                if method == "getblock" and rpc.hashes.index(params[0]) + 1 <= 110:
+                    raise RPCError(method, code)
+                return call(method, *params, **more)
+            rpc.call = answer
+            return rpc
+
+        with self.assertRaisesRegex(RegtestError, "does not have block 110, and no block above that holds"):
+            find_one(pruned(-1), [txid], 1, 114)
+        with self.assertRaisesRegex(RegtestError, f"`getblockfrompeer {MAIN[107].hash[::-1].hex()}`"):
+            Chain.from_rpc(pruned(-1), 108, 112)
+        # Any other error is not for this.
+        with self.assertRaises(RPCError):
+            find_one(pruned(-28), [txid], 1, 114)
 
 
 class RelayerTests(unittest.TestCase):

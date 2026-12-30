@@ -45,6 +45,7 @@ class FindTests(unittest.TestCase):
     def test_an_unspent_output_tells_where_its_transaction_is(self):
         self.assertEqual(self.found(Node(106), [FUNDING], 0), (FUNDING, 102))
         self.assertEqual(self.found(Node(114), [OTHER, REFUND], 0, spends=(FUNDING, 0)), (REFUND, 108))
+        self.assertEqual(find(Node(106), [FUNDING], 1, 102), (FUNDING, 102))
         # The block came after the tip was read.
         self.assertIsNone(find(Node(106), [FUNDING], 1, 101))
 
