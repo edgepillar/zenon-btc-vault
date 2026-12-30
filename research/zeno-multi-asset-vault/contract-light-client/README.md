@@ -204,15 +204,24 @@ answers get lost and the program is killed and started again:
   back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
   for other things, transactions lose their coins and the node starts again. Of
   all the payments for one deposit only one may ever be able to confirm, and
-  only the payout or the refund may spend it. CI plays three of these worlds.
-  On 30 December 2026 [735
-  others](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52800649836)
-  passed.
+  only the payout or the refund may spend it.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
   once, although the module goes in chunks of which a pause may keep some out.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
   meanwhile and however far the gateway lags.
+- [What a round reads](../light-owner.test.ts) has to be of one batch that
+  Settlement or the operator's own executor holds, also where a gateway shows
+  something else.
+
+CI plays a few of these with every change. On 30 December 2026 it played
+[3.6 million of a deposit's worlds, 1.2 million each of an account's calls and of
+the reads, 18,000
+deployments](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825206373),
+[1.2 million
+withdrawals](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52828136221)
+and [3,050 of the
+wallets' worlds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52829905574).
 
 ## Your nodes
 

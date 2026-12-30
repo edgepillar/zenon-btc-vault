@@ -966,6 +966,18 @@ payout and the refund too, two payments for one deposit could confirm in 126 of
 [2026-12-30 light vault random worlds manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-random-worlds.json) ·
 [2026-12-30 light vault random worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-random-worlds)
 
+A ninety-eighth added seven logs. Two are of devnet runs with nothing new in the
+flow, at `2b51232` and `d80e896`. One plays 3.6 million random worlds of a
+deposit's program, 1.2 million each of an account's calls and of the reads, and
+18,000 deployments. All of these passed. Of its 480,000 worlds of the withdrawal
+five ran out of time, since many rounds fail where answers get lost, and with
+more time 1.2 million passed in the next one. In the fifth 3,050 worlds of the
+wallets passed, and one ended with an error of Bitcoin Core's that the program
+now passes over. The last two put 779 and 583 small faults into the programs, of
+which 163 and 101 went unnoticed.
+[2026-12-30 light vault many worlds manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-many-worlds.json) ·
+[2026-12-30 light vault many worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-many-worlds)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
