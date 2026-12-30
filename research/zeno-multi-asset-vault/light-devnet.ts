@@ -340,6 +340,9 @@ async function lightVault(ctx: Ctx) {
     assert.equal(await bound(), BigInt(DEPOSIT_QSR))
     const sentQsr = BigInt(DEPOSIT_QSR + rules.fees.QSR)
     await publishBlock(stranger, AccountBlockTemplate.send(user.address, QSR_ZTS, sentQsr))
+    await waitFor("the QSR to wait for the depositor", 180_000, async () =>
+      (await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)).list
+        .some(({ tokenStandard }) => tokenStandard.toString() === QSR_ZTS.toString()) ? true : undefined)
     const { received } = await receive("no-qsr.json")
     assert.deepEqual(received.filter(({ token }) => token === "QSR").map(({ amount, from }) => [amount, from]),
       [[sentQsr.toString(), stranger.address.toString()]])
