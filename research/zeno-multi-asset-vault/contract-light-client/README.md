@@ -202,9 +202,12 @@ answers get lost and the program is killed and started again:
   an old one.
 - [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and taken
   back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
-  for other things and the node starts again. Of all the payments for one
-  deposit only one may ever be able to confirm, and only the payout or the
-  refund may spend it.
+  for other things, transactions lose their coins and the node starts again. Of
+  all the payments for one deposit only one may ever be able to confirm, and
+  only the payout or the refund may spend it. CI plays three of these worlds.
+  On 30 December 2026 [735
+  others](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52800649836)
+  passed.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
   once, although the module goes in chunks of which a pause may keep some out.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
