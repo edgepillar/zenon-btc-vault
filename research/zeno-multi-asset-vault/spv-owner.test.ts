@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { awaited, current, frontier, renewed, type Chain } from "./spv-client.js"
+import { awaited, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, type Chain } from "./spv-client.js"
 import { follow, type OwnerState, type OwnerStep } from "./spv-owner.js"
 import { ONE_SEND_EVIDENCE, reasonOf, RevertedCall, type DomainView } from "./spv-relayer.js"
 
@@ -184,4 +184,33 @@ test("makes a client anew after its time, and goes on with the last one while it
     seen.push(await get())
   }
   assert.deepEqual(seen, [1, 1, 1, 1, 2, 2, 3])
+})
+
+test("a read that is a part of another one does not multiply the tries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  // How often the inner read was tried, and how many seconds both together waited.
+  const tries = async (errors: (tried: number) => Error | undefined, attempts?: number) => {
+    let [tried, polls, done] = [0, 0, false]
+    const inner = async () => {
+      tried += 1
+      const error = errors(tried)
+      if (error !== undefined) throw error
+      return tried
+    }
+    const both = retried(async () => await retried(inner, attempts)).catch((error: Error) => error.name).finally(() => { done = true })
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve))
+      if (done) break
+      polls += 1
+      t.mock.timers.tick(POLL_MS)
+    }
+    return [await both, tried, polls * POLL_MS / 1_000]
+  }
+  const stale = new StaleAnswerError("zeno_read", "a batch behind")
+  assert.deepEqual(await tries((tried) => tried < 4 ? stale : undefined), [4, 4, 6])
+  assert.deepEqual(await tries(() => stale), ["StaleAnswerError", READ_ATTEMPTS, 18])
+  // Where the inner one is worth more tries, the outer one leaves it at that.
+  assert.deepEqual(await tries(() => new StaleAnswerError("zeno_read", "not finalized there yet"), 25), ["StaleAnswerError", 25, 48])
+  // Another reason than that is none to try again.
+  assert.deepEqual(await tries(() => new Error("gone")), ["Error", 1, 0])
 })
