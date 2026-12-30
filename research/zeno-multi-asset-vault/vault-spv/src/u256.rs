@@ -348,6 +348,59 @@ mod tests {
         }
     }
 
+    /// The examples of Bitcoin Core's `arith_uint256_tests.cpp`, and the largest
+    /// digits that fit at the top.
+    #[test]
+    fn compact_reads_as_in_bitcoin_core() {
+        for (compact, digits, shift) in [
+            (0x0112_3456, 0x12, 0),
+            (0x0212_3456, 0x1234, 0),
+            (0x0312_3456, 0x12_3456, 0),
+            (0x0412_3456, 0x12_3456, 8),
+            (0x0500_9234, 0x9234, 16),
+            (0x2012_3456, 0x12_3456, 232),
+            (0x207f_ffff, 0x7f_ffff, 232),
+            (0x2100_ffff, 0xffff, 240),
+            (0x2200_00ff, 0xff, 248),
+        ] {
+            let expected = U256::from_u64(digits).shl(shift);
+            assert_eq!(U256::from_compact(compact), Some(expected), "{compact:x}");
+        }
+        for zero in [
+            0,
+            0x0012_3456,
+            0x0100_3456,
+            0x0200_0056,
+            0x0300_0000,
+            0x0092_3456,
+            0x0180_3456,
+            0x0280_0056,
+            0x0380_0000,
+        ] {
+            assert_eq!(U256::from_compact(zero), None, "{zero:x}");
+        }
+        for (negative, positive) in [
+            (0x01fe_dcba, 0x017e_dcba),
+            (0x0380_0001, 0x0300_0001),
+            (0x04ff_ffff, 0x047f_ffff),
+        ] {
+            assert_eq!(U256::from_compact(negative), None);
+            assert!(U256::from_compact(positive).is_some());
+        }
+        // Each has a digit beyond the top, and all but the last one below it too.
+        for overflowing in [0x2101_0001, 0x2200_0101, 0x2201_0001, 0x2300_0001] {
+            assert_eq!(U256::from_compact(overflowing), None, "{overflowing:x}");
+        }
+        for (compact, shortest) in [
+            (0x0112_3456, 0x0112_0000),
+            (0x0212_3456, 0x0212_3400),
+            (0x0500_9234, 0x0500_9234),
+        ] {
+            let target = U256::from_compact(compact).unwrap();
+            assert_eq!(target.to_compact(), shortest);
+        }
+    }
+
     #[test]
     fn compact_refuses_negative_zero_and_overflowing_encodings() {
         assert_eq!(U256::from_compact(0x0492_3456), None);

@@ -172,6 +172,33 @@ fn a_header_keeps_bitcoins_bounds_on_time() {
     assert_eq!(attempt(late), Ok(()));
 }
 
+/// Times that jump back and forth. Each block comes in an input of its own, which
+/// opens the client anew as the contract does. So the storage has to tell the times
+/// of all the eleven blocks that bound the next one.
+#[test]
+fn a_header_keeps_the_bound_on_time_across_inputs() {
+    let mut random = Random::new(6);
+    let (mut client, genesis) = client();
+    let (mut tip, mut times) = (genesis, [genesis.time; 11]);
+    for _ in 0..200 {
+        let mut sorted = times;
+        sorted.sort();
+        let median = sorted[5];
+        let early = mine(&tip, median, true, &mut random);
+        let refused = relay(&mut client, &[early], after(0));
+        assert_eq!(refused, Err(Refusal::TimeTooOld));
+        // Half of them have the earliest time that there is.
+        let later = random.below(2) * random.below(7_200);
+        tip = mine(&tip, median + 1 + later as u32, true, &mut random);
+        relay(&mut client, &[tip], after(0)).unwrap();
+        times.rotate_left(1);
+        times[10] = tip.time;
+        let stored = client.store().afresh();
+        client = LightClient::open(rules_with(DEPTH), stored).expect("a client");
+    }
+    assert_eq!(client.tip().hash, tip.hash);
+}
+
 #[test]
 fn a_refused_stretch_changes_nothing() {
     let mut random = Random::new(5);

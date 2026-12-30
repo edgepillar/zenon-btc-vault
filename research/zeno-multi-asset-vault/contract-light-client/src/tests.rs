@@ -12,7 +12,7 @@ use btc_light_client::{LightClient, Momentum, Rules};
 use sha2::{Digest, Sha256};
 use vault_spv::{ChainPoint, Network, TxProof, WitnessProof, compact_header, split_evidence};
 use zeno_contract::{AssetId, ContractId, Hash32};
-use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256};
+use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::network::{FEE_QSR, FEE_ZNN, ROOT, ROOT_TIMES, RULES};
 use crate::vault::VaultError;
@@ -217,6 +217,12 @@ impl Domain {
         self.domain.storage(&self.contract, key)
     }
 
+    /// The deposit's record, under the key that follows from its outpoint.
+    fn record(&mut self) -> Vec<u8> {
+        let key = sha3_256(&[b"vault", &bytes("funding_txid"), &[0; 4]]);
+        self.leaf(&key).expect("a record")
+    }
+
     /// The height of the client's root.
     fn root(&mut self) -> u32 {
         let head = self.leaf(b"head").expect("a client");
@@ -294,6 +300,40 @@ fn fixture() -> Fixture {
     }
 }
 
+/// A record as the parties' programs read it: the terms, the state, and the input
+/// that changed it last. It has room for what comes of a coinbase until the vault
+/// has paid back.
+fn record(fixture: &Fixture, owner: Account, state: u8, input: u64) -> Vec<u8> {
+    let room = [0; 77];
+    [
+        &owner.address().to_bytes()[..],
+        &ZNN.to_zts(),
+        &fixture.deposit.to_be_bytes(),
+        &fixture.payout_sats.to_be_bytes(),
+        &bytes("recipient"),
+        &bytes("refund_key"),
+        &[state],
+        &input.to_be_bytes(),
+        if state == 3 { &[] } else { &room },
+    ]
+    .concat()
+}
+
+/// The input that changed a record last.
+fn input(record: &[u8]) -> u64 {
+    u64::from_be_bytes(record[111..119].try_into().expect("8 bytes"))
+}
+
+/// The asset of a token standard as wallets show it, in bech32.
+fn token(shown: &str) -> AssetId {
+    let digits = &shown["zts1".len()..shown.len() - 6];
+    let value = digits.chars().fold(0u128, |value, digit| {
+        let digit = "qpzry9x8gf2tvdw0s3jn54khce6mua7l".find(digit);
+        value << 5 | digit.expect("a digit") as u128
+    });
+    AssetId::from_zts(value.to_be_bytes()[6..].try_into().expect("10 bytes"))
+}
+
 fn root() -> ChainPoint {
     ChainPoint::from_bytes(&ROOT)
 }
@@ -359,6 +399,17 @@ fn a_deposit_needs_a_settled_funding_output_with_its_terms() {
         receipt.assert_error(&bitcoin(FUNDING_MISMATCH));
         assert_eq!(receipt.claimed_deposit, U256::ZERO);
     }
+    // An output has to hold as much as nodes relay, and no more than there is.
+    let all = 2_100_000_000_000_000;
+    for (sats, error) in [
+        (329, VaultError::InvalidTarget),
+        (330, bitcoin(FUNDING_MISMATCH)),
+        (all, bitcoin(FUNDING_MISMATCH)),
+        (all + 1, VaultError::InvalidTarget),
+    ] {
+        let receipt = domain.register(owner, sats, fixture.attached, funding);
+        receipt.assert_error(&error);
+    }
     // The fee is no deposit.
     for (asset, fee) in [(ZNN, FEE_ZNN), (QSR, FEE_QSR)] {
         for attached in [1, fee] {
@@ -371,6 +422,9 @@ fn a_deposit_needs_a_settled_funding_output_with_its_terms() {
     more[23] = 1;
     let more = domain.register(owner, sats, (asset, U256::from_be_bytes(more)), funding);
     more.assert_error(&VaultError::InvalidTarget);
+    // It takes Zenon's two coins and nothing else.
+    assert_eq!(ZNN, token("zts1znnxxxxxxxxxxxxx9z4ulx"));
+    assert_eq!(QSR, token("zts1qsrxxxxxxxxxxxxxmrhjll"));
     let unknown = (AssetId::from_zts([7; 10]), attached);
     let receipt = domain.register(owner, sats, unknown, funding);
     receipt.assert_error(&VaultError::UnsupportedAsset);
@@ -402,7 +456,9 @@ fn a_deposit_needs_room_for_the_blocks_to_come() {
         fill.assert_success();
         assert_eq!(domain.room(), room + FILL);
     }
-    // It keeps no more than it may need, whoever calls.
+    // It keeps no more than it may need, whoever calls: room for 96 blocks, and a
+    // quarter more.
+    assert_eq!((LEAST_ROOM, MOST_ROOM), (96 * 208, 120 * 208));
     let calls = domain.fill();
     assert_eq!(domain.room(), MOST_ROOM);
     assert_eq!(
@@ -462,6 +518,8 @@ fn a_vault_authorizes_once() {
     let fixture = fixture();
     let mut domain = registered(&fixture);
     let (owner, sats) = (domain.owner, fixture.payout_sats);
+    let taken = input(&domain.record());
+    assert_eq!(domain.record(), record(&fixture, owner, 1, taken));
     let foreign = domain.authorize(domain.anyone, ZNN, sats);
     foreign.assert_error(&VaultError::UnknownVault);
     for (asset, amount) in [(QSR, sats), (ZNN, sats - 1)] {
@@ -469,8 +527,12 @@ fn a_vault_authorizes_once() {
         altered.assert_error(&VaultError::TargetMismatch);
     }
     domain.authorize(owner, ZNN, sats).assert_success();
+    // After the deposit came a relay and three calls that the vault refused.
+    let authorized = record(&fixture, owner, 2, taken + 5);
+    assert_eq!(domain.record(), authorized);
     let again = domain.authorize(owner, ZNN, sats);
     again.assert_error(&VaultError::Closed);
+    assert_eq!(domain.record(), authorized);
 }
 
 /// Whether the refund ends the vault after its authorization or without one.
@@ -478,6 +540,7 @@ fn refunds(authorized: bool) {
     let fixture = fixture();
     let mut domain = registered(&fixture);
     let (owner, sats) = (domain.owner, fixture.payout_sats);
+    let taken = input(&domain.record());
     if authorized {
         domain.authorize(owner, ZNN, sats).assert_success();
     }
@@ -500,6 +563,9 @@ fn refunds(authorized: bool) {
         amount: U256::from(fixture.deposit),
     };
     assert_eq!(receipt.outbox, [paid]);
+    // After the deposit came three relays, seven ticks, and three refused refunds.
+    let ended = taken + 14 + u64::from(authorized);
+    assert_eq!(domain.record(), record(&fixture, owner, 3, ended));
     for again in [
         domain.refund(owner, &fixture.first_refund),
         domain.authorize(owner, ZNN, sats),

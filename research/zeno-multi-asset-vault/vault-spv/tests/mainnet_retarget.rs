@@ -18,8 +18,11 @@ struct Block {
 }
 
 fn blocks() -> Vec<Block> {
-    include_str!("mainnet-retarget.txt")
-        .lines()
+    read(include_str!("mainnet-retarget.txt"))
+}
+
+fn read(text: &str) -> Vec<Block> {
+    text.lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -146,6 +149,35 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
     let chain = HeaderChain::verify(Network::Bitcoin, passed, &presented, hashes()).unwrap();
     let depth = chain.depth_at_checkpoint(7).unwrap();
     chain.buried(RETARGET_HEIGHT + 1, &depth).unwrap();
+}
+
+/// One piece with blocks below the retarget and above it. Each of them counts with
+/// the work of its own period.
+#[test]
+fn a_piece_across_the_retarget_counts_each_blocks_own_work() {
+    let (blocks, below) = (blocks(), read(include_str!("mainnet-below-retarget.txt")));
+    assert_eq!(below[2].height, RETARGET_HEIGHT - 2);
+    let base = checkpoint(&blocks[0], &below[0]);
+    let piece: Vec<&Block> = below[1..].iter().chain(&blocks[1..6]).collect();
+    let records: Vec<u8> = piece
+        .iter()
+        .flat_map(|block| vault_spv::compact_header(&block.header))
+        .collect();
+    let chain = HeaderChain::verify(Network::Bitcoin, base, &records, hashes()).unwrap();
+    let mut total = bitcoin::Work::from_be_bytes([0; 32]);
+    for block in piece {
+        let header: bitcoin::block::Header =
+            bitcoin::consensus::deserialize(&block.header).unwrap();
+        total = total + header.work();
+        let point = chain.point_at(block.height).unwrap();
+        assert_eq!(point.bits, header.bits.to_consensus());
+        assert_eq!(
+            point.chain_work,
+            U256::from_be_bytes(total.to_be_bytes()),
+            "height {}",
+            block.height
+        );
+    }
 }
 
 fn decode(hex: &str) -> Vec<u8> {

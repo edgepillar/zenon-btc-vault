@@ -409,6 +409,20 @@ fn tells_which_blocks_a_chain_holds() {
 }
 
 #[test]
+fn a_chain_has_less_than_a_period_and_no_more_than_its_room() {
+    let records = vec![0; 2_016 * COMPACT_HEADER_SIZE];
+    let refused = |count: usize, room: usize| {
+        let records = &records[..count * COMPACT_HEADER_SIZE];
+        let mut hashes = vec![[0; 32]; room];
+        HeaderChain::verify(Network::Regtest, genesis(), records, &mut hashes).unwrap_err()
+    };
+    assert_eq!(refused(2_016, 2_016), Error::Malformed);
+    assert_eq!(refused(2_015, 2_014), Error::Malformed);
+    // Nobody has mined these.
+    assert_eq!(refused(2_015, 2_015), Error::InsufficientProofOfWork);
+}
+
+#[test]
 fn refuses_a_short_chain() {
     let scenario = Scenario::new(COMMITMENT);
     // The funding block as the tip has no descendant.
