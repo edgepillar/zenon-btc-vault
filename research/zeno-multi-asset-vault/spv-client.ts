@@ -650,9 +650,8 @@ export class VaultClient {
 
   // Publishes the send that makes `data` an input of the domain. Settlement
   // takes a longer payload in chunks and keeps them under its hash for about
-  // eight hours. It receives the blocks of one account in their order, so the
-  // chunks that it holds are the first ones, and a try after one that failed
-  // sends only the rest. The finalize pays the payload's fee in ZNN.
+  // eight hours, so a try after one that failed sends only the rest. The
+  // finalize pays the payload's fee in ZNN.
   private async publishCall(data: Uint8Array, attached?: Attached): Promise<Hash> {
     const { domainId } = this.options.zenon
     const { plasmaLimit, key } = this.caller
@@ -664,15 +663,33 @@ export class VaultClient {
     const prices = await api.getPeripheryConfig()
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(data, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
+    const start = api.chunkedInputStart(domainId, this.contractId, plasmaLimit, plan.payloadHash, plan.totalSize, plan.chunkCount)
+    const chunks = plan.chunks.map(({ index, chunkHash, data: part }) =>
+      api.chunkedInputChunk(domainId, plan.payloadHash, index, chunkHash, part))
     const record = await api.getChunkedInputRecord(domainId, key.address, plan.payloadHash)
     const live = record !== null && !record.isExpired
-    if (!live) {
-      await this.publish(api.chunkedInputStart(domainId, this.contractId, plasmaLimit, plan.payloadHash, plan.totalSize, plan.chunkCount))
-    }
-    for (const chunk of plan.chunks.slice(live ? record.receivedCount : 0)) {
-      await this.publish(api.chunkedInputChunk(domainId, plan.payloadHash, chunk.index, chunk.chunkHash, chunk.data))
-    }
+    const held = live ? await this.held(start, chunks) : new Set()
+    if (!live) await this.publish(start)
+    for (const chunk of chunks) if (!held.has(chunk)) await this.publish(chunk)
     return await this.publish(api.chunkedInputFinalize(domainId, plan.payloadHash, plan.fee))
+  }
+
+  // The chunks that Settlement has taken since it took the start. It says only
+  // how many there are, and a pause can keep one out and let the next ones in.
+  // So the account's own blocks have to tell.
+  private async held(start: AccountBlockTemplate, chunks: AccountBlockTemplate[]): Promise<Set<AccountBlockTemplate>> {
+    const { key, publisher } = this.caller
+    await publisher.finish()
+    const found = new Set<AccountBlockTemplate>()
+    // The node lists the newest block first, up to a thousand.
+    for (const block of (await this.zenon.ledger.getAccountBlocksByPage(key.address)).list) {
+      if (block.toAddress.toString() !== SETTLEMENT_ADDRESS.toString()) continue
+      const same = [start, ...chunks].find(({ data }) => data.equals(block.data))
+      if (same === undefined || !await this.took(block.hash)) continue
+      if (same === start) break
+      found.add(same)
+    }
+    return found
   }
 
   // The template of a call that carries `data` in one send.

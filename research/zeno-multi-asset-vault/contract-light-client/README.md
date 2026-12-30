@@ -204,6 +204,8 @@ answers get lost and the program is killed and started again:
   replaced with a wallet of Bitcoin Core, while blocks come and go, the wallet
   pays for other things and the node starts again. Of all the payments for one
   deposit only one may ever be able to confirm.
+- [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
+  once, although the module goes in chunks of which a pause may keep some out.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
   meanwhile and however far the gateway lags.
