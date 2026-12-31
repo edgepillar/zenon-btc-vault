@@ -55,8 +55,9 @@ SEQUENCE = 0xFFFFFFFD
 ANCHOR = "51024e73"
 # After how many blocks a wallet takes for granted that a transaction stays in the chain.
 SETTLED = 6
-# How `join` names a deposit's output in the wallet, and among how many outputs of a payment `back` looks for it.
-LABEL, OUTPUTS = "vault ", 8
+# How `join` names a deposit's output in the wallet, and among how many outputs `back` looks for it in a payment that
+# the wallet does not know. Nodes relay none with more: a common one takes at least 124 of the 400,000 units of weight.
+LABEL, OUTPUTS = "vault ", 400_000 // 124
 # How long the list of a wallet's coins may be. One coin takes some 700 bytes of it.
 COINS_LIMIT = 64 * 1024 * 1024
 # The first version of Bitcoin Core with which the tests share a key. 28.4 and 29.5 do not know such a key, and 30.6 and
@@ -309,16 +310,29 @@ def send(wallet, payout, psbt, feerate):
     return {"txid": shown["txid"], "feeTxid": rpc.call("decoderawtransaction", paying)["txid"], "fee": fee}
 
 
+def _outputs(wallet, txid):
+    """How many outputs a payment has, or could have if the wallet does not know it."""
+    try:
+        return len(wallet.rpc.call("decoderawtransaction", wallet.call("gettransaction", txid)["hex"])["vout"])
+    except RPCError as error:
+        if error.code != -5:
+            raise
+    return OUTPUTS
+
+
 def _joined(wallet, txid):
     """The output of a payment that `join` has named, and what the chain holds in it. The vault asks for it to be the
-    first, but a wallet that has raised the payment's fee can have moved it."""
-    held = [(vout, wallet.rpc.call("gettxout", txid, vout, False)) for vout in range(OUTPUTS)]
-    held = [(vout, output) for vout, output in held if output is not None]
-    require(held, "The chain holds no output of this payment, or something has spent it")
-    for vout, output in held:
-        address = output["scriptPubKey"].get("address")
+    first, but a wallet that has raised the payment's fee can have moved it, and one that pays many at once can have put
+    it anywhere."""
+    held = False
+    for vout in range(_outputs(wallet, txid)):
+        output = wallet.rpc.call("gettxout", txid, vout, False)
+        if output is None:
+            continue
+        held, address = True, output["scriptPubKey"].get("address")
         if address and any(label.startswith(LABEL) for label in wallet.call("getaddressinfo", address)["labels"]):
             return vout, output
+    require(held, "The chain holds no output of this payment, or something has spent it")
     raise RegtestError("The wallet knows no deposit among the outputs that this payment still has. Something has spent "
                        "it, or the wallet has not joined it")
 

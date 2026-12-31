@@ -199,10 +199,20 @@ class PayoutTests(unittest.TestCase):
         labels = {"savings": ["savings"], "deposit": ["vault 3"]}
         found = [{}, {"address": "savings"}, {"address": "deposit"}]
 
-        def back(sats, before=None, later=()):
-            held = [{"scriptPubKey": script, "value": Decimal(sats) / 10**8, "confirmations": 6} for script in found]
+        def back(sats, before=None, later=(), spent=0, known=False):
+            """The output lies behind so many that somebody has spent already."""
+            held = [None] * spent + [{"scriptPubKey": script, "value": Decimal(sats) / 10**8, "confirmations": 6}
+                                     for script in found]
+
+            def paid(txid):
+                if not known:
+                    raise RPCError("gettransaction", -5)
+                return {"hex": "payment"}
+
+            sizes["payment"] = {"vout": held}
             return light_wallet.back(wallet(
-                **shared, gettxout=lambda txid, vout, mempool: held[vout] if vout < 3 and not mempool else None,
+                **shared, gettxout=lambda txid, vout, mempool: held[vout] if vout < len(held) and not mempool else None,
+                gettransaction=paid,
                 getaddressinfo=lambda address: {"labels": labels[address]}, getnewaddress="own", utxoupdatepsbt="psbt",
                 walletprocesspsbt={"complete": True, "hex": "child"}, getblockcount=105, sendrawtransaction="02",
                 testmempoolaccept=[{"allowed": True, "txid": "02"}], getmempooldescendants=lambda txid: list(later),
@@ -212,6 +222,10 @@ class PayoutTests(unittest.TestCase):
         self.assertEqual(made[-1], ([{"txid": "aa" * 32, "vout": 2, "sequence": 6}], [{"own": "0.00000330"}],
                                     (0, True, 2)))
         self.assertEqual(back(330 + 227, "03"), {"txid": "02", "sent": True, "sats": 330})
+        # In a payment with thousands of outputs it can lie anywhere.
+        for spent, known in ((3_000, False), (3_000, True), (0, True)):
+            self.assertEqual(back(330 + 227, spent=spent, known=known)["sats"], 330)
+            self.assertEqual(made[-1][0][0]["vout"], spent + 2)
         self.assertEqual(back(330 + 227, "03", ["04"])["dropped"], ["04"])
         with self.assertRaisesRegex(RegtestError, "The output of 556 sats cannot pay 227 sats"):
             back(329 + 227)
