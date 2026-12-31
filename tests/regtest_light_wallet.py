@@ -267,7 +267,7 @@ def beside(rpc, miner, depositor, pays):
     other = own("sendtoaddress", rpc.call("getnewaddress", wallet="miner"), "0.001")
     waiting = set(rpc.call("getrawmempool"))
     depositor.call("pay", deposit.payment, "--feerate", 40,
-                   fails=f"The payment {other} spends the change of {deposit.txid}, and a higher fee here would drop it")
+                   fails=f"The payment {other} spends the change of {deposit.txid}, and a higher fee here would drop")
     require(set(rpc.call("getrawmempool")) == waiting == {other, deposit.txid}, "Expected both to wait")
     miner(1)
     require(rpc.call("getrawmempool") == [], "Expected a block to take both")
@@ -304,7 +304,12 @@ def second(rpc, miner, deposit):
     rpc.call("restorewallet", depositor.name, str(deposit.backup), timeout=60)
     depositor.call(*options, fails="the wallet has not joined it")
     require(deposit.join(depositor, deposit.keys)["refundKey"] == deposit.terms["refundKey"], "Expected the same keys")
-    slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
+    slow = depositor.call(*options)
+    spent = {"inputs": [{"txid": slow["txid"], "vout": 0}]}
+    other = rpc.call("send", [{rpc.call("getnewaddress", wallet="miner"): "0.001"}], None, "unset", 3, spent,
+                     wallet=depositor.name)["txid"]
+    refund = depositor.call(*options[:-1], 30)
+    require(refund["dropped"] == [other], "Expected to hear what the higher fee drops")
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
     require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
     require([Node(rpc).waiting(bytes.fromhex(each["txid"])[::-1]) is None for each in (slow, refund)] == [True, False],

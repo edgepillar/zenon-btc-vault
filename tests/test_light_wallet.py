@@ -199,17 +199,20 @@ class PayoutTests(unittest.TestCase):
         labels = {"savings": ["savings"], "deposit": ["vault 3"]}
         found = [{}, {"address": "savings"}, {"address": "deposit"}]
 
-        def back(sats):
+        def back(sats, before=None, later=()):
             held = [{"scriptPubKey": script, "value": Decimal(sats) / 10**8, "confirmations": 6} for script in found]
             return light_wallet.back(wallet(
                 **shared, gettxout=lambda txid, vout, mempool: held[vout] if vout < 3 and not mempool else None,
                 getaddressinfo=lambda address: {"labels": labels[address]}, getnewaddress="own", utxoupdatepsbt="psbt",
                 walletprocesspsbt={"complete": True, "hex": "child"}, getblockcount=105, sendrawtransaction="02",
-                testmempoolaccept=[{"allowed": True, "txid": "02"}]), "aa" * 32, 6, 1.5)
+                testmempoolaccept=[{"allowed": True, "txid": "02"}], getmempooldescendants=lambda txid: list(later),
+                gettxspendingprevout=[{} if before is None else {"spendingtxid": before}]), "aa" * 32, 6, 1.5)
 
         self.assertEqual(back(330 + 227), {"txid": "02", "sent": True, "sats": 330})
         self.assertEqual(made[-1], ([{"txid": "aa" * 32, "vout": 2, "sequence": 6}], [{"own": "0.00000330"}],
                                     (0, True, 2)))
+        self.assertEqual(back(330 + 227, "03"), {"txid": "02", "sent": True, "sats": 330})
+        self.assertEqual(back(330 + 227, "03", ["04"])["dropped"], ["04"])
         with self.assertRaisesRegex(RegtestError, "The output of 556 sats cannot pay 227 sats"):
             back(329 + 227)
 
@@ -294,7 +297,8 @@ class PayoutTests(unittest.TestCase):
                 wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(mempool), listunspent=[], send=send,
                        listreceivedbyaddress=received, sendrawtransaction=broadcast,
                        testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
-                       gettransaction=lambda txid: {**known[txid], "hex": txid}, getmempooldescendants=lambda txid: later,
+                       gettransaction=lambda txid: {**known[txid], "hex": txid},
+                       getmempooldescendants=lambda txid: later,
                        decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {"change_position": 2}}, 5)
             coins = asked[0].get("inputs")
@@ -342,7 +346,8 @@ class PayoutTests(unittest.TestCase):
 
             waits = {"confirmations": 0, "fee": Decimal("-0.1"), "hex": "a"}
             light_wallet.pay(
-                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=confirmed.get, send=send,
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=confirmed.get,
+                       send=send,
                        listreceivedbyaddress=[{"txids": before}], gettransaction=waits,
                        getmempooldescendants=[], decoderawtransaction={"vin": [{"txid": "c9", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.0125"}, {"data": "00"}], "options": {}}, 2.5)

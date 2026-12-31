@@ -18,6 +18,9 @@ them, and can hold the refund key in the same wallet.
   any wallet. Sent again with a higher rate it replaces that one, and nobody has to sign again;
 - `back` takes the bitcoin back with the refund key.
 
+Called again for a higher fee, `back` can drop payments that spend the refund before. It names them as `dropped`, and
+the wallet has to make them again.
+
 A wallet that has joined counts the deposit's output among its own coins, but it cannot sign for that alone. Core would
 take it for another payment all the same, and that payment then fails. So `pay` and `send` lock the outputs of all
 deposits in the wallet, which keeps it from choosing them. What `sign` and `back` do needs no unlocking.
@@ -345,8 +348,12 @@ def back(wallet, txid, csv_delay, feerate):
     first = rpc.call("getblockcount") + 1 - held["confirmations"] + csv_delay
     if not sent:
         return {"txid": None, "sent": False, "from": first}
+    # The wallet may have paid for something else with what a refund for a lower fee gives it. That goes, since this one
+    # cannot wait. The payout's fee has no such payments: its transaction is of version 3, which takes none on top.
+    before = rpc.call("gettxspendingprevout", [{"txid": txid, "vout": vout}])[0].get("spendingtxid")
+    later = [] if before is None else rpc.call("getmempooldescendants", before)
     rpc.call("sendrawtransaction", signed)
-    return {"txid": checked["txid"], "sent": True, "sats": sats - fee}
+    return {"txid": checked["txid"], "sent": True, "sats": sats - fee, **({"dropped": later} if later else {})}
 
 
 def read(path, name):
