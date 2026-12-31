@@ -1,0 +1,47 @@
+name: Install and build on a slow machine
+
+on:
+  push:
+    branches: [claude/slow-machine]
+
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: install, quota: 100 }
+          - { what: install, quota: 50 }
+          - { what: install, quota: 25 }
+          - { what: build, quota: 100 }
+          - { what: build, quota: 50 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - shell: bash
+        env:
+          QUOTA: ${{ matrix.quota }}
+          WHAT: ${{ matrix.what }}
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
+          case "$WHAT" in
+            install) script=research/zeno-multi-asset-vault/check-relayer.sh;;
+            build) script=research/zeno-multi-asset-vault/contract-light-client/check.sh;;
+          esac
+          # So much of one processor for everything together.
+          sudo systemd-run --pipe --wait --collect -p CPUQuota="$QUOTA%" -p User="$USER" -p WorkingDirectory="$PWD" \
+            -E PATH="$PATH" -E HOME="$HOME" -E PS4='+ \t ' bash -x "$script" "$RUNNER_TEMP/work"
