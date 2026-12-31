@@ -1,4 +1,4 @@
-name: Install with other settings of npm
+name: Build with other settings of Rust
 
 on:
   push:
@@ -8,35 +8,38 @@ permissions:
   contents: read
 
 jobs:
-  npm:
+  rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        setting: [production, ignore-scripts, scripts-anyway, omit-dev]
-        page: [before, after]
+        setting: [none, target-dir, config, toolchain, flags]
+        script: [before, after]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          fetch-depth: 0
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          node-version: '24.17.0'
-          package-manager-cache: false
+          go-version: '1.27.5'
+          cache: false
       - shell: bash
         env:
           SETTING: ${{ matrix.setting }}
-          PAGE: ${{ matrix.page }}
+          SCRIPT: ${{ matrix.script }}
         run: |
-          npm --version
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
           case "$SETTING" in
-            production) export NODE_ENV=production;;
-            ignore-scripts) echo "ignore-scripts=true" >> "$HOME/.npmrc";;
-            scripts-anyway) echo "ignore-scripts=true" >> "$HOME/.npmrc"; export NPM_CONFIG_IGNORE_SCRIPTS=false;;
-            omit-dev) echo "omit=dev" >> "$HOME/.npmrc";;
+            target-dir) export CARGO_TARGET_DIR="$RUNNER_TEMP/shared-target";;
+            config) mkdir -p "$HOME/.cargo"; printf '[build]\ntarget-dir = "%s"\nrustflags = ["-C", "target-cpu=native"]\n' "$RUNNER_TEMP/shared" >> "$HOME/.cargo/config.toml";;
+            toolchain) rustup toolchain install nightly --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt; export RUSTUP_TOOLCHAIN=nightly;;
+            flags) export RUSTFLAGS="-C target-cpu=native -C opt-level=1" CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_LTO=off;;
           esac
-          script=research/zeno-multi-asset-vault/check-relayer.sh
-          [[ "$PAGE" == after ]] || sed -i -e 's/ --include=dev//' -e 's/== true ]]/== never ]]/' "$script"
-          status=0; bash "$script" "$RUNNER_TEMP/work" > install.log 2>&1 || status=$?
-          tail -n 12 install.log | cut -c1-300; echo "STATUS $status"; exit $status
+          [[ "$SCRIPT" == after ]] || git show origin/main:research/zeno-multi-asset-vault/contract-light-client/check.sh \
+            > research/zeno-multi-asset-vault/contract-light-client/check.sh
+          status=0; bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$RUNNER_TEMP/build" > build.log 2>&1 || status=$?
+          tail -n 4 build.log | cut -c1-400
+          cat "$RUNNER_TEMP"/build/sdk/examples/btc_vault_light/artifacts/*.hashes.json 2>/dev/null | grep -o '"code_hash": *"[0-9a-f]*"' | cut -c1-40 | sed 's/^/HASH /' || true
+          echo "STATUS $status"
