@@ -20,7 +20,9 @@ The guide shows the files of an operator named `operator` who keeps them in
 ## What each operator needs
 
 - A Linux machine with a synchronized clock. CI builds and runs everything on
-  Ubuntu 24.04.
+  Ubuntu 24.04. On 31 December 2026 the programs were also built on Debian 13 and
+  Fedora 45, and passed the rehearsal there
+  ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53028367227)).
 - Bitcoin Core 32.1 or later with a wallet, in step with Signet. The first sync
   downloads about 26 GB. An older one does not have the two fee estimators that
   the programs ask, so they refuse it.
