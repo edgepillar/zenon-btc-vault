@@ -186,13 +186,14 @@ jobs:
             test ! -e "$fixture"
             cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "$fixture"
           done
-          timeout --kill-after=10s 4m go test -mod=readonly -count=1 -json -timeout=3m -parallel=4 \
+          timeout --kill-after=10s 6m go test -mod=readonly -count=1 -json -timeout=5m -parallel=4 \
             -run '^TestVaultLaneAWallet' ./internal/node | tee "$work/wallet-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
               ["TestVaultLaneAWallet", "TestVaultLaneAWallet/answer_lost",
                "TestVaultLaneAWallet/killed_before_the_node_has_the_block",
                "TestVaultLaneAWallet/killed_before_the_nodes_answer", "TestVaultLaneAWallet/node_away",
+               "TestVaultLaneAWalletCrowd", "TestVaultLaneAWalletCrowd/plasma", "TestVaultLaneAWalletCrowd/work",
                "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletPayment",
                "TestVaultLaneAWalletPeers", "TestVaultLaneAWalletProxy", "TestVaultLaneAWalletRefusal",
                "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]

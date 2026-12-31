@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -366,9 +367,14 @@ type operatorsChain struct {
 	// The next Momentum's time on the wall clock, and the time between two.
 	due  time.Time
 	pace time.Duration
+	// The crowd fills a Momentum whenever a place costs no more than `most` times the lowest price.
+	crowd []*wallet.KeyPair
+	most  uint64
 }
 
-func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *operatorsChain {
+func newOperatorsChain(
+	ctx context.Context, t *testing.T, pace time.Duration, crowd ...*wallet.KeyPair,
+) *operatorsChain {
 	t.Helper()
 	producer, sporkKey, bank := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72), NewDeterministicKeyPair(0x73)
 	genesis := time.Now().Unix()
@@ -377,12 +383,19 @@ func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *o
 	cfg.GenesisTimestampSec = genesis
 	cfg.SporkEnforcementDelay = 2
 	cfg.SporkAddress = sporkKey.Address
+	sporks := []types.SporkId{types.PtlcSpork}
+	if len(crowd) > 0 {
+		// The price of a place moves, and a Momentum has room for twenty simple blocks, a tenth of the public network's.
+		sporks = append(sporks, types.DynamicPlasmaSpork)
+		cfg.DefaultMaxBasePlasmaInMomentum = 20 * pow.AccountBlockBasePlasma
+		cfg.DefaultFusedPlasmaTarget, cfg.DefaultPowPlasmaTarget = 5*pow.AccountBlockBasePlasma, 5*pow.AccountBlockBasePlasma
+	}
 	params, err := common.NewProtocolParams(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey, []*wallet.KeyPair{bank},
-		params)
+	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey,
+		append([]*wallet.KeyPair{bank}, crowd...), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,17 +405,20 @@ func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *o
 	})
 	c := &operatorsChain{
 		operatorsNode: n, clock: clock, slot: uint64(genesis), bank: bank, due: time.Unix(genesis, 0).Add(pace), pace: pace,
+		crowd: crowd,
 	}
-	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.publish(activation)
-	for i := 0; i < 6 && !c.ptlcActive(); i++ {
-		c.produce(0)
-	}
-	if !c.ptlcActive() {
-		t.Fatal("PTLC spork did not become active")
+	for _, id := range sporks {
+		activation, err := n.BuildActivateSporkSend(sporkKey, id, pow.EmbeddedSimplePlasma)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.publish(activation)
+		for i := 0; i < 6 && !c.active(id); i++ {
+			c.produce(0)
+		}
+		if !c.active(id) {
+			t.Fatalf("spork %v did not become active", id)
+		}
 	}
 	return c
 }
@@ -423,6 +439,9 @@ func (c *operatorsChain) join(party string) *operatorsNode {
 // slot is that many seconds later than its turn.
 func (c *operatorsChain) produce(skip uint64) {
 	c.t.Helper()
+	if c.most > 0 {
+		c.jam()
+	}
 	time.Sleep(time.Until(c.due))
 	c.due = c.due.Add(c.pace)
 	c.slot += skip + uint64(c.Consensus().EpochTicker().BlockTime)
@@ -437,10 +456,44 @@ func (c *operatorsChain) produce(skip uint64) {
 	}
 }
 
-func (c *operatorsChain) ptlcActive() bool {
+// tempting tells whether a place is cheap enough for the crowd now, and gives the lowest price of a simple block.
+func (c *operatorsChain) tempting() (lowest uint64, yes bool) {
+	c.t.Helper()
+	price, err := c.HTTPCall("embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
+		"address": c.bank.Address, "blockType": nom.BlockTypeUserSend, "toAddress": c.bank.Address, "data": []byte{}}})
+	var asked struct {
+		Fused uint64 `json:"requiredFusedPlasma"`
+	}
+	if err := errors.Join(err, json.Unmarshal(price, &asked)); err != nil {
+		c.t.Fatal(err)
+	}
+	return asked.Fused, asked.Fused <= c.most*pow.AccountBlockBasePlasma
+}
+
+// jam gives the node a block of everybody in the crowd. Each pays a third more than the lowest price of the moment, so
+// they fill the next Momentum before any block that pays no more than that. Then the price rises until they stay away.
+func (c *operatorsChain) jam() {
+	c.t.Helper()
+	lowest, yes := c.tempting()
+	if !yes {
+		return
+	}
+	for _, one := range c.crowd {
+		block, err := c.BuildSignedUserSend(one, c.bank.Address, types.ZnnTokenStandard, common.FromUint64(1), nil,
+			lowest*4/3)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		if _, err := c.HTTPCall("ledger.publishRawTransaction", []any{block}); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+}
+
+func (c *operatorsChain) active(id types.SporkId) bool {
 	store, release := c.MomentumPool().GetFrontierMomentumStore()
 	defer release()
-	return store.IsSporkActive(types.PtlcSpork)
+	return store.IsSporkActive(id)
 }
 
 func (c *operatorsChain) balance(address types.Address) common.Uint256 {
@@ -485,7 +538,7 @@ func (c *operatorsChain) fund(address types.Address, znn, qsr uint64) *types.Has
 		c.t.Fatal(err)
 	}
 	fuse, err := c.BuildSignedUserSend(c.bank, types.PlasmaContract, types.QsrTokenStandard,
-		common.FromUint64(qsr*pow.CostPerFusionUnit), data, pow.EmbeddedSimplePlasma)
+		common.FromUint64(qsr*pow.CostPerFusionUnit), data, 2*pow.EmbeddedSimplePlasma)
 	if err != nil {
 		c.t.Fatal(err)
 	}
