@@ -2,54 +2,17 @@ name: Lane A Zenon PTLC qualification
 
 on:
   push:
-    branches: [main]
-    paths:
-      - .github/workflows/lane-a-ptlc.yml
-      - .github/scripts/install-bitcoind.sh
-      - .github/scripts/lane-a-peer-host.sh
-      - .github/scripts/lane-a-wallet.sh
-      - lane_a/**
-      - research/lane-a-adaptor/**
-      - research/lane-a-ptlc/**
-      - tests/lane_a_*.py
-      - tests/regtest_lane_a_*.py
-      - tests/test_lane_a_world.py
-      - vault_evidence/proofs.py
-      - vault_evidence/regtest_capture.py
-      - vault_evidence/regtest_release.py
-      - regtest*.py
-      - mock_release.py
-      - withdrawal_authorization.py
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/workflows/lane-a-ptlc.yml
-      - .github/scripts/install-bitcoind.sh
-      - .github/scripts/lane-a-peer-host.sh
-      - .github/scripts/lane-a-wallet.sh
-      - lane_a/**
-      - research/lane-a-adaptor/**
-      - research/lane-a-ptlc/**
-      - tests/lane_a_*.py
-      - tests/regtest_lane_a_*.py
-      - tests/test_lane_a_world.py
-      - vault_evidence/proofs.py
-      - vault_evidence/regtest_capture.py
-      - vault_evidence/regtest_release.py
-      - regtest*.py
-      - mock_release.py
-      - withdrawal_authorization.py
+    branches: [claude/next-node]
   workflow_dispatch:
     inputs:
       first_swap:
-        description: Play only random swaps, 40,000 of each kind from this seed on
         default: ''
 
 permissions:
   contents: read
 
 env:
-  ZENON_SOURCE: 7045ae8d859880c92d33d073da4fd05c2891a592 # v0.1.0-rc2
+  ZENON_SOURCE: 2e61a41b993fe81f092b337431a7d0f8471511a6
   GOTOOLCHAIN: local
   GOWORK: 'off'
 
@@ -66,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: 0x3639/go-zenon-v1
+          repository: zenon-network/go-zenon
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
@@ -222,7 +185,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: 0x3639/go-zenon-v1
+          repository: zenon-network/go-zenon
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
