@@ -144,7 +144,9 @@ async function world(t: TestContext, seed: number) {
   const settled = () => ({ ...state(), inputs: state().inputs.slice(0, state().shown) })
   const live = ({ record }: State) => record !== undefined && now() < record.start + forgets
   const id = (index: number) => index < 0 ? "none" : contractId(ADDRESS, BigInt(index), chainId("example")).toString()
-  const failed = ({ inputs, executed }: State, input: Input) => inputs.indexOf(input) < executed && input.failed
+  // The inputs that the executor has run on any chain. In the same place each comes to the same end again.
+  const ran = new Set<Input>()
+  const failed = (input: Input) => ran.has(input) && input.failed
   const deployed = ({ inputs }: State) => inputs.findIndex(({ kind, failed: fell }) => kind === "deploy" && !fell)
   const bought = ({ inputs }: State, contract: string) => inputs.reduce((sum, input) =>
     sum + (input.kind === "buy" && !input.failed && input.contract === contract ? input.bytes : 0), 0)
@@ -157,7 +159,7 @@ async function world(t: TestContext, seed: number) {
       if (live(next)) return false
       next.record = { start: now(), count, held: [] }
     } else if (method === "buy") {
-      if (inputs.some((input) => input.kind === "buy" && !failed(next, input))) wrong = `it buys twice at ${now()}`
+      if (inputs.some((input) => input.kind === "buy" && !failed(input))) wrong = `it buys twice at ${now()}`
       if (contract !== id(deployed(next))) wrong = `it buys storage for a contract that is not there at ${now()}`
       next.inputs = [...inputs, { sent, kind: "buy", contract, bytes, failed: chance(fails) }]
     } else {
@@ -168,7 +170,7 @@ async function world(t: TestContext, seed: number) {
       } else {
         if (record.held.length < record.count) return false
         next.record = undefined
-        if (inputs.some((input) => input.kind === "deploy" && !failed(next, input))) wrong = `it deploys twice at ${now()}`
+        if (inputs.some((input) => input.kind === "deploy" && !failed(input))) wrong = `it deploys twice at ${now()}`
         next.inputs = [...inputs, { sent, kind: "deploy", contract: "", bytes: 0, failed: chance(fails) }]
       }
     }
@@ -213,7 +215,10 @@ async function world(t: TestContext, seed: number) {
     if (now() > until && now() < SOON && chance(pauses)) until = now() + 1 + below(chance(0.5) ? 3 : 40)
     // The domain's executor may be down for longer than the client waits for a receipt.
     if (now() >= down && now() < SOON && chance(0.02)) down = now() + 100
-    if (now() >= down && chance(0.5)) next.executed = next.inputs.length
+    if (now() >= down && chance(0.5)) {
+      next.executed = next.inputs.length
+      for (const input of next.inputs) ran.add(input)
+    }
     if (chance(0.3)) next.shown = next.executed
   }
   let die = (_: string) => {}
