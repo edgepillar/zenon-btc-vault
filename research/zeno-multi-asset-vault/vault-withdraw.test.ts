@@ -27,14 +27,18 @@ test("takes the configuration of the owner's other programs", async () => {
 
 test("relays what is final, releases the queue, and ends once nothing waits", () => {
   const payment = (id: string) => ({ id, token: "ZNN", amount: COIN })
-  const state = (momentum: number, waiting: [string, number][], queued: string[], until: string | null = null): WithdrawState => ({
+  const state = (
+    momentum: number, waiting: [string, number][], queued: string[], until: string | null = null, idle: string | null = null,
+  ): WithdrawState => ({
     vault: { momentum: String(momentum) },
-    deposit: { until, waiting: waiting.map(([id, from]) => ({ ...payment(id), from })), queued: queued.map(payment) },
+    deposit: { until, waiting: waiting.map(([id, from]) => ({ ...payment(id), from })), queued: queued.map(payment), idle },
   })
   for (const [given, step, id, wakeAt] of [
-    [state(10, [], []), "done", null, null],
+    [state(10, [], [], null, "4"), "done", null, null],
+    // What has just been sent can still come back, so it looks again in the next Momentums.
+    [state(10, [], [], null, "5"), "wait", null, "11"],
     // Settlement has paused what it pays out, and says for how long. That matters only to somebody who waits.
-    [state(10, [], [], "99"), "done", null, null],
+    [state(10, [], [], "99", "4"), "done", null, null],
     [state(10, [["a", 5]], ["b"], "99"), "wait", null, "99"],
     [state(10, [["a", 11]], []), "wait", null, "11"],
     [state(11, [["a", 11]], []), "relay", "a", null],
@@ -77,14 +81,11 @@ test("finds the account's payments in the domain's messages and in Settlement's 
     final: async (batch) => 100 + Number(batch),
     queue: async (index) => ({ list: line.slice(2 * index, 2 * index + 2), count: line.length }),
   }
-  const done = new Set<string>()
-  const found = await pending(reads, ME, done)
+  const found = await pending(reads, ME)
   assert.deepEqual(found.waiting.map(({ id, token, from }) => [id, token, from]), [["new", "ZNN", 109], ["qsr", "QSR", 108]])
   assert.deepEqual(found.queued.map(({ id }) => id), ["y", "z"])
-  // What was relayed once stays so.
-  await pending(reads, ME, done)
-  assert.deepEqual(asked, ["new", "qsr", "old", "new", "qsr"])
-  assert.deepEqual(await pending({ ...reads, queue: async () => ({ list: [], count: 0 }) }, "z1nobody", done), { waiting: [], queued: [] })
+  assert.deepEqual(asked, ["new", "qsr", "old"])
+  assert.deepEqual(await pending({ ...reads, queue: async () => ({ list: [], count: 0 }) }, "z1nobody"), { waiting: [], queued: [] })
 })
 
 test("reads the queue from its back, and no more pages of messages than it may", async () => {
@@ -102,7 +103,7 @@ test("reads the queue from its back, and no more pages of messages than it may",
         pages.push(index)
         return { list: line.slice(size * index, size * index + size).map(entry), count }
       },
-    }, ME, new Set())
+    }, ME)
     assert.deepEqual([cursors.length, cursors.slice(0, 3)], [200, [null, "1", "2"]])
     return [queued.map(({ id }) => id).join(""), pages]
   }
@@ -158,13 +159,15 @@ test("goes by what Settlement holds of a batch and of a message", async () => {
   assert.ok(asked.every((tag) => tag === "latest"))
 })
 
-// A domain whose batches, payments, gateway and other users a seed draws. Everything can go on between any two answers. A seed always
-// leads to the same course.
+// A domain whose batches, payments, gateway and other users a seed draws. Everything can go on between any two answers. A longer chain
+// can replace the last Momentums, and what others or the program have relayed or released in them is undone. A seed always leads to the
+// same course.
 async function world(seed: number) {
   const { chance, below } = draws(seed)
   interface Message { outboxId: string; batchId: bigint; recipient: string | null; assetId: string | null; amount: string | null }
   const [size, phase] = [1 + below(3), below(300)]
   const [others, pauses, lost, lags] = [chance(0.5) ? 0.2 : 0, chance(0.3) ? 0.02 : 0, chance(0.5) ? 0.1 : 0, chance(0.5)]
+  const forks = chance(0.3) ? 0.05 : 0
   const batches: { messages: Message[]; submittedAtHeight: number; finalizeAtHeight: number }[] = []
   const [processed, sent, queue]: [Set<string>, Set<string>, Message[]] = [new Set(), new Set(), []]
   let [now, shown, until, count, released, calls, refused] = [100, 0, 0, 0, 0, 0, 0]
@@ -194,7 +197,26 @@ async function world(seed: number) {
     for (const { outboxId } of queue.splice(0, 2)) sent.add(outboxId)
     return true
   }
+  // What Settlement had at the end of each of the last Momentums.
+  const kept: { processed: string[]; sent: string[]; queue: Message[]; released: number }[] = []
+  let forked = 0
+  const fork = (deep: number) => {
+    forked = now
+    kept.splice(-deep)
+    const before = kept.at(-1)
+    if (before === undefined) return
+    for (const [held, then] of [[processed, before.processed], [sent, before.sent]] as const) {
+      held.clear()
+      for (const id of then) held.add(id)
+    }
+    queue.splice(0, Infinity, ...before.queue)
+    released = before.released
+    for (let left = deep; left > 0; left -= 1) kept.push(before)
+  }
   const pass = () => {
+    kept.push({ processed: [...processed], sent: [...sent], queue: [...queue], released })
+    if (kept.length > 8) kept.shift()
+    if (chance(forks)) fork(1 + below(3))
     now += 1
     if (batches.length < 12 && chance(0.15)) submit()
     if (chance(pauses)) until = now + 30
@@ -268,7 +290,12 @@ async function world(seed: number) {
     },
   }, 1)
   assert.equal(step.step, "done")
-  return { batches, sent, now, lines, calls, refused, alone: others === 0 && pauses === 0 }
+  const end = now
+  kept.push({ processed: [...processed], sent: [...sent], queue: [...queue], released })
+  // By now a longer chain undoes nothing any more. Only where rounds fail, or another chain came just before, the program can have missed
+  // that a payment had to go out once more.
+  if (forks > 0 && lost === 0 && forked < now - 10) fork(3)
+  return { batches, sent, now: end, lines, calls, refused, alone: others === 0 && pauses === 0 && forks === 0 }
 }
 
 test("in random domains it ends only once every payment has been sent", async () => {

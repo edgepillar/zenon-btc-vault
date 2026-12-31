@@ -2,11 +2,12 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test, type TestContext } from "node:test"
 import { chainId, contractId } from "zeno-client"
-import { Hash, KeyStore, SETTLEMENT_ADDRESS } from "znn-typescript-sdk"
+import { AccountBlockTemplate, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import { deploy, deploying, parseDeployConfig, poor, type DeployIO, type LightDeployConfig } from "./light-deploy.js"
 import { draws, seeds } from "./random-draws.js"
-import { ConfigError, VaultClient } from "./spv-client.js"
+import { AccountPublisher, type AccountNode } from "./spv-account.js"
+import { ConfigError, settle, VaultClient } from "./spv-client.js"
 
 test("takes the configuration that the contract's page shows, before and after there is a contract", async () => {
   // check-relayer.sh copies the page here.
@@ -86,7 +87,9 @@ test("sends nothing if it is only asked for the costs or the account holds too l
   assert.deepEqual(world.sent, [])
 })
 
-const ADDRESS = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12).address
+const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
+const ADDRESS = key.address
+const BASE = 100_000
 const STORAGE = 1_000
 // Pauses come only in the first Momentums, and so many after them the deployment has to be done.
 const SOON = 600
@@ -94,19 +97,27 @@ const SOON = 600
 // A deployment on a node, a Settlement and a gateway that a seed draws, with the client's own code between them. Settlement takes the
 // chunks in any order and only counts them. It pauses, blocks land late, answers get lost, the module or the purchase may fail, the
 // gateway may show a wrong receipt before Settlement holds the batch, the executor stands still for a while, and the program is killed
-// and started again. Time passes only while the program waits.
+// and started again. The price of plasma moves, and a longer chain can take away the Momentum that a block names, so that the node lets
+// go of the block. Time passes only while the program waits.
 async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, pauses, fails] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.02 : 0, chance(0.5) ? 0.05 : 0, chance(0.3) ? 0.3 : 0]
   // Settlement forgets a payload in chunks after 2,880 Momentums.
   const forgets = chance(0.3) ? 80 : 2_880
   interface Call { method: string; hash?: string; index?: number; count?: number; bytes?: number }
-  interface Block { hash: string; height: number; toAddress: object; data: Buffer; call: Call; lands: number; received?: boolean }
+  interface Block { hash: string; made: AccountBlockTemplate; call: Call; lands: number; received?: boolean }
   interface Input { sent: string; kind: "deploy" | "buy"; bytes: number; failed: boolean }
   const blocks: Block[] = []
   const inputs: Input[] = []
   let [now, spent, until, down, executed, shown, run, wrong] = [100, 0, 0, 0, 0, 0, 0, ""]
   let record: { start: number; count: number; held: Set<number> } | undefined
+  // The one block that no Momentum holds yet, and the Momentums' hashes by their heights.
+  let out: { made: AccountBlockTemplate; lands: number } | undefined
+  let [price, named, dropped] = [BASE, 0, 0]
+  const forks = chance(0.5) ? 0.2 : 0
+  const momentums = new Map<number, string>()
+  const momentum = (height: number) => momentums.set(height, (named += 1).toString(16).padStart(64, "0"))
+  momentum(now)
   const live = () => record !== undefined && now < record.start + forgets
   const id = (index: number) => contractId(ADDRESS, BigInt(index), chainId("example")).toString()
   const failed = (input: Input) => inputs.indexOf(input) < executed && input.failed
@@ -134,7 +145,21 @@ async function world(t: TestContext, seed: number) {
     return true
   }
   const pass = () => {
+    // A longer chain replaces up to three Momentums, but none that has a block of the account.
+    const kept = Math.max(blocks.at(-1)?.lands ?? 0, now - 1 - below(3))
+    if (chance(forks)) for (let height = now; height > kept && momentums.has(height); height -= 1) momentum(height)
     now += 1
+    momentum(now)
+    price = Math.min(4 * BASE, Math.max(BASE, Math.round(price * (chance(0.5) ? 1.1 : 0.9))))
+    const { hash, height } = out?.made.momentumAcknowledged ?? {}
+    if (out !== undefined && momentums.get(Number(height)) !== hash?.toString()) {
+      out = undefined
+      dropped += 1
+    } else if (out !== undefined && now >= out.lands && out.made.fusedPlasma >= price) {
+      const { made } = out
+      blocks.push({ hash: made.hash.toString(), made, call: JSON.parse(made.data.toString()) as Call, lands: now })
+      out = undefined
+    }
     if (now > until && now < SOON && chance(pauses)) until = now + 1 + below(chance(0.5) ? 3 : 40)
     const next = blocks.find(({ received }) => received === undefined)
     if (next !== undefined && now > next.lands) next.received = take(next)
@@ -161,22 +186,21 @@ async function world(t: TestContext, seed: number) {
   })
   const start = async () => {
     const answer = answers(run)
-    const wait = async (value: () => boolean) => {
-      while (!await answer(value)) await new Promise<void>((resolve) => setTimeout(resolve, 2_000))
-    }
-    const block = (call: Call) => ({ toAddress: SETTLEMENT_ADDRESS, call, data: Buffer.from(JSON.stringify(call)) })
+    const block = (call: Call) => new AccountBlockTemplate({
+      blockType: 2, toAddress: SETTLEMENT_ADDRESS, tokenStandard: ZNN_ZTS, amount: 0n, data: Buffer.from(JSON.stringify(call)),
+    })
     const receives = ({ hash, received, lands }: Block) => received === undefined ? undefined : {
       hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? { numConfirmations: now - lands - 1 } : undefined,
       data: Buffer.from(received ? "0000000000000001" : "00", "hex"),
     }
     // Only the receive's own answer says whether a Momentum holds it.
     const paired = (each: Block) => {
-      const receive = receives(each)
-      return { ...each, pairedAccountBlock: receive && { hash: receive.hash } }
+      const [receive, { hash, height, toAddress, data }] = [receives(each), each.made]
+      return { hash, height, toAddress, data, pairedAccountBlock: receive && { hash: receive.hash } }
     }
     const ledger = {
       getAccountBlocksByPage: async (_address: object, page = 0, size = 1_000) => await answer(() => ({
-        list: blocks.filter(({ lands }) => lands <= now).reverse().slice(page * size, page * size + size).map(paired),
+        list: [...blocks].reverse().slice(page * size, page * size + size).map(paired),
       })),
       getAccountBlockByHash: async (hash: { toString(): string }) => await answer(() => {
         const each = blocks.find((other) => hash.toString().endsWith(other.hash))
@@ -194,25 +218,40 @@ async function world(t: TestContext, seed: number) {
       chunkedInputFinalize: (_d: number, hash: Hash) => block({ method: "finalize", hash: hash.toString() }),
       buyStorage: (_d: number, _c: Hash, bytes: bigint) => block({ method: "buy", bytes: Number(bytes) }),
     }
-    const finish = async () => { await wait(() => (blocks.at(-1)?.lands ?? 0) <= now) }
-    const publisher = {
-      finish,
-      publish: async (made: ReturnType<typeof block>) => {
-        await finish()
+    const last = () => out?.made ?? blocks.at(-1)?.made
+    const node: AccountNode = {
+      quote: async () => await answer(() =>
+        ({ available: 5 * BASE - (out?.made.fusedPlasma ?? 0), base: BASE, asked: price })),
+      most: async () => await answer(() => 5 * BASE),
+      next: async () => await answer(() => ({
+        height: Number(last()?.height ?? 0) + 1, previousHash: last()?.hash ?? EMPTY_HASH,
+        momentumAcknowledged: new HashHeight(Hash.parse(momentums.get(now) ?? ""), now),
+      })),
+      momentum: async () => await answer(() => BigInt(now)),
+      pending: async () => await answer(() => out?.made),
+      confirmed: async (hash) => await answer(() => blocks.some((each) => each.hash === hash.toString())),
+      made: async (height) => await answer(() => [...blocks.map(({ made }) => made), ...(out === undefined ? [] : [out.made])]
+        .find((made) => Number(made.height) === height)?.hash),
+      prove: async () => { throw new Error("The account has the plasma") },
+      publish: async (made) => await answer(() => {
+        const before = blocks.at(-1)?.made
+        if (Number(made.height) !== blocks.length + 1 || made.previousHash.toString() !== (before?.hash ?? EMPTY_HASH).toString() ||
+          momentums.get(Number(made.momentumAcknowledged.height)) !== made.momentumAcknowledged.hash.toString() ||
+          made.fusedPlasma > 5 * BASE || out !== undefined && made.fusedPlasma <= out.made.fusedPlasma) {
+          throw new Error("The node refuses the block")
+        }
         // By now Settlement has every block before, so the program can know which chunks it holds.
-        const { method, index = 0 } = made.call
+        const { method, index = 0 } = JSON.parse(made.data.toString()) as Call
         if (method === "chunk" && live() && record?.held.has(index)) wrong = `it sends chunk ${index} again at ${now}`
-        const hash = String(blocks.length + 1).padStart(64, "0")
-        await answer(() => blocks.push({ ...made, hash, height: blocks.length + 1, lands: now + 1 + below(3) }))
-        await finish()
-        return Hash.parse(hash)
-      },
+        out = { made, lands: now + 1 + below(3) }
+      }),
     }
     const held = (contract: string, batch: number) => inputs.slice(0, batch).reduce((sum, { kind, bytes, failed: fell }) =>
       sum + (kind === "buy" && !fell && contract !== "" ? bytes : 0), 0)
     const client = (contract: string) => Object.assign(Object.create(VaultClient.prototype) as object, {
       options: { contract, zenon: { domainId: 1 } }, beside: false, zenon: { ledger, embedded: { settlement: api } },
-      signer: { key: { address: ADDRESS }, plasmaLimit: 1n, publisher }, contractId: Hash.parse("00".repeat(32)),
+      signer: { key, plasmaLimit: 1n, account: node, publisher: new AccountPublisher(node, key, settle) },
+      contractId: Hash.parse("00".repeat(32)),
       momentum: async () => await answer(() => BigInt(now)),
       domain: async () => await answer(() => ({ received: BigInt(inputs.length) })),
       balance: async () => await answer(() => 10n ** 9n), close: () => {},
@@ -254,14 +293,16 @@ async function world(t: TestContext, seed: number) {
   }
   const bought = inputs.filter(({ kind, failed: fell }) => kind === "buy" && !fell).reduce((sum, { bytes }) => sum + bytes, 0)
   assert.equal(bought, STORAGE, `world ${seed}`)
-  return { runs: run, blocks: blocks.length }
+  return { runs: run, dropped }
 }
 
 test("in random domains it deploys once and buys once, and no pause keeps it up for long", async (t) => {
-  let runs = 0
+  const all = { runs: 0, dropped: 0 }
   for (const seed of seeds(30)) {
-    runs += (await world(t, seed)).runs
+    const { runs, dropped } = await world(t, seed)
+    all.runs += runs
+    all.dropped += dropped
     t.mock.reset()
   }
-  assert.ok(runs > 60, `${runs}`)
+  assert.ok(all.runs > 60 && all.dropped > 10, JSON.stringify(all))
 })

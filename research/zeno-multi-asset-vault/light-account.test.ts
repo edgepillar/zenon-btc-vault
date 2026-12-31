@@ -30,7 +30,7 @@ interface Momentum { id: string; blocks: AccountBlockTemplate[]; inputs: Input[]
 async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, faults, busy] = [chance(0.5) ? 0.03 : 0, chance(0.5) ? 0.01 : 0, chance(0.5) ? 0.3 : 0, chance(0.5) ? 0.7 : 0.2]
-  const [forks, strays, plasma] = [chance(0.7) ? 0.08 : 0, chance(0.7) ? 0.3 : 0, BASE * (2 + below(9))]
+  const [forks, strays, plasma] = [chance(0.7) ? 0.15 : 0, chance(0.7) ? 0.6 : 0, BASE * (2 + below(9))]
   const seen = { killed: 0, forks: 0, strays: 0, calls: 0, twice: "" }
   let [named, spent, down, price] = [0, 0, 0, BASE]
   const id = () => (named += 1).toString(16).padStart(64, "0")
@@ -63,7 +63,7 @@ async function world(t: TestContext, seed: number) {
   }
   const pass = () => {
     if (chance(forks)) fork()
-    price = Math.min(2 * BASE, Math.max(BASE, Math.round(price * (chance(0.5) ? 1.1 : 0.9))))
+    price = Math.min(4 * BASE, Math.max(BASE, Math.round(price * (chance(0.5) ? 1.1 : 0.9))))
     const next: Momentum = { id: id(), blocks: [], inputs: [], batch: batch() }
     const before = last(taken())
     const mine = pending()[0]
@@ -81,6 +81,12 @@ async function world(t: TestContext, seed: number) {
     if (chain.length >= down && chance(0.4)) next.batch = Math.min(accepted().length, next.batch + 4)
     chain.push(next)
     tidy()
+    // Another node gives ours a block that it had let go of.
+    const back = known.filter((each) => fits(each, last(pending()) ?? last(taken())))
+    if (chance(strays / 3) && back.length > 0) {
+      const block = back[below(back.length)] as AccountBlockTemplate
+      pool.set(Number(block.height), block)
+    }
     // A deposit counts once the contract has not reverted it. From then on another one is one too many.
     for (const deposit of DEPOSITS) {
       const paid = accepted().filter((input) => input.send?.data.toString() === deposit)

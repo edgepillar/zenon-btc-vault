@@ -106,7 +106,8 @@ export interface Account {
 // Tells whether a state may lack a call that the account has made already: one of a run before, or one whose receipt did not
 // come because the gateway or the executor was down. Without that call the program would make it again, and hand over a
 // deposit twice. Settlement takes an account's blocks in their order, so the newest call is enough to look for. It has to lie
-// some Momentums deep, since a longer chain can change its place among the inputs.
+// some Momentums deep, since a longer chain can change its place among the inputs. The next call goes right after the account's
+// last block as it was at this look, so an earlier version of it that some node still has cannot count beside it.
 export class OwnCalls {
   private readonly account: Account
   // How many of the domain's inputs a state has to hold for this call to be among them.
@@ -121,9 +122,14 @@ export class OwnCalls {
     const newest = await this.account.newest()
     if (newest === undefined) return undefined
     if (!newest.received) return `Settlement has not received the account's last call ${newest.hash} yet, or only just now`
-    // The call is one of those that Settlement has received by now.
-    if (this.held?.hash !== newest.hash) this.held = { hash: newest.hash, inputs: await this.account.received() }
-    return await inputs() < this.held.inputs ? `The vault's state may lack the account's last call ${newest.hash}` : undefined
+    const lacks = `The vault's state may lack the account's last call ${newest.hash}`
+    // The call is one of those that Settlement has received by now. The state may have been read before that, on a chain with more
+    // inputs that has gone meanwhile. So only a later one counts.
+    if (this.held?.hash !== newest.hash) {
+      this.held = { hash: newest.hash, inputs: await this.account.received() }
+      return lacks
+    }
+    return await inputs() < this.held.inputs ? lacks : undefined
   }
 }
 

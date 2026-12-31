@@ -802,12 +802,12 @@ but `"alert": ["/usr/bin/true"]`, since its output has the alerts too.
 Nor does the way from the vault to the owner's account depend on an executor.
 Settlement lets anybody relay a payment and release it, and pays its recipient
 all the same. If a deposit that the vault has paid back or refused has not come
-an hour after the withdrawal delay,
-[`vault-withdraw.ts`](../vault-withdraw.ts) brings it, with the configuration of
-the refund or of the deposit. It ends once nothing is on its way to the account
-any more, and then `vault-receive.ts` takes the payment. It only needs a gateway
-that shows the domain's messages, and any gateway will do, since the program
-checks each message against the batch that Settlement holds.
+an hour after the withdrawal delay, [`vault-withdraw.ts`](../vault-withdraw.ts)
+brings it, with the configuration of the refund or of the deposit. It ends once
+nothing has been on its way to the account for a minute, and then
+`vault-receive.ts` takes the payment. It only needs a gateway that shows the
+domain's messages, and any gateway will do, since the program checks each
+message against the batch that Settlement holds.
 
 The owner's calls carry a proof of 2 to 5 KB, for which the account needs the
 plasma of some 95 to 195 fused QSR at the lowest price, and 300 for a piece of a

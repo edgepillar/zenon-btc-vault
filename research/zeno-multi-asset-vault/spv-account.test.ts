@@ -345,6 +345,29 @@ test("signs a block again that the node has let go of, with a newer Momentum", a
   assert.deepEqual(network.taken.map((block) => [block.hash.toString(), block.momentumAcknowledged.height]), [[hash.toString(), 101]])
 })
 
+test("goes right after the block that its caller has seen as the last one, or not at all", async () => {
+  for (const plasma of [1_000_000, 0]) {
+    const network = new Network(plasma)
+    const publish = publisher(network)
+    const first = await publish.publish(call("first"), EMPTY_HASH)
+    const second = publish.publish(call("second"), EMPTY_HASH)
+    await assert.rejects(second, /^Error: The account has another last block than the program has seen$/)
+    assert.deepEqual([network.taken.length, network.proofs], [1, plasma === 0 ? 1 : 0])
+    await publish.publish(call("second"), first)
+    await publish.publish(call("third"))
+    assert.deepEqual(network.taken.map(({ data }) => data.toString()), ["first", "second", "third"])
+  }
+  // Another block lands during the proof of work.
+  const network = new Network(0)
+  const { prove } = network
+  network.prove = async (tx) => {
+    network.taken.push(await prove(call("meanwhile")))
+    return await prove(tx)
+  }
+  await assert.rejects(publisher(network).publish(call("first"), EMPTY_HASH), /^Error: The account has another last block than /)
+  assert.deepEqual([network.taken.length, network.pool.size], [1, 0])
+})
+
 test("signs no dropped block again on another one than before", async () => {
   // The version of an earlier run, which another node had kept, takes the place of the block below.
   const network = forgetful(1_000_000, 101n)
@@ -495,7 +518,7 @@ async function world(seed: number) {
     seen[error instanceof Killed ? "killed" : "failed"] += 1
     const why = error instanceof Killed ? "Killed" : String(error)
     const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
-      "The node no longer has the account's block \\d+\\. .*)$")
+      "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
     const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
     assert.ok(usual || strange > 0 && beside.test(why), `world ${seed}: ${why}`)
   }
@@ -503,7 +526,7 @@ async function world(seed: number) {
   for (const payload of wanted) {
     for (;;) {
       try {
-        const hash = await publisher.publish(call(payload))
+        const hash = await publisher.publish(call(payload), network.taken.at(-1)?.hash ?? EMPTY_HASH)
         const block = network.taken.find((each) => each.hash.toString() === hash.toString())
         assert.equal(block?.data.toString(), payload, `world ${seed}: the hash of ${payload} is another block's`)
         break
