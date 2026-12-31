@@ -1,4 +1,4 @@
-name: Follow Zenon's public testnet with the official release candidate
+name: Follow Zenon's public testnet with three versions of its node
 
 on:
   push:
@@ -14,12 +14,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: ['', auto, libp2p]
+        include:
+          - {source: 0x3639/go-zenon-v1, commit: 7045ae8d859880c92d33d073da4fd05c2891a592}
+          - {source: 0x3639/go-zenon-v1, commit: 5bc3368fc87ada94394dfddb98320757bac3db65}
+          - {source: zenon-network/go-zenon, commit: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: zenon-network/go-zenon
-          ref: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e # v1.0.0-rc1
+          repository: ${{ matrix.source }}
+          ref: ${{ matrix.commit }}
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
@@ -27,7 +30,7 @@ jobs:
           cache: false
       - shell: bash
         env:
-          BACKEND: ${{ matrix.backend }}
+          BACKEND: libp2p
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/testnet.XXXXXX")"; mkdir "$work/data"
@@ -53,5 +56,8 @@ jobs:
           for url in $own $public; do ask $url ledger.getMomentumsByHeight "[$low,1]" | jq -c '.result.list[0] | {height, hash}'; done
           ask $own embedded.spork.getAll '[0,50]' | jq -c '[.result.list[] | {name, activated}]'
           kill "$node"; wait "$node" || true
-          grep -iE "warn|error|peer|libp2p" "$work/log" | tail -n 15 | cut -c1-300
+          for log in "$work/log" $(find "$work/data" -name '*.log'); do
+            echo "== $log"; wc -l "$log"
+            head -n 40 "$log" | cut -c1-260; echo ...; tail -n 25 "$log" | cut -c1-260
+          done || true
           (( here > 1000 && here + 10 >= there ))
