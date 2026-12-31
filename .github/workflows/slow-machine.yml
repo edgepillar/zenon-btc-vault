@@ -16,10 +16,9 @@ jobs:
       matrix:
         include:
           - { what: install, quota: 100 }
-          - { what: install, quota: 50 }
           - { what: install, quota: 25 }
-          - { what: build, quota: 100 }
-          - { what: build, quota: 50 }
+          - { what: install, quota: 10 }
+          - { what: build, quota: 10 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
