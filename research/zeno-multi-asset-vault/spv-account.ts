@@ -78,6 +78,7 @@ export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Pr
 
 const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
 const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
+const moved = () => new Error("The account has another last block than the program has seen")
 const dropped = (height: number) => new Error(`The node no longer has the account's block ${height}. A longer chain may have ` +
   "replaced the Momentum that it names")
 
@@ -92,8 +93,13 @@ export class AccountPublisher {
     this.settle = settle
   }
 
-  // Publishes the block and returns its hash once a Momentum holds it.
-  async publish(tx: AccountBlockTemplate): Promise<Hash> {
+  // Publishes the block and returns its hash once a Momentum holds it. With
+  // `after` it goes right after that block or not at all. That one was the
+  // account's last when the caller saw that the account has not made this call.
+  // An earlier version of the call can lie at another node and still land. But
+  // no chain that holds it has this block after `after`, so only one of them
+  // counts.
+  async publish(tx: AccountBlockTemplate, after?: Hash): Promise<Hash> {
     await this.finish()
     const pays = await this.settle("the plasma of a block", async () => {
       const { available, asked, base } = await this.node.quote(tx)
@@ -103,7 +109,14 @@ export class AccountPublisher {
       // price does the proof of work, many minutes for one with 8 or 15 KiB.
       return await this.node.most() < base ? 0 : undefined
     })
-    const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, await this.node.next(), pays)
+    const fits = ({ previousHash }: { previousHash: Hash }) => {
+      if (after !== undefined && previousHash.toString() !== after.toString()) throw moved()
+    }
+    const place = await this.node.next()
+    // Before minutes of proof of work, and after them.
+    fits(place)
+    const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, place, pays)
+    fits(block)
     await this.hand(block)
     return await this.land(block, pays > 0)
   }
