@@ -1,4 +1,4 @@
-name: Install with a strict umask
+name: Install with other settings of npm
 
 on:
   push:
@@ -8,14 +8,13 @@ permissions:
   contents: read
 
 jobs:
-  umask:
-    runs-on: ${{ matrix.os }}
+  npm:
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-        page: [after]
+        setting: [production, ignore-scripts, omit-dev, offline-git, engine-strict]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,16 @@ jobs:
           package-manager-cache: false
       - shell: bash
         env:
-          PAGE: ${{ matrix.page }}
+          SETTING: ${{ matrix.setting }}
         run: |
-          [[ "$PAGE" == after ]] || sed -i '/^umask 022$/d' research/zeno-multi-asset-vault/contract-light-client/README.md
-          python3 -B -m tests.install_light_relayer
+          npm --version
+          case "$SETTING" in
+            production) export NODE_ENV=production;;
+            ignore-scripts) echo "ignore-scripts=true" >> "$HOME/.npmrc";;
+            omit-dev) echo "omit=dev" >> "$HOME/.npmrc";;
+            # A machine that has set git to ask GitHub over SSH, without a key here.
+            offline-git) git config --global url."git@github.com:".insteadOf "https://github.com/";;
+            engine-strict) echo "engine-strict=true" >> "$HOME/.npmrc";;
+          esac
+          bash research/zeno-multi-asset-vault/check-relayer.sh "$RUNNER_TEMP/work" > install.log 2>&1; status=$?
+          tail -n 25 install.log | cut -c1-300; exit $status
