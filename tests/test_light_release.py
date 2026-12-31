@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 import io
 import json
+from pathlib import Path
+import re
 import sys
 import time
 from types import SimpleNamespace
@@ -134,6 +136,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("101 of 144 blocks deep", answer(Node(200, paid), rules=mainnet, blocks=144)["reason"])
         with self.assertRaisesRegex(RegtestError, "no time"):
             answer(Node(101), blocks=4)
+
+    def test_the_signers_program_finds_the_last_writer(self):
+        """It looks how deep the input lies whose index the vault's record has last."""
+        program = Path(__file__).resolve().parents[1] / "research/zeno-multi-asset-vault/light-release.ts"
+        start, end = map(int, re.search(r"^const WRITER = \[(\d+), (\d+)\] as const$", program.read_text(encoding="utf-8"),
+                                        re.M).groups())
+        for state in (REGISTERED, AUTHORIZED, REFUNDED):
+            held = written(TERMS, state, changed=70_000_000_001)
+            self.assertEqual((int.from_bytes(held[start:end], "big"), held[start - 1], end - start),
+                             (70_000_000_001, state, 8))
 
 
 if __name__ == "__main__":

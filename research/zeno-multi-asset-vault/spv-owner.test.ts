@@ -314,6 +314,42 @@ test("tells a call that worked from one that the vault reverted, and from anothe
   assert.deepEqual(await record("SUCCESS", "cd"), [`Error: The receipt of ${"0a".repeat(32)} is another contract's`, []])
 })
 
+test("tells how deep an input of the domain lies on the chain that the node follows", async () => {
+  const [root, other] = ["33".repeat(32), "44".repeat(32)]
+  // The batches 0 to 129, each with two inputs, one every ten Momentums from 1,000 on.
+  const batches = Array.from({ length: 130 }, (_, batchId) => ({
+    batchId, firstInputSeq: 2 * batchId, lastInputSeq: 2 * batchId + 1, submittedAtHeight: 1_000 + 10 * batchId,
+    postStateRoot: { toString: () => batchId === 129 ? root : other },
+  }))
+  let [momentum, pages, tip] = [2_300n, 0, 129]
+  const client = clientOf({
+    options: { contract: "ab", iface: {}, zenon: { domainId: 1 } }, momentum: async () => momentum,
+    source: async () => ({ contracts: { storage: async () => (
+      { result: { value: "01" }, batchId: 129n, postStateRoot: root, check: { proofs: 1, pathsChecked: true } }
+    ) } }),
+    zenon: { embedded: { settlement: {
+      getBatch: async (_domain: number, batch: number) => batches[batch - 129 + tip] ?? null,
+      getBatches: async (_domain: number, page: number, size: number) => {
+        pages += 1
+        return { list: [...batches].reverse().slice(page * size, page * size + size) }
+      },
+    } } },
+  })
+  const { lies } = await client.snapshot("finalized", "0x00")
+  // The newest batch is ten Momentums old.
+  assert.deepEqual([await lies(259n, 10), await lies(259n, 11), await lies(258n, 11), await lies(257n, 11)], [true, false, false, true])
+  assert.deepEqual([await lies(260n, 1), await lies(0n, 1_300), await lies(0n, 1_301)], [false, true, false])
+  momentum = 2_299n
+  assert.equal(await lies(259n, 10), false)
+  pages = 0
+  assert.deepEqual([await lies(5n, 360), pages], [true, 1])
+  // Another chain has another batch in its place, or none yet.
+  for (const each of [128, -1]) {
+    tip = each
+    await assert.rejects(lies(5n, 360), /^Error: Batch 129 changed while the vault was read$/)
+  }
+})
+
 test("a call counts as received once its receive lies six Momentums deep", async () => {
   const [call, receive] = ["0a", "0b"].map((byte) => Hash.parse(byte.repeat(32)))
   const newest = async (numConfirmations?: number, toAddress: object = SETTLEMENT_ADDRESS) => await clientOf({
