@@ -349,13 +349,16 @@ packages at the commits that Zeno's devnet pins.
 [`check-relayer.sh`](../check-relayer.sh) fetches that devnet, puts the programs
 into its `flows` directory, installs the packages from GitHub and npm, and runs
 the type check and the programs' tests. It starts no devnet. A machine that
-gives it a quarter of a processor needs some ten minutes for that. What the
-programs decide is Python in a checkout of this repository, which each
-configuration names as its `repository` and which needs nothing but Python 3.9
-or newer. Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one
-of the same kind. CI installs the programs with each of these three on Ubuntu
-24.04, whose Python is 3.12, and with the second one also on Ubuntu 26.04, whose
-Python is 3.14. The services look for Node.js at `/usr/bin/node`:
+gives it a quarter of a processor needs some ten minutes for that. npm builds
+the two packages from their sources and takes 2.5 GB of memory meanwhile, and 1
+GB with swap for the rest will do. Where less is free the script stops before
+that, since Linux could end one of your nodes to make room. What the programs
+decide is Python in a checkout of this repository, which each configuration
+names as its `repository` and which needs nothing but Python 3.9 or newer.
+Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one of the same
+kind. CI installs the programs with each of these three on Ubuntu 24.04, whose
+Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
+3.14. The services look for Node.js at `/usr/bin/node`:
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
