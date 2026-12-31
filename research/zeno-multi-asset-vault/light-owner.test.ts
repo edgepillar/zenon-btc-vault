@@ -326,13 +326,15 @@ test("a state may lack the account's newest call until it holds what Settlement 
   assert.equal(await lacks(40n), true)
   newest = { hash: "aa", received: true }
   received = 42n
+  // This state may be older than the look for the call.
+  assert.equal(await lacks(1_000n), true)
   assert.equal(await lacks(41n), true)
   received = 90n
   assert.deepEqual([await lacks(41n), await lacks(42n)], [true, false])
   // One that came after it counts anew.
   received = 95n
   newest = { hash: "bb", received: true }
-  assert.deepEqual([await lacks(94n), await lacks(95n)], [true, false])
+  assert.deepEqual([await lacks(95n), await lacks(94n), await lacks(95n)], [true, true, false])
 })
 
 class Killed extends Error {}
