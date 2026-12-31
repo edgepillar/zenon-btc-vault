@@ -233,8 +233,10 @@ def second(relayer, hook, got):
 
 
 def main():
-    # As on a machine whose administrator lets nobody read what somebody else has made.
+    # As on a machine whose administrator lets nobody read what somebody else makes. `sudo` takes the second of these where
+    # PAM sets it, and the first one elsewhere.
     os.umask(0o077)
+    run("sudo sed -i -E 's/^UMASK.*/UMASK 077/' /etc/login.defs")
     prepare()
     member, = shown("Your nodes", "sh")
     assert "bitcoin" in run(member + 'id --name --groups "$USER"').split()
