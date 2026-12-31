@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  ZENON_SOURCE: 2e61a41b993fe81f092b337431a7d0f8471511a6
+  ZENON_SOURCE: 22b084988a1d9c9a8a63698260d16ab30f61435f
   GOTOOLCHAIN: local
   GOWORK: 'off'
 
