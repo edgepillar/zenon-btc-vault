@@ -15,11 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { memory: infinity, heap: '' }
-          - { memory: 4G, heap: '' }
-          - { memory: 3G, heap: '' }
-          - { memory: 2G, heap: '--max-old-space-size=512' }
-          - { memory: 1G, heap: '--max-old-space-size=384' }
+          - { memory: 2304M, swap: 0 }
+          - { memory: 2560M, swap: 0 }
+          - { memory: 2816M, swap: 0 }
+          - { memory: 2G, swap: 2G }
+          - { memory: 1G, swap: 3G }
+          - { memory: 512M, swap: 3G }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,8 +32,9 @@ jobs:
       - shell: bash
         env:
           MEMORY: ${{ matrix.memory }}
-          HEAP: ${{ matrix.heap }}
+          SWAP: ${{ matrix.swap }}
         run: |
+          swapon --show; free -m
           cat > "$RUNNER_TEMP/run.sh" <<'R'
           own="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
           (while sleep 1; do
@@ -42,8 +44,8 @@ jobs:
           kill $sampler
           tail -n 25 "$1.log" | cut -c1-200
           echo "PEAK $(($(cat "$own/memory.peak") / 1048576)) MiB, status $status"
-          cat "$own/memory.events"
+          cat "$own/memory.events" "$own/memory.swap.peak"; echo "SECONDS $SECONDS"
           exit $status
           R
-          sudo systemd-run --pipe --wait --collect -p MemoryMax="$MEMORY" -p MemorySwapMax=0 -p OOMPolicy=continue -p User="$USER" -p WorkingDirectory="$PWD" \
-            -E PATH="$PATH" -E HOME="$HOME" -E NODE_OPTIONS="$HEAP" bash "$RUNNER_TEMP/run.sh" "$RUNNER_TEMP/work"
+          sudo systemd-run --pipe --wait --collect -p MemoryMax="$MEMORY" -p MemorySwapMax="$SWAP" -p OOMPolicy=continue -p User="$USER" -p WorkingDirectory="$PWD" \
+            -E PATH="$PATH" -E HOME="$HOME" bash "$RUNNER_TEMP/run.sh" "$RUNNER_TEMP/work"
