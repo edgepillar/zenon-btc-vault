@@ -831,6 +831,58 @@ func TestVaultLaneAWalletView(t *testing.T) {
 // Without enough plasma the wallet works for its block. It signs for one test
 // network, only one wallet at a time uses a key, and no new key replaces an old
 // one.
+// Others fill the Momentums and offer more than they have to. A lock and the call that opens it go through as long as
+// this party's own plasma is worth more, and with work where it is not. The test has these Momentums to itself, since
+// the wallets work on all processors.
+func TestVaultLaneAWalletCrowd(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	for name, sizes := range map[string]struct{ qsr, most, momentums uint64 }{
+		"plasma": {150, 2, 8}, "work": {operatorsQSR, 3, 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var crowd []*wallet.KeyPair
+			for seed := byte(0x80); len(crowd) < 25; seed++ {
+				crowd = append(crowd, NewDeterministicKeyPair(seed))
+			}
+			chain := newOperatorsChain(t.Context(), t, 200*time.Millisecond, crowd...)
+			locker, recipient := newLaneAWallet(chain, operatorsAmount, sizes.qsr), newLaneAWallet(chain, 0, sizes.qsr)
+			for _, party := range []*laneAWallet{locker, recipient} {
+				party.restart("-patience", "20s")
+			}
+			lock := newLaneALock(chain, name, recipient)
+			chain.most = sizes.most
+			for range 15 {
+				chain.produce(0)
+			}
+			within := func(party *laneAWallet, op string, fields laneAFields) laneAFields {
+				began := chain.MomentumPool().Height()
+				answer := party.insist(op, fields)
+				took := chain.MomentumPool().Height() - began
+				t.Logf("%s took %d Momentums", op, took)
+				if answer["error"] != nil || took > sizes.momentums {
+					t.Fatalf("%s after %d Momentums: %v", op, took, answer)
+				}
+				return answer
+			}
+			unlock := laneAFields{"secret": hex.EncodeToString(lock.secret[:])}
+			unlock["ptlc_id"] = within(locker, "lock", lock.fields)["ptlc_id"]
+			within(recipient, "unlock", unlock)
+			if chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
+				t.Fatal("the recipient must have the ZNN")
+			}
+			for _, call := range chain.calls() {
+				t.Logf("base plasma %d, fused %d, work %d", call.send.BasePlasma, call.send.FusedPlasma,
+					call.send.Difficulty/pow.PoWDifficultyPerPlasma)
+				if worked := call.send.Difficulty > 0; worked && name == "plasma" {
+					t.Fatal("an account with plasma of its own must not work")
+				}
+			}
+		})
+	}
+}
+
 func TestVaultLaneAWalletLimits(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
 		t.Skip("set LANE_A_WALLET")
@@ -960,42 +1012,5 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	poor.start(1778)
 	if answer := poor.ask("frontier", nil); answer["error"] == nil {
 		t.Fatalf("a wallet for another chain follows this one: %v", answer)
-	}
-}
-
-// Others fill every Momentum and pay more than they have to.
-func TestVaultLaneAWalletCrowd(t *testing.T) {
-	if os.Getenv("LANE_A_WALLET") == "" {
-		t.Skip("set LANE_A_WALLET")
-	}
-	for _, most := range []uint64{1, 2, 3, 6} {
-		t.Run(strconv.FormatUint(most, 10), func(t *testing.T) {
-			t.Parallel()
-			var crowd []*wallet.KeyPair
-			for one := range 30 {
-				crowd = append(crowd, NewDeterministicKeyPair(byte(0x80+one)))
-			}
-			chain := newOperatorsChain(t.Context(), t, 400*time.Millisecond, crowd...)
-			locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
-			lock := newLaneALock(chain, "crowded", recipient)
-			chain.most = most
-			chain.watched = []types.Address{locker.address, recipient.address}
-			for range 15 {
-				chain.produce(0)
-			}
-			began := chain.MomentumPool().Height()
-			id := locker.insist("lock", lock.fields)["ptlc_id"]
-			t.Logf("LOCKED %v after %d Momentums", id, chain.MomentumPool().Height()-began)
-			for range 5 {
-				chain.produce(0)
-			}
-			began = chain.MomentumPool().Height()
-			block := recipient.insist("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})["block"]
-			t.Logf("UNLOCKED %v after %d Momentums", block, chain.MomentumPool().Height()-began)
-			for _, call := range chain.calls() {
-				t.Logf("CALL base %d, fused %d, difficulty %d, at %d", call.send.BasePlasma, call.send.FusedPlasma, call.send.Difficulty,
-					chain.confirmedAt(call.send))
-			}
-		})
 	}
 }

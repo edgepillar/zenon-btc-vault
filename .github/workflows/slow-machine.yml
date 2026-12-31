@@ -16,6 +16,10 @@ jobs:
   crowd:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        wallet: [before, after]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +34,10 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
+      - if: matrix.wallet == 'before'
+        run: |
+          git fetch -q --depth 1 https://github.com/edgepillar/zenon-btc-vault main
+          git checkout FETCH_HEAD -- research/lane-a-ptlc/wallet/main.go
       - name: Build the parties' Zenon wallet
         working-directory: zenon-source
         run: bash ../.github/scripts/lane-a-wallet.sh
@@ -41,6 +49,6 @@ jobs:
           done
           test -z "$(gofmt -l internal/node/lane_a_vault_*)" || gofmt -d internal/node/lane_a_vault_* | head -40
           timeout --kill-after=10s 12m go test -mod=readonly -count=1 -v -timeout=11m -parallel=4 \
-            -run '^TestVaultLaneAWalletCrowd$' ./internal/node > "$RUNNER_TEMP/run.log" 2>&1 || status=$?
+            -run '^TestVaultLaneAWallet' ./internal/node > "$RUNNER_TEMP/run.log" 2>&1 || status=$?
           grep -vE '^\s*$' "$RUNNER_TEMP/run.log" | cut -c1-260
           exit "${status:-0}"

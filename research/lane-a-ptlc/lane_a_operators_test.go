@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -368,14 +367,14 @@ type operatorsChain struct {
 	// The next Momentum's time on the wall clock, and the time between two.
 	due  time.Time
 	pace time.Duration
-	// The crowd fills every Momentum once it is there, unless a place costs more than `most` times the lowest price.
+	// The crowd fills a Momentum whenever a place costs no more than `most` times the lowest price.
 	crowd []*wallet.KeyPair
 	most  uint64
-	// watched are accounts whose pending blocks the log shows.
-	watched []types.Address
 }
 
-func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration, crowd ...*wallet.KeyPair) *operatorsChain {
+func newOperatorsChain(
+	ctx context.Context, t *testing.T, pace time.Duration, crowd ...*wallet.KeyPair,
+) *operatorsChain {
 	t.Helper()
 	producer, sporkKey, bank := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72), NewDeterministicKeyPair(0x73)
 	genesis := time.Now().Unix()
@@ -386,16 +385,17 @@ func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration, cr
 	cfg.SporkAddress = sporkKey.Address
 	sporks := []types.SporkId{types.PtlcSpork}
 	if len(crowd) > 0 {
-		// Dynamic Plasma, with room for twenty simple blocks in a Momentum. The public network has ten times as much.
+		// The price of a place moves, and a Momentum has room for twenty simple blocks, a tenth of the public network's.
 		sporks = append(sporks, types.DynamicPlasmaSpork)
-		cfg.DefaultMaxBasePlasmaInMomentum, cfg.DefaultFusedPlasmaTarget, cfg.DefaultPowPlasmaTarget = 420_000, 105_000, 105_000
+		cfg.DefaultMaxBasePlasmaInMomentum = 20 * pow.AccountBlockBasePlasma
+		cfg.DefaultFusedPlasmaTarget, cfg.DefaultPowPlasmaTarget = 5*pow.AccountBlockBasePlasma, 5*pow.AccountBlockBasePlasma
 	}
 	params, err := common.NewProtocolParams(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey, append([]*wallet.KeyPair{bank}, crowd...),
-		params)
+	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey,
+		append([]*wallet.KeyPair{bank}, crowd...), params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,36 +456,31 @@ func (c *operatorsChain) produce(skip uint64) {
 	}
 }
 
-// jam gives the node a block of everybody in the crowd, each of which pays a third more than it has to.
+// jam gives the node a block of everybody in the crowd. Each pays a third more than the lowest price of the moment, so
+// they fill the next Momentum before any block that pays no more than that. Then the price rises until they stay away.
 func (c *operatorsChain) jam() {
 	c.t.Helper()
-	var asked struct {
+	price, err := c.HTTPCall("embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
+		"address": c.bank.Address, "blockType": nom.BlockTypeUserSend, "toAddress": c.bank.Address, "data": []byte{}}})
+	var lowest struct {
 		Fused uint64 `json:"requiredFusedPlasma"`
 	}
-	raw, err := c.HTTPCall("embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
-		"address": c.crowd[0].Address, "blockType": nom.BlockTypeUserSend, "toAddress": c.bank.Address, "data": []byte{}}})
-	if err := errors.Join(err, json.Unmarshal(raw, &asked)); err != nil {
+	if err := errors.Join(err, json.Unmarshal(price, &lowest)); err != nil {
 		c.t.Fatal(err)
 	}
-	taken := 0
-	if asked.Fused <= c.most*pow.AccountBlockBasePlasma {
-		for _, one := range c.crowd {
-			block, err := c.BuildSignedUserSend(one, c.bank.Address, types.ZnnTokenStandard, common.FromUint64(1), nil, asked.Fused*4/3)
-			if err != nil {
-				c.t.Fatal(err)
-			}
-			if _, err := c.HTTPCall("ledger.publishRawTransaction", []any{block}); err == nil {
-				taken++
-			}
+	if lowest.Fused > c.most*pow.AccountBlockBasePlasma {
+		return
+	}
+	for _, one := range c.crowd {
+		block, err := c.BuildSignedUserSend(one, c.bank.Address, types.ZnnTokenStandard, common.FromUint64(1), nil,
+			lowest.Fused*4/3)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		if _, err := c.HTTPCall("ledger.publishRawTransaction", []any{block}); err != nil {
+			c.t.Fatal(err)
 		}
 	}
-	line := fmt.Sprintf("AT %d price %d crowd %d:", c.MomentumPool().Height(), asked.Fused*1000/pow.AccountBlockBasePlasma, taken)
-	for _, address := range c.watched {
-		for _, block := range c.AccountPool().GetUncommittedAccountBlocksByAddress(address) {
-			line += fmt.Sprintf(" [%d of base %d has fused %d and work %d]", block.Height, block.BasePlasma, block.FusedPlasma, block.Difficulty/pow.PoWDifficultyPerPlasma)
-		}
-	}
-	c.t.Log(line)
 }
 
 func (c *operatorsChain) active(id types.SporkId) bool {

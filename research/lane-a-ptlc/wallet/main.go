@@ -286,7 +286,6 @@ func (p *account) unheard(before []remote, block *remote, height uint64) (at pla
 	if height < since+maxWait {
 		return at, false
 	}
-	delete(p.waiting, block.Hash)
 	first := firstPending(before)
 	at.before, at.stuck = before[:first], &before[first]
 	at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 1}
@@ -352,7 +351,11 @@ func (p *account) carryOut(work job) (*remote, error) {
 				awaited = block.Hash
 				if first, unheard := p.unheard(at.before, &block, frontier.Height); unheard {
 					// Whatever becomes of the new block, this one can still be the one that the chain holds.
-					if _, err := p.issue(work.name, blocks, blocks[own], first, frontier); err != nil {
+					_, err := p.issue(work.name, blocks, blocks[own], first, frontier)
+					if !errors.As(err, new(later)) {
+						delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once.
+					}
+					if err != nil {
 						return nil, later{"a block that the network has left out keeps its place: " + err.Error()}
 					}
 					return nil, later{"another block takes the place of one that the network has left out"}
@@ -475,11 +478,11 @@ func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
 	return asked, err
 }
 
-// bid is what a block offers for its place, in fused plasma and in work. A full Momentum takes the blocks that offer the
-// most for each unit of their base plasma, and after it the lowest price is higher, so a block that offers no more than
-// that price can wait for ever. What a block uses of the account's plasma is free again once a Momentum holds the block.
-// So each one offers all that this party has fused for the account. What others have fused counts only up to the lowest
-// price, since they can take it back.
+// bid is what a block offers for its place, in fused plasma and in work. A full Momentum takes the blocks that offer
+// the most for each unit of their base plasma, and after it the lowest price is higher. So a block that offers no more
+// than that price can wait for ever. What a block uses of the account's plasma is free again once a Momentum holds the
+// block, so each one offers all that this party has fused for the account. What others have fused counts only up to the
+// lowest price, since they can take it back.
 func (p *account) bid(asked price, at place, now momentum) (fused, difficulty uint64, err error) {
 	sum, err := p.fused()
 	if err != nil {
@@ -512,7 +515,7 @@ func (p *account) bid(asked price, at place, now momentum) (fused, difficulty ui
 	}
 	// The network has left the stuck block out, so the new one adds twice the work, and an eighth of the lowest price.
 	work := 2*(at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused)) + asked.Base*perWork/pow.PriceScaleFactor/8 + 1
-	// Both kinds of plasma count by the other one's price. The offer has to reach the lowest price, and beat the stuck one.
+	// Each kind of plasma counts by the other one's price. The offer has to reach the lowest price and beat the stuck one.
 	worth := func(fused, work uint64) *big.Int {
 		return new(big.Int).Add(product(fused, perWork), product(work, perFused))
 	}
