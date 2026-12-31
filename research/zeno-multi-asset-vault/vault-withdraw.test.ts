@@ -159,6 +159,30 @@ test("goes by what Settlement holds of a batch and of a message", async () => {
   assert.ok(asked.every((tag) => tag === "latest"))
 })
 
+test("counts the Momentums without a payment on its way from the first look that finds none", async () => {
+  let [now, waits, queued] = [100, true, false]
+  const message = { outboxId: "0a".repeat(32), batchId: 0n, recipient: ME, assetId: asset(ZNN_ZTS), amount: COIN }
+  const { read } = withdrawing({
+    momentum: async () => BigInt(now), domain: async () => ({ domain: { unpaid: undefined } }),
+    source: async () => ({ gateway: {
+      getOutbox: async () => ({ unverified: { items: [message], batchId: 0n, nextCursor: null } }),
+    } }),
+    zenon: { embedded: { settlement: {
+      isOutboxProcessed: async () => !waits, getReleaseQueue: async () => ({ list: queued ? [message] : [], count: queued ? 1 : 0 }),
+      getBatch: async (_domain: number, batch: number) => batch === 0 ? { submittedAtHeight: 90, finalizeAtHeight: 110 } : null,
+    } } },
+  } as unknown as VaultClient, 1, ME, () => {})
+  for (const [at, one, other, idle] of [
+    [100, true, false, null], [101, false, true, null], [102, false, false, "102"], [105, false, false, "102"],
+    // A longer chain has undone the last step.
+    [106, false, true, null], [107, false, false, "107"], [108, true, false, null], [109, false, false, "109"],
+  ] as const) {
+    [now, waits, queued] = [at, one, other]
+    const { state: { deposit } } = await read()
+    assert.deepEqual([deposit.idle, deposit.waiting.length, deposit.queued.length], [idle, Number(one), Number(other)], `${at}`)
+  }
+})
+
 // A domain whose batches, payments, gateway and other users a seed draws. Everything can go on between any two answers. A longer chain
 // can replace the last Momentums, and what others or the program have relayed or released in them is undone. A seed always leads to the
 // same course.

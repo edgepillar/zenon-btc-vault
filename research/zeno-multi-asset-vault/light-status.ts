@@ -13,7 +13,7 @@ import { decided, HEAD_KEY, recordKey, TOKENS } from "./light-owner.js"
 import { python } from "./light-relayer-service.js"
 import {
   changing, checkNode, checkPlace, ConfigError, isInteger, retried, unpaying, VaultClient, type NodeConfig, type PlaceConfig,
-  type RuntimeChange,
+  type RuntimeChange, type Snapshot,
 } from "./spv-client.js"
 import { isHash, prepare, runProgram } from "./spv-owner.js"
 
@@ -82,6 +82,21 @@ export interface Around {
   mostPaid: Record<keyof typeof TOKENS, string>
 }
 
+// Asks Settlement and the contract for all of that.
+export async function surroundings(
+  client: Pick<VaultClient, "module" | "domain" | "momentum" | "change" | "mostPaid">, batch: Pick<Snapshot, "quota">,
+): Promise<Around> {
+  const most = async (coin: keyof typeof TOKENS) => String(await client.mostPaid(settlement.assetIdFromZts(TOKENS[coin])))
+  const [kept, module, { domain: { closed, unpaid, waitingSince } }, momentum, change, ZNN, QSR] = await Promise.all([
+    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number), client.change(), most("ZNN"), most("QSR"),
+  ])
+  return {
+    momentum, ...module, quotaLeft: kept === undefined ? null : kept.purchased - kept.used, closed: closed?.reason ?? null,
+    unpaid: unpaid?.toString() ?? null, change: change ?? null,
+    waitingSince: waitingSince === undefined ? null : Number(waitingSince), mostPaid: { ZNN, QSR },
+  }
+}
+
 export function around(
   seen: Around, limits: LightStatusConfig["limits"], codeHash?: string, knownChange?: string,
 ): Record<string, string> {
@@ -107,24 +122,15 @@ async function main(configPath: string): Promise<void> {
   const batch = await client.snapshot("latest", `0x${HEAD_KEY}`)
   const values: Record<string, string | null> = { [HEAD_KEY]: await batch.leaf(`0x${HEAD_KEY}`) }
   if (txid !== undefined) values[recordKey(txid)] = await batch.leaf(`0x${recordKey(txid)}`)
-  const most = async (coin: keyof typeof TOKENS) => String(await client.mostPaid(settlement.assetIdFromZts(TOKENS[coin])))
-  const [kept, module, { domain }, momentum, change, ZNN, QSR] = await Promise.all([
-    retried(batch.quota), client.module(), client.domain(), client.momentum().then(Number), client.change(), most("ZNN"), most("QSR"),
-  ])
+  const seen = await surroundings(client, batch)
   const survey = await decided<Survey>(values, async (known) => await python(repository, [
     "vault_evidence.light_status", "--rpc-port", String(rpcPort), "--cookie", cookie,
   ], JSON.stringify({
-    values: known, momentum, behind: limits.behind, silent: limits.silent, room: limits.room ?? 0, age: limits.age ?? null,
+    values: known, momentum: seen.momentum, behind: limits.behind, silent: limits.silent, room: limits.room ?? 0, age: limits.age ?? null,
     txid: txid ?? null,
   })),
   async (missing) => await batch.leaf(`0x${missing}`))
   client.close()
-  const { closed, unpaid, waitingSince } = domain
-  const seen = {
-    momentum, ...module, quotaLeft: kept === undefined ? null : kept.purchased - kept.used, closed: closed?.reason ?? null,
-    unpaid: unpaid?.toString() ?? null, change: change ?? null,
-    waitingSince: waitingSince === undefined ? null : Number(waitingSince), mostPaid: { ZNN, QSR },
-  }
   const findings = { ...around(seen, limits, codeHash, knownChange), ...survey.findings }
   console.log("LIGHT_STATUS", JSON.stringify({ ...survey, ...seen, findings }))
   if (Object.keys(findings).length > 0) throw new Error(Object.values(findings).join(". "))
