@@ -1,6 +1,6 @@
-// Two deposits of one account at the same time, each with a program of its own, as the vault's page allows. What decides whether a
-// deposit goes out is the programs' own code: the loop, the rule against a second deposit, the client and the publisher. Below lie a
-// node, the network and a domain that a seed draws.
+// Two programs of one account at the same time: for two deposits, as the vault's page allows, or for the same one, as when a copy of
+// the owner's files runs on a second machine. What decides whether a deposit goes out is the programs' own code: the loop, the rule
+// against a second deposit, the client and the publisher. Below lie a node, the network and a domain that a seed draws.
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import {
@@ -15,7 +15,7 @@ import { follow } from "./spv-owner.js"
 import { RevertedCall } from "./spv-relayer.js"
 
 const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
-const [BASE, DEPOSITS] = [100_000, ["deposit 1", "deposit 2"]]
+const BASE = 100_000
 // A program that needs longer than so many Momentums waits for something that never comes.
 const LONG = 20_000
 
@@ -31,7 +31,8 @@ async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, faults, busy] = [chance(0.5) ? 0.03 : 0, chance(0.5) ? 0.01 : 0, chance(0.5) ? 0.3 : 0, chance(0.5) ? 0.7 : 0.2]
   const [forks, strays, plasma] = [chance(0.7) ? 0.15 : 0, chance(0.7) ? 0.6 : 0, BASE * (2 + below(9))]
-  const seen = { killed: 0, forks: 0, strays: 0, calls: 0, twice: "" }
+  const deposits = chance(0.3) ? ["the deposit", "the deposit"] : ["deposit 1", "deposit 2"]
+  const seen = { killed: 0, forks: 0, strays: 0, again: -new Set(deposits).size, twice: "" }
   let [named, spent, down, price] = [0, 0, 0, BASE]
   const id = () => (named += 1).toString(16).padStart(64, "0")
   const chain: Momentum[] = Array.from({ length: 10 }, () => ({ id: id(), blocks: [], inputs: [], batch: 0 }))
@@ -88,7 +89,7 @@ async function world(t: TestContext, seed: number) {
       pool.set(Number(block.height), block)
     }
     // A deposit counts once the contract has not reverted it. From then on another one is one too many.
-    for (const deposit of DEPOSITS) {
+    for (const deposit of deposits) {
       const paid = accepted().filter((input) => input.send?.data.toString() === deposit)
       const first = paid.findIndex(({ reverts }) => !reverts)
       if (first >= 0 && paid.length > first + 1) seen.twice ||= `${deposit} goes out again by Momentum ${chain.length}`
@@ -139,7 +140,7 @@ async function world(t: TestContext, seed: number) {
         pool.set(height, block)
         known.push(block)
         tidy()
-        seen.calls += other?.data.toString() === block.data.toString() ? 0 : 1
+        seen.again += other?.data.toString() === block.data.toString() ? 0 : 1
       }),
     }
     const receive = ({ hash }: AccountBlockTemplate) => {
@@ -205,7 +206,7 @@ async function world(t: TestContext, seed: number) {
       log: () => {},
     }, 60_000)
   }
-  await Promise.all(DEPOSITS.map(async (deposit) => {
+  await Promise.all(deposits.map(async (deposit) => {
     for (let done = false; !done;) {
       let die = () => {}
       const killed = new Promise<boolean>((resolve) => { die = () => resolve(false) })
@@ -219,13 +220,13 @@ async function world(t: TestContext, seed: number) {
 test("in random networks two programs of one account never pay a deposit twice", async (t) => {
   const all = { killed: 0, forks: 0, strays: 0, again: 0 }
   for (const seed of seeds(150)) {
-    const { killed, forks, strays, calls, twice } = await world(t, seed)
+    const { killed, forks, strays, again, twice } = await world(t, seed)
     t.mock.reset()
     assert.equal(twice, "", `world ${seed}: ${twice}`)
     all.killed += killed
     all.forks += forks
     all.strays += strays
-    all.again += calls - DEPOSITS.length
+    all.again += again
   }
   assert.ok(all.killed > 30 && all.forks > 100 && all.strays > 5 && all.again > 50, JSON.stringify(all))
 })

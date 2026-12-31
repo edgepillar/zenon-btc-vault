@@ -396,7 +396,8 @@ owner's deposit and refund go out, and two
 [`light_release.py`](../../vault_evidence/light_release.py) tells the holder of
 the cooperative key when the [payout](contract-light-client/README.md#a-payout)
 may go out: once Settlement has finalized the depositor's authorization, and
-only while no refund can come first.
+only while no refund can come first. The program around it also waits until the
+authorization lies an hour deep in Zenon's chain.
 
 Under the new table the runtime charges for the contract's quota leaf after the
 call, and the input's gas has to cover that as well. Where many branches have

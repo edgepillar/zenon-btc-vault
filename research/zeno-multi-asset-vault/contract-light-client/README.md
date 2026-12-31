@@ -200,8 +200,9 @@ answers get lost and the program is killed and started again:
 - [A deposit's ZNN or QSR](../light-owner.test.ts) may never go out while an
   earlier call for it is still on its way or has worked, also where Settlement
   refuses a call, the vault reverts one, or the state that the program sees is
-  an old one. In [another world](../light-account.test.ts) two deposits of one
-  account go on at once, and longer chains replace Zenon's newest Momentums.
+  an old one. In [another world](../light-account.test.ts) two programs of one
+  account run at once, for two deposits or for the same one, and longer chains
+  replace Zenon's newest Momentums.
 - [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and taken
   back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
   for other things, transactions lose their coins and the node starts again. Of
@@ -795,7 +796,8 @@ along. Keep a copy of these elsewhere, best before you pay:
   their sources on GitHub and npm would have to be there still.
 
 The programs keep nothing else. So another machine of the same kind, with these
-and nodes of its own, goes on where this one stopped.
+and nodes of its own, goes on where this one stopped. Should this one run again
+beside it, only one of the two hands the deposit over.
 
 The vault pays a deposit back only while somebody keeps its client running. If
 nobody does, the refund's program says that no input has reached the client, and
