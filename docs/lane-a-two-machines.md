@@ -49,11 +49,13 @@ mkdir -m 700 ~/lane-a ~/lane-a/bin
 cargo +1.96.0 install --debug --locked --root ~/lane-a --path zenon-btc-vault/research/lane-a-adaptor
 ```
 
-The third command picks go-zenon-v1's release candidate v0.1.0-rc2.
-`~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet `lane-a-wallet`
-and the Zenon node `znnd`. All later commands run in `zenon-btc-vault`. After an
-update of the repository copy the wallet and build again, because the programs
-ask it questions that an older one does not know.
+The third command picks go-zenon-v1's release candidate v0.1.0-rc2. The node has
+moved to `zenon-network/go-zenon` since, where the swap [passes
+too](architecture-decisions.md#lane-a-operators), but there is no release of it
+yet. `~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet
+`lane-a-wallet` and the Zenon node `znnd`. All later commands run in
+`zenon-btc-vault`. After an update of the repository copy the wallet and build
+again, because the programs ask it questions that an older one does not know.
 
 This rehearses a whole swap on one machine, with Bitcoin on regtest. It takes
 about twelve minutes:
