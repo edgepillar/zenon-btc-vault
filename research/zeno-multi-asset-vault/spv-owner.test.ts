@@ -384,7 +384,7 @@ test("finds a call behind any number of payments that the account has taken sinc
     const client = clientOf({
       options: { zenon: { domainId: 1 } }, signer: { key: { address: "z1me" }, publisher: { finish: async () => {} } },
       zenon: { ledger: {
-        getAccountBlocksByPage: async (_address: string, page = 0, size = 0) => {
+        getAccountBlocksByPage: async (_address: string, page = 0, size = 1_000) => {
           pages += 1
           if (page > 0) list.unshift({ ...list[0] as typeof list[0], hash: hash(20_000 + (more += 1)), toAddress: "z1other" })
           return { list: list.slice(page * size, page * size + size) }
