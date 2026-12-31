@@ -456,24 +456,31 @@ func (c *operatorsChain) produce(skip uint64) {
 	}
 }
 
+// tempting tells whether a place is cheap enough for the crowd now, and gives the lowest price of a simple block.
+func (c *operatorsChain) tempting() (lowest uint64, yes bool) {
+	c.t.Helper()
+	price, err := c.HTTPCall("embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
+		"address": c.bank.Address, "blockType": nom.BlockTypeUserSend, "toAddress": c.bank.Address, "data": []byte{}}})
+	var asked struct {
+		Fused uint64 `json:"requiredFusedPlasma"`
+	}
+	if err := errors.Join(err, json.Unmarshal(price, &asked)); err != nil {
+		c.t.Fatal(err)
+	}
+	return asked.Fused, asked.Fused <= c.most*pow.AccountBlockBasePlasma
+}
+
 // jam gives the node a block of everybody in the crowd. Each pays a third more than the lowest price of the moment, so
 // they fill the next Momentum before any block that pays no more than that. Then the price rises until they stay away.
 func (c *operatorsChain) jam() {
 	c.t.Helper()
-	price, err := c.HTTPCall("embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
-		"address": c.bank.Address, "blockType": nom.BlockTypeUserSend, "toAddress": c.bank.Address, "data": []byte{}}})
-	var lowest struct {
-		Fused uint64 `json:"requiredFusedPlasma"`
-	}
-	if err := errors.Join(err, json.Unmarshal(price, &lowest)); err != nil {
-		c.t.Fatal(err)
-	}
-	if lowest.Fused > c.most*pow.AccountBlockBasePlasma {
+	lowest, yes := c.tempting()
+	if !yes {
 		return
 	}
 	for _, one := range c.crowd {
 		block, err := c.BuildSignedUserSend(one, c.bank.Address, types.ZnnTokenStandard, common.FromUint64(1), nil,
-			lowest.Fused*4/3)
+			lowest*4/3)
 		if err != nil {
 			c.t.Fatal(err)
 		}

@@ -481,8 +481,9 @@ func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
 // bid is what a block offers for its place, in fused plasma and in work. A full Momentum takes the blocks that offer
 // the most for each unit of their base plasma, and after it the lowest price is higher. So a block that offers no more
 // than that price can wait for ever. What a block uses of the account's plasma is free again once a Momentum holds the
-// block, so each one offers all that this party has fused for the account. What others have fused counts only up to the
-// lowest price, since they can take it back.
+// block, so there is nothing to save. Each one offers what this party has fused for the account, but for as much as one
+// more block needs, if that leaves twice the lowest price. What others have fused counts only up to the lowest price,
+// since they can take it back.
 func (p *account) bid(asked price, at place, now momentum) (fused, difficulty uint64, err error) {
 	sum, err := p.fused()
 	if err != nil {
@@ -496,8 +497,12 @@ func (p *account) bid(asked price, at place, now momentum) (fused, difficulty ui
 	}
 	own := pow.FusionPlasmaForQsr(sum, now.Version >= dynamic)
 	own -= min(own, held)
+	offer := func(available uint64) uint64 {
+		spare := min(own, available)
+		return max(min(asked.Fused, available), min(spare, 2*asked.Fused), spare-min(spare, asked.Fused))
+	}
 	if at.stuck == nil {
-		return max(min(asked.Fused, asked.Available), min(own, asked.Available)), asked.Difficulty, nil
+		return offer(asked.Available), asked.Difficulty, nil
 	}
 
 	// The new block sets free what the stuck one and those after it hold, which the node does not count as available.
@@ -507,8 +512,7 @@ func (p *account) bid(asked price, at place, now momentum) (fused, difficulty ui
 	if err := p.node.read(&account, "embedded.plasma.get", p.key.Address); err != nil {
 		return 0, 0, err
 	}
-	available := account.Plasma - min(account.Plasma, held)
-	fused = max(min(asked.Fused, available), min(own, available))
+	fused = offer(account.Plasma - min(account.Plasma, held))
 	perFused, perWork := now.FusionPrice, now.WorkPrice
 	if now.Version < dynamic {
 		perFused, perWork = pow.PriceScaleFactor, pow.PriceScaleFactor
