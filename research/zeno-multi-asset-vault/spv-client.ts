@@ -809,7 +809,7 @@ export class VaultClient {
       const send = await ledger.getAccountBlockByHash(hash)
       if (!send) throw new Error("The chain no longer holds it")
       const receive = send.pairedAccountBlock && await ledger.getAccountBlockByHash(send.pairedAccountBlock.hash)
-      return (receive?.confirmationDetail?.numConfirmations ?? 0) >= deep ? receive : undefined
+      return receive && (receive.confirmationDetail?.numConfirmations ?? 0) >= deep ? receive : undefined
     }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const answer = Buffer.from(confirmed.data)
