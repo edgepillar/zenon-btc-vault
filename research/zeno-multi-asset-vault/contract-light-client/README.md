@@ -337,10 +337,11 @@ python3 -B -m tests.header_node root 8332 /var/lib/bitcoind/.cookie "$HOME/heade
 
 They get the same hash only if the root is a block of the chain that their node
 follows, and if nobody has changed the contract. The machine makes no
-difference. By itself Cargo gives each kind another order of the module's
-functions, so `check.sh` calls rustc through a
-[wrapper](harness/rustc-any-host.sh). CI builds the module on three kinds of
-machines, Linux and macOS among them, and compares the hashes.
+difference. Another version of Rust would, so `check.sh` stops where it finds
+one. By itself Cargo gives each kind another order of the module's functions, so
+`check.sh` calls rustc through a [wrapper](harness/rustc-any-host.sh). CI builds
+the module on three kinds of machines, Linux and macOS among them, and compares
+the hashes.
 
 ## Installing the programs
 
