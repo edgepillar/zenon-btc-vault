@@ -1,4 +1,4 @@
-name: Follow the page on other systems
+name: See how systemd hands a credential over
 
 on:
   push:
@@ -8,50 +8,53 @@ permissions:
   contents: read
 
 jobs:
-  systems:
+  container:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: docker.io/library/debian:13
-            packages: apt-get update -q && apt-get install -qy systemd systemd-sysv dbus sudo git openssl python3 curl procps cron xz-utils
-          - image: docker.io/library/fedora:43
-            packages: dnf install -qy systemd sudo git openssl python3 curl procps-ng gawk xz which findutils
-          - image: docker.io/library/archlinux:latest
-            packages: pacman -Syu --noconfirm --needed systemd sudo git openssl python curl procps-ng gawk xz which
-          - image: docker.io/opensuse/tumbleweed:latest
-            packages: zypper --non-interactive install -y systemd sudo git-core openssl python3 curl procps gawk xz which findutils
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.17.0'
-          package-manager-cache: false
       - shell: bash
-        env:
-          IMAGE: ${{ matrix.image }}
-          PACKAGES: ${{ matrix.packages }}
         run: |
-          node="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
           mkdir "$RUNNER_TEMP/image"
-          cat > "$RUNNER_TEMP/image/Dockerfile" <<D
-          FROM $IMAGE
-          RUN $PACKAGES
-          RUN useradd --create-home --shell /bin/bash runner && echo 'runner ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/runner
-          CMD ["/sbin/init"]
-          D
+          printf 'FROM docker.io/library/debian:13\nRUN apt-get update -q && apt-get install -qy systemd systemd-sysv dbus\nRUN useradd --system someone\nCMD ["/sbin/init"]\n' > "$RUNNER_TEMP/image/Dockerfile"
           sudo podman build -q -t system "$RUNNER_TEMP/image"
-          sudo podman run -d --name system --systemd=always --privileged --hostname system \
-            -v "$PWD:/repo:ro" -v "$node:/usr/local/node:ro" system
-          sleep 5
-          sudo podman exec system bash -c 'cat /etc/os-release | head -n 2; systemctl --version | head -n 1; python3 --version; sudo --version | head -n 1; systemctl is-system-running; true'
-          status=0
-          sudo podman exec -u runner -w /home/runner -e USER=runner -e HOME=/home/runner -e GITHUB_ACTIONS=true system bash -lc '
-            export PATH="/usr/local/node/bin:$PATH"
-            cp -R /repo work && cd work && python3 -B -m tests.install_light_relayer' > run.log 2>&1 || status=$?
-          tail -n 40 run.log | cut -c1-400
-          echo "STATUS $status"; exit $status
+          sudo podman run -d --name system --systemd=always --privileged system; sleep 5
+          cat > probe.sh <<'P'
+          mkdir -p /etc/probe; install -d -o someone -m 0700 /etc/probe/own
+          systemd-creds encrypt --tpm2-pcrs= --name=word - /etc/probe/word.cred <<< secret
+          cp /etc/probe/word.cred /etc/probe/own/
+          try() { echo "--- $*"; systemd-run --quiet --pipe --wait --collect "$@" /bin/sh -c 'echo "$CREDENTIALS_DIRECTORY"; ls -la "$CREDENTIALS_DIRECTORY"; cat "$CREDENTIALS_DIRECTORY/word"' 2>&1; }
+          try -p LoadCredentialEncrypted=word:/etc/probe/word.cred
+          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/word.cred
+          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/own/word.cred
+          try -p User=someone -p PrivateMounts=yes -p LoadCredentialEncrypted=word:/etc/probe/word.cred
+          grep credentials /proc/self/mountinfo; findmnt -R /run | head -20
+          journalctl --no-pager -n 40 -p debug | grep -i cred
+          P
+          sudo podman cp probe.sh system:/probe.sh; sudo podman exec system bash /probe.sh
+  machine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - shell: bash
+        run: |
+          ls -l /dev/kvm; sudo apt-get install -qy qemu-system-x86 qemu-utils cloud-image-utils > apt.log 2>&1 || { tail apt.log; exit 1; }
+          curl -fsSL -o debian.qcow2 https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+          qemu-img resize debian.qcow2 12G
+          ssh-keygen -q -t ed25519 -N '' -f key
+          printf '#cloud-config\nusers:\n  - name: runner\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    ssh_authorized_keys: [%s]\n' "$(cat key.pub)" > user-data
+          cloud-localds seed.img user-data
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 3 -nographic -drive file=debian.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw \
+            -nic user,hostfwd=tcp::2222-:22 > console.log 2>&1 &
+          vm() { ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -i key -p 2222 runner@127.0.0.1 "$@"; }
+          for _ in $(seq 60); do vm true && break; sleep 5; done
+          vm 'systemctl --version | head -n 1; systemd-detect-virt; sudo useradd --system someone'
+          cat > probe.sh <<'P'
+          mkdir -p /etc/probe; install -d -o someone -m 0700 /etc/probe/own
+          systemd-creds encrypt --tpm2-pcrs= --name=word - /etc/probe/word.cred <<< secret
+          cp /etc/probe/word.cred /etc/probe/own/
+          try() { echo "--- $*"; systemd-run --quiet --pipe --wait --collect "$@" /bin/sh -c 'echo "$CREDENTIALS_DIRECTORY"; ls -la "$CREDENTIALS_DIRECTORY"; cat "$CREDENTIALS_DIRECTORY/word"' 2>&1; }
+          try -p LoadCredentialEncrypted=word:/etc/probe/word.cred
+          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/word.cred
+          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/own/word.cred
+          P
+          vm 'sudo bash -s' < probe.sh
