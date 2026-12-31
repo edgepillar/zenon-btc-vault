@@ -263,6 +263,10 @@ Whoever reads the cookie can also pay from the node's wallets. So keep no wallet
 on a node that a relayer asks. If Core runs as yourself, its cookie is
 `~/.bitcoin/.cookie`, and you need no group.
 
+A node with `rpcpassword` in its `bitcoin.conf` writes no cookie. Then make a
+file with the node's `rpcuser`, a colon and its `rpcpassword` in one line, let
+only the group `bitcoin` read it, and name it wherever this page has a cookie.
+
 ## Before a deployment
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
