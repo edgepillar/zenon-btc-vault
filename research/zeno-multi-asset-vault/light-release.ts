@@ -81,6 +81,14 @@ export function writer(record: string): bigint {
   return bytes.subarray(from, to).readBigUInt64BE()
 }
 
+// The vault's record in the newest batch that Settlement has finalized, and whether the input that wrote it last lies `deep`
+// Momentums deep.
+export async function recorded(client: Pick<VaultClient, "snapshot">, key: string, deep: number): Promise<State["deposit"]> {
+  const batch = await client.snapshot("finalized", key)
+  const record = await batch.leaf(key)
+  return { record, stays: record !== null && await batch.lies(writer(record), deep) }
+}
+
 // What is left of a decision. No payout goes out while a longer chain could still take the authorization away.
 export function settled(step: Step, stays: boolean, deep: number): Step {
   return step.step !== "release" || stays ? step : {
@@ -136,10 +144,8 @@ async function main(configPath: string): Promise<void> {
   const last = await follow<State, Step>({
     read: async () => ({
       state: await retried(async () => {
-        const batch = await client.snapshot("finalized", key)
-        const record = await batch.leaf(key)
-        const stays = record !== null && await batch.lies(writer(record), deep)
-        return { vault: { momentum: String(await client.momentum()) }, deposit: { record, stays } }
+        const deposit = await recorded(client, key, deep)
+        return { vault: { momentum: String(await client.momentum()) }, deposit }
       }),
     }),
     decide: async ({ deposit: { record, stays } }) => settled(await python<Step>(config.repository, [

@@ -209,7 +209,8 @@ answers get lost and the program is killed and started again:
   all the payments for one deposit only one may ever be able to confirm, and
   only the payout or the refund may spend it.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
-  once, although the module goes in chunks of which a pause may keep some out.
+  once and for that contract, although the module goes in chunks of which a
+  pause may keep some out, and longer chains replace the newest Momentums.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
   meanwhile, whatever a longer chain undoes and however far the gateway lags.
@@ -466,14 +467,18 @@ four chunks, each of which needs the plasma of some 530 fused QSR at the lowest
 price. An account with less does proof of work for some 20 minutes for each of
 them.
 
-The program prints the contract's ID. Put it into `vault` as `contract` then.
-With it the program deploys nothing and buys only what the quota lacks of
-`storage`. So anybody can top a vault up with it, from an account of their own.
+The program prints the contract's ID. That follows from the place of the
+deployment among the domain's inputs, which a longer chain of Zenon's can
+change, so it comes only once the deployment lies a minute deep. Put it into
+`vault` as `contract` then. With it the program deploys nothing and buys only
+what the quota lacks of `storage`. So anybody can top a vault up with it, from
+an account of their own.
 
 It waits for the batches with its calls for as long as they take. It can be
-stopped meanwhile. Started again it looks for a deployment of the same module
-that its account has made, and for its last purchase, and makes neither twice.
-A second contract of the same module takes another account.
+stopped meanwhile, and ends by itself if a longer chain has taken one of its
+calls away. Started again it looks for a deployment of the same module that its
+account has made, and for its last purchase, and makes neither twice. A second
+contract of the same module takes another account.
 
 ## Running a relayer
 
