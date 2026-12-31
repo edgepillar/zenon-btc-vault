@@ -329,13 +329,9 @@ test("a state may lack the account's newest call until it holds what Settlement 
   assert.equal(await lacks(41n), true)
   received = 90n
   assert.deepEqual([await lacks(41n), await lacks(42n)], [true, false])
-  // A call with a record is input 90, and others follow it.
-  newest = { hash: "bb", received: true }
-  own.made({ sendHash: "bb", globalInputIndex: 90 })
+  // One that came after it counts anew.
   received = 95n
-  assert.deepEqual([await lacks(90n), await lacks(91n)], [true, false])
-  // One that came after it has none again.
-  newest = { hash: "cc", received: true }
+  newest = { hash: "bb", received: true }
   assert.deepEqual([await lacks(94n), await lacks(95n)], [true, false])
 })
 
@@ -420,7 +416,6 @@ async function world(seed: number) {
         if (call.refused) throw new Error("Settlement rejected the call")
         const input = call.input ?? 0
         await until(() => (batches.at(-1) ?? 0) > input || undefined)
-        own.made({ sendHash: call.hash, globalInputIndex: input })
         if (reverts) throw new RevertedCall("register", "REVERTED", 1, 1)
       },
       wait: async () => {

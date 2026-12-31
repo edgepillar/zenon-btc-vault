@@ -139,8 +139,7 @@ export function deploying(
     for (;;) {
       try {
         const result = await client.receipt(hash)
-        const { receipt: { status }, globalInputIndex } = result
-        own.made({ sendHash: hash.toString(), globalInputIndex: Number(globalInputIndex) })
+        const { receipt: { status } } = result
         if (status !== "SUCCESS") say("FAILED", { what, status, gasUsed: Number(result.receipt.gasUsed) })
         return status === "SUCCESS" ? result : undefined
       } catch (error) {

@@ -199,7 +199,8 @@ answers get lost and the program is killed and started again:
 - [A deposit's ZNN or QSR](../light-owner.test.ts) may never go out while an
   earlier call for it is still on its way or has worked, also where Settlement
   refuses a call, the vault reverts one, or the state that the program sees is
-  an old one.
+  an old one. In [another world](../light-account.test.ts) two deposits of one
+  account go on at once, and longer chains replace Zenon's newest Momentums.
 - [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and taken
   back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
   for other things, transactions lose their coins and the node starts again. Of
@@ -660,10 +661,12 @@ Two programs take the owner's steps, and
 [`light_owner.py`](../../../vault_evidence/light_owner.py) decides each from the
 vault's proven state and the owner's Bitcoin node. They keep no state, so they
 can be stopped at any time and started again. Before each call they make sure
-that the state holds the account's last one. So a program that has lost sight of
-its call, or was started again right after it, does not hand a deposit over
-twice. An account can have several deposits at once, each with a configuration of
-its own, and their programs can run side by side.
+that the state holds the account's last one, and that Settlement has received
+that for a minute, since a longer chain can still replace the newest Momentums.
+So a program that has lost sight of its call, or was started again right after
+it, does not hand a deposit over twice. An account can have several deposits at
+once, each with a configuration of its own, and their programs can run side by
+side.
 
 With mainnet's rules the owner has to plan for these times, at ten minutes a
 block. A pause of Settlement adds its own length to each wait of the vault.
