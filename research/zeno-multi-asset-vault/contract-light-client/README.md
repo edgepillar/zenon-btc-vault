@@ -362,9 +362,14 @@ Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
+sudo chmod -R a+rX /opt/zenon-btc-vault
 bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
+sudo chmod -R a+rX /opt/spv-relayer
 ```
+
+`chmod` lets the relayer's user read both, also where the administrator has set
+that nobody reads what somebody else makes.
 
 The programs read the state of the module that their own commit builds, and
 another commit may keep it in another form. So whoever joins a vault that is
@@ -586,6 +591,7 @@ the token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
+sudo install -d -m 0755 /etc/spv-relayer
 sudo install -d -o spv-relayer -m 0700 /etc/spv-relayer/light
 cd /opt/spv-relayer
 password="$(openssl rand -hex 24)"
