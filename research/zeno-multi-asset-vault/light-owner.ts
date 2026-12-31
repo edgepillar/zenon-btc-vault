@@ -122,9 +122,14 @@ export class OwnCalls {
     const newest = await this.account.newest()
     if (newest === undefined) return undefined
     if (!newest.received) return `Settlement has not received the account's last call ${newest.hash} yet, or only just now`
-    // The call is one of those that Settlement has received by now.
-    if (this.held?.hash !== newest.hash) this.held = { hash: newest.hash, inputs: await this.account.received() }
-    return await inputs() < this.held.inputs ? `The vault's state may lack the account's last call ${newest.hash}` : undefined
+    const lacks = `The vault's state may lack the account's last call ${newest.hash}`
+    // The call is one of those that Settlement has received by now. The state may have been read before that, on a chain with more
+    // inputs that has gone meanwhile. So only a later one counts.
+    if (this.held?.hash !== newest.hash) {
+      this.held = { hash: newest.hash, inputs: await this.account.received() }
+      return lacks
+    }
+    return await inputs() < this.held.inputs ? lacks : undefined
   }
 }
 
