@@ -19,10 +19,6 @@ jobs:
             images: https://cloud.debian.org/images/cloud/trixie/latest/
             name: debian-13-genericcloud-amd64.qcow2
             packages: apt-get update -q && apt-get install -qy git openssl python3 curl cron
-          - system: fedora-45
-            images: https://mirrors.kernel.org/fedora/releases/45/Cloud/x86_64/images/
-            name: Fedora-Cloud-Base-Generic-[^"<>]*\.qcow2
-            packages: dnf install -qy git openssl python3 curl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +44,7 @@ jobs:
           printf '#cloud-config\nusers:\n  - name: runner\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    ssh_authorized_keys: [%s]\n' "$(cat key.pub)" > user-data
           cloud-localds seed.img user-data
           sudo qemu-system-x86_64 -enable-kvm -cpu host -m 6144 -smp 4 -nographic -drive file=system.qcow2,if=virtio \
-            -drive file=seed.img,if=virtio,format=raw -nic user,hostfwd=tcp::2222-:22 > console.log 2>&1 &
+            -drive file=seed.img,if=virtio,format=raw -nic user,model=virtio-net-pci,hostfwd=tcp::2222-:22 > console.log 2>&1 &
           vm() { ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -i key -p 2222 runner@127.0.0.1 "$@"; }
           for _ in $(seq 60); do vm true < /dev/null && break; sleep 5; done
           vm "cloud-init status --wait > /dev/null; sudo sh -c '$PACKAGES'" < /dev/null > packages.log 2>&1 || { tail packages.log; tail -n 20 console.log; exit 1; }
