@@ -13,6 +13,17 @@ spv="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$spv/upstream.sh"
 devnet="$work/devnet"
 
+# npm builds two packages from their sources at once, and one of them needs the other and builds it once more. Where the
+# memory does not do for that, Linux ends a program to make room, and that may be a node on the same machine.
+if [[ -r /proc/meminfo ]]; then
+  free="$(awk '/^(MemAvailable|SwapFree):/ {kib += $2} END {print int(kib / 1024)}' /proc/meminfo)"
+  if ((free < 2560)); then
+    echo "The install takes 2560 MiB of memory, and this machine has $free free with its swap. Give it more swap" \
+      "for as long as that takes, or install the programs on another machine of the same kind and copy them." >&2
+    exit 1
+  fi
+fi
+
 fetch_source "$devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
 # The devnet runs the sources that the vault is built and tested with.
 for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
