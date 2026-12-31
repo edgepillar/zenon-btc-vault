@@ -343,7 +343,8 @@ decide is Python in a checkout of this repository, which each configuration
 names as its `repository` and which needs nothing but Python 3.9 or newer.
 Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one of the same
 kind. CI installs the programs with each of these three on Ubuntu 24.04, whose
-Python is 3.12. The services look for Node.js at `/usr/bin/node`:
+Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
+3.14. The services look for Node.js at `/usr/bin/node`:
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
