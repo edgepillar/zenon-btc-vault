@@ -19,7 +19,7 @@ import { chainId, contractId, parseInterface, prepareDeploy, sha3, WASM_DEPLOYER
 import { EMPTY_ADDRESS, Hash, settlement, ZNN_ZTS, type Address } from "znn-typescript-sdk"
 import { HEAD_KEY, OwnCalls, checkModule } from "./light-owner.js"
 import {
-  checkCommon, ConfigError, isInteger, isText, loadKey, message, retried, TimedOut, VaultClient, type KeyConfig, type ZenonConfig,
+  checkCommon, ConfigError, isInteger, isText, loadKey, message, retried, STAYS, TimedOut, VaultClient, type KeyConfig, type ZenonConfig,
 } from "./spv-client.js"
 import { isHash, runProgram } from "./spv-owner.js"
 
@@ -86,7 +86,7 @@ export interface DeployIO {
   quota(contract: string): Promise<number>
   // What the module costs, unless it is deployed already, and so many bytes of quota.
   costs(deploys: boolean, bytes: number): Promise<Costs>
-  buy(contract: string, bytes: number, price: bigint): Promise<void>
+  buy(contract: string, bytes: number): Promise<void>
 }
 
 // Deploys the module unless there is a contract, and buys what its quota lacks of `storage` bytes. With `only` it says what
@@ -94,14 +94,19 @@ export interface DeployIO {
 export async function deploy(io: DeployIO, storage: number, named?: string, only = false): Promise<string | undefined> {
   const before = named === undefined ? await io.earlier() : undefined
   let contract = before === undefined ? named : await io.deployed(before)
-  const lacks = Math.max(storage - (contract === undefined ? 0 : await io.quota(contract)), 0)
-  const costs = await io.costs(contract === undefined, lacks)
+  const lacks = async (of: string) => Math.max(storage - await io.quota(of), 0)
+  let bytes = contract === undefined ? storage : await lacks(contract)
+  const costs = await io.costs(contract === undefined, bytes)
   if (only) return contract
   const reason = poor(costs)
   if (reason !== undefined) throw new Error(reason)
-  contract ??= await io.deployed(await io.deliver())
-  if (contract === undefined) throw new Error("The module is not deployed")
-  if (lacks > 0) await io.buy(contract, lacks, costs.storage)
+  if (contract === undefined) {
+    contract = await io.deployed(await io.deliver())
+    if (contract === undefined) throw new Error("The module is not deployed")
+    // A second run of this program may have found the contract and bought for it.
+    bytes = await lacks(contract)
+  }
+  if (bytes > 0) await io.buy(contract, bytes)
   return contract
 }
 
@@ -133,9 +138,11 @@ export function deploying(
     told = reason
   }
   const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
-  // The receipt of a call that is out, however long its batch takes.
+  // The receipt of a call that is out, however long its batch takes. A longer chain can still change the place of a new call among
+  // the domain's inputs, from which a contract's ID follows, and Settlement can refuse there what it has accepted here.
   const landed = async (what: string, hash: Hash) => {
     say("SENT", { what, sendHash: hash.toString() })
+    await client.accepted(hash, STAYS)
     for (;;) {
       try {
         const result = await client.receipt(hash)
@@ -186,10 +193,10 @@ export function deploying(
       say("COSTS", { caller: address.toString(), payloadBytes: payload.length, storageBytes: bytes, ...costs })
       return costs
     },
-    buy: async (made, bytes, price) => {
+    buy: async (made, bytes) => {
+      const price = BigInt(bytes) * prices.znnPerByteOfState
       const block = client.zenon.embedded.settlement.buyStorage(domainId, Hash.parse(made), BigInt(bytes), price)
-      const bought = await client.accepted(await client.publish(block))
-      if (await landed("purchase", bought) === undefined) throw new Error("The storage is not bought")
+      if (await landed("purchase", await client.publish(block)) === undefined) throw new Error("The storage is not bought")
     },
     close: () => client.close(),
   }

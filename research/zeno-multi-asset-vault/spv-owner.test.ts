@@ -339,6 +339,8 @@ test("tells how deep an input of the domain lies on the chain that the node foll
   // The newest batch is ten Momentums old.
   assert.deepEqual([await lies(259n, 10), await lies(259n, 11), await lies(258n, 11), await lies(257n, 11)], [true, false, false, true])
   assert.deepEqual([await lies(260n, 1), await lies(0n, 1_300), await lies(0n, 1_301)], [false, true, false])
+  // Each page has 50 batches. This one is on the second page, and has the inputs 120 and 121.
+  assert.deepEqual([await lies(121n, 700), await lies(122n, 700), await lies(120n, 701)], [true, false, false])
   momentum = 2_299n
   assert.equal(await lies(259n, 10), false)
   pages = 0
@@ -431,23 +433,32 @@ test("waits for Settlement's receive on whichever chain leads, and not for a sen
   let now = 0
   t.mock.method(Date, "now", () => now)
   t.mock.method(globalThis, "setTimeout", (go: () => void, ms: number) => { now += ms; queueMicrotask(go) })
-  // What the node knows at each second: the block that received the send, and whether a Momentum has that.
-  const took = async (seen: (seconds: number) => { receive?: Hash; confirmed?: boolean } | undefined, data = "0000000000000001") => {
+  // What the node knows at each second: the block that received the send, and how deep that lies once a Momentum has it.
+  type Seen = { receive?: Hash; lies?: number } | undefined
+  const took = async (seen: (seconds: number) => Seen, data = "0000000000000001", deep?: number) => {
     now = 0
     const client = clientOf({ zenon: { ledger: { getAccountBlockByHash: async (hash: Hash) => {
       const found = seen(now / 1_000)
       if (found === undefined) return null
       if (hash.toString() === send.toString()) return { pairedAccountBlock: found.receive ? { hash: found.receive } : null }
-      const holds = found.confirmed && hash.toString() === found.receive?.toString()
-      return holds ? { confirmationDetail: {}, data: Buffer.from(data, "hex") } : null
-    } } } }) as unknown as { accepted(hash: Hash): Promise<Hash> }
-    return await client.accepted(send).then(String, String)
+      const { receive, lies: numConfirmations } = found
+      if (hash.toString() !== receive?.toString()) return null
+      return { confirmationDetail: numConfirmations === undefined ? undefined : { numConfirmations }, data: Buffer.from(data, "hex") }
+    } } } }) as unknown as { accepted(hash: Hash, deep?: number): Promise<Hash> }
+    return await client.accepted(send, deep).then(String, String)
   }
-  assert.equal(await took((at) => at < 6 ? {} : { receive: first, confirmed: at > 9 }), send.toString())
-  assert.equal(await took(() => ({ receive: first, confirmed: true }), "00"), `Error: Settlement rejected ${send}`)
+  assert.equal(await took((at) => at < 6 ? {} : { receive: first, lies: at > 9 ? 1 : undefined }), send.toString())
+  assert.ok(now > 9_000 && now < 20_000, `${now}`)
+  assert.equal(await took(() => ({ receive: first, lies: 1 }), "00"), `Error: Settlement rejected ${send}`)
   // The first receive never gets a Momentum, and the send is away for a while.
-  const again = (at: number) => at < 9 ? { receive: first } : at < 60 ? undefined : { receive: second, confirmed: true }
+  const again = (at: number) => at < 9 ? { receive: first } : at < 60 ? undefined : { receive: second, lies: 1 }
   assert.equal(await took(again), send.toString())
+  // A caller who asks for six Momentums waits for the sixth, and hears of a refusal only then.
+  const deeper = (at: number) => ({ receive: first, lies: 1 + Math.floor(at / 10) })
+  for (const [data, answer] of [["0000000000000001", send.toString()], ["00", `Error: Settlement rejected ${send}`]]) {
+    assert.equal(await took(deeper, data, 6), answer)
+    assert.ok(now >= 50_000 && now < 60_000, `${now}`)
+  }
   assert.equal(await took((at) => at < 9 ? {} : undefined),
     `Error: Timed out waiting for Settlement to receive ${send}: The chain no longer holds it`)
   assert.ok(now >= 60_000 && now < 90_000, `${now}`)

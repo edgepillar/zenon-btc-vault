@@ -136,6 +136,8 @@ test("pays more after two Momentums without the block, or as soon as the price h
   // An account that has given all it has waits, also while the price lies above that.
   assert.deepEqual(await seen(125_000, () => 1_000, 105n), [[1, 1, 1, 1, 1, 1], [125_000]])
   assert.deepEqual(await seen(125_000, (now) => now > 100n && now < 105n ? 1_300 : 1_000, 105n), [[1, 1, 1, 1, 1, 1], [125_000]])
+  // One that could give more keeps it while even that is less than the price.
+  assert.deepEqual(await seen(130_000, (now) => now > 100n && now < 105n ? 1_500 : 1_000, 105n), [[1, 1, 1, 1, 1, 2], [125_000, 130_000]])
 })
 
 test("an account with just enough plasma for the price publishes at once", async () => {

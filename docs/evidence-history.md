@@ -992,6 +992,37 @@ The other two play 1,504 and 1,729 worlds of the wallets, which passed too.
 [2026-12-31 light vault side by side manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-side-by-side.json) ·
 [2026-12-31 light vault side by side checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-side-by-side)
 
+A one-hundredth added ten logs. One is of a second rehearsal on mainnet's blocks
+that day, at `e6ac10a`, and one of the swap on the Zenon node in its official
+repository, at `22b0849`. Two are of devnet runs, at `4832687` and `781603f`.
+Three play random worlds, in all of which the programs held: 2.16 million with
+two deposits side by side and 3.6 million of the signers' chains, then 3.6
+million of an account's calls, 1.44 million side by side, 1.2 million each of a
+deposit and of what comes back and 24,000 deployments, and at last 120,000
+deployments in which longer chains take away what has landed. The eighth put 234
+small faults into the lines that had changed since 30 December. 41 of them went
+unnoticed, and the tests for those that matter came after it. The last two
+install the programs with parts of a processor and with little memory, of which
+2,304 MiB were not enough.
+[2026-12-31 light vault other machines manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-other-machines.json) ·
+[2026-12-31 light vault other machines checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-other-machines)
+
+A one-hundred-and-first added three logs. Two are of virtual machines in which
+the commands on the light vault's page ran from the first to the last: Fedora 45
+with SELinux, and Debian 13. The third is of the devnet run at `68cf3f4`, which
+has the changes that these machines and the ones before them led to.
+[2026-12-31 light vault other systems manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-other-systems.json) ·
+[2026-12-31 light vault other systems checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-other-systems)
+
+A one-hundred-and-second added five logs. Three are of the Lane A swap on
+v1.0.0-rc1, the Zenon node's first release candidate in Zenon's own repository:
+all swaps of CI, one between two machines, and the guide's commands and
+rehearsal in virtual machines with Debian 13 and Fedora 45. The other two played
+2,800 more random worlds of the light vault at `58a46fa`, 300 of them with
+mainnet's sizes, and all of them passed.
+[2026-12-31 official zenon node manifest](manifests/evidence-archive-manifest-2026-12-31-official-zenon-node.json) ·
+[2026-12-31 official zenon node checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-official-zenon-node)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

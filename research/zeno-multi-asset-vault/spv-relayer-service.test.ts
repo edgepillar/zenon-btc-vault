@@ -189,7 +189,9 @@ test("opens the key file only with a password file its owner alone can read", as
   const address = store.getKeyPair(11).address.toString()
   const key = { file: join(dir, "relayer.key.json"), passwordFile: join(dir, "relayer.password"), index: 11, address }
   await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
-  await writeFile(key.passwordFile, "correct horse\n", { mode: 0o644 })
+  await writeFile(key.passwordFile, "correct horse\n")
+  // Whatever mode a new file has on this machine.
+  await chmod(key.passwordFile, 0o644)
   await assert.rejects(loadKey(key), configError(/readable by others/))
   await chmod(key.passwordFile, 0o600)
   assert.equal((await loadKey(key)).address.toString(), address)

@@ -209,7 +209,8 @@ answers get lost and the program is killed and started again:
   all the payments for one deposit only one may ever be able to confirm, and
   only the payout or the refund may spend it.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
-  once, although the module goes in chunks of which a pause may keep some out.
+  once and for that contract, although the module goes in chunks of which a
+  pause may keep some out, and longer chains replace the newest Momentums.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
   meanwhile, whatever a longer chain undoes and however far the gateway lags.
@@ -221,9 +222,12 @@ answers get lost and the program is killed and started again:
 
 CI plays a few of these with every change. On 31 December 2026 it played 3.6
 million worlds of an account's calls, 1.4 million with two deposits side by
-side, 1.2 million each of a deposit and of what comes back, and 24,000
-deployments
-([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52906955530)),
+side, and 1.2 million each of a deposit and of what comes back
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52964808223)),
+120,000 deployments
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52972417263)),
+3.6 million of the signers' chains
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52935288244)),
 and 1,729 of the wallets' worlds
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52909583696)).
 All of them passed. Before that the same kinds of worlds had shown
@@ -259,6 +263,10 @@ Whoever reads the cookie can also pay from the node's wallets. So keep no wallet
 on a node that a relayer asks. If Core runs as yourself, its cookie is
 `~/.bitcoin/.cookie`, and you need no group.
 
+A node with `rpcpassword` in its `bitcoin.conf` writes no cookie. Then make a
+file with the node's `rpcuser`, a colon and its `rpcpassword` in one line, let
+only the group `bitcoin` read it, and name it wherever this page has a cookie.
+
 ## Before a deployment
 
 1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
@@ -284,9 +292,9 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
    mainnet's tip, makes the room and keeps the client there for an hour. On 31
-   December 2026 it was [level after 50
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 104 million gas,
-   and the vault could take a deposit after 94 minutes and 177 million.
+   December 2026 it was [level after 36
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 74 million gas,
+   and the vault could take a deposit after 80 minutes and 147 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
@@ -336,10 +344,11 @@ python3 -B -m tests.header_node root 8332 /var/lib/bitcoind/.cookie "$HOME/heade
 
 They get the same hash only if the root is a block of the chain that their node
 follows, and if nobody has changed the contract. The machine makes no
-difference. By itself Cargo gives each kind another order of the module's
-functions, so `check.sh` calls rustc through a
-[wrapper](harness/rustc-any-host.sh). CI builds the module on three kinds of
-machines, Linux and macOS among them, and compares the hashes.
+difference. Another version of Rust would, so `check.sh` stops where it finds
+one. By itself Cargo gives each kind another order of the module's functions, so
+`check.sh` calls rustc through a [wrapper](harness/rustc-any-host.sh). CI builds
+the module on three kinds of machines, Linux and macOS among them, and compares
+the hashes.
 
 ## Installing the programs
 
@@ -347,19 +356,32 @@ The relayer and the programs for a deposit are TypeScript, and import two
 packages at the commits that Zeno's devnet pins.
 [`check-relayer.sh`](../check-relayer.sh) fetches that devnet, puts the programs
 into its `flows` directory, installs the packages from GitHub and npm, and runs
-the type check and the programs' tests. It starts no devnet. What the programs
+the type check and the programs' tests. It starts no devnet. A machine that
+gives it a quarter of a processor needs some ten minutes for that. npm builds
+the two packages from their sources and takes 2.5 GB of memory meanwhile, and 1
+GB with swap for the rest will do. Where less is free the script stops before
+that, since Linux could end one of your nodes to make room. What the programs
 decide is Python in a checkout of this repository, which each configuration
 names as its `repository` and which needs nothing but Python 3.9 or newer.
 Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one of the same
 kind. CI installs the programs with each of these three on Ubuntu 24.04, whose
 Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
-3.14. The services look for Node.js at `/usr/bin/node`:
+3.14. On 31 December 2026 the commands on this page also worked on Debian 13
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52999747029))
+and on Fedora 45 with SELinux
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52998068848)).
+The services look for Node.js at `/usr/bin/node`:
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
+sudo chmod -R a+rX /opt/zenon-btc-vault
 bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
+sudo chmod -R a+rX /opt/spv-relayer
 ```
+
+`chmod` lets the relayer's user read both, also where the administrator has set
+that nobody reads what somebody else makes.
 
 The programs read the state of the module that their own commit builds, and
 another commit may keep it in another form. So whoever joins a vault that is
@@ -466,14 +488,18 @@ four chunks, each of which needs the plasma of some 530 fused QSR at the lowest
 price. An account with less does proof of work for some 20 minutes for each of
 them.
 
-The program prints the contract's ID. Put it into `vault` as `contract` then.
-With it the program deploys nothing and buys only what the quota lacks of
-`storage`. So anybody can top a vault up with it, from an account of their own.
+The program prints the contract's ID. That follows from the place of the
+deployment among the domain's inputs, which a longer chain of Zenon's can
+change, so it comes only once the deployment lies a minute deep. Put it into
+`vault` as `contract` then. With it the program deploys nothing and buys only
+what the quota lacks of `storage`. So anybody can top a vault up with it, from
+an account of their own.
 
 It waits for the batches with its calls for as long as they take. It can be
-stopped meanwhile. Started again it looks for a deployment of the same module
-that its account has made, and for its last purchase, and makes neither twice.
-A second contract of the same module takes another account.
+stopped meanwhile, and ends by itself if a longer chain has taken one of its
+calls away. Started again it looks for a deployment of the same module that its
+account has made, and for its last purchase, and makes neither twice. A second
+contract of the same module takes another account.
 
 ## Running a relayer
 
@@ -577,6 +603,7 @@ the token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
+sudo install -d -m 0755 /etc/spv-relayer
 sudo install -d -o spv-relayer -m 0700 /etc/spv-relayer/light
 cd /opt/spv-relayer
 password="$(openssl rand -hex 24)"
@@ -1100,6 +1127,11 @@ explorers show a block, so that they can be compared without a node too.
   pause of Settlement it has that long for all the blocks that came meanwhile.
   With mainnet's rules the delay is six hours, and after two weeks, the longest
   that Settlement can be closed at a stretch, the relayer needs less than four.
+- A longer chain can replace Zenon's newest Momentums. The owner's programs make
+  their next call only once the last one lies a minute deep, and the signers let
+  a payout out only once its authorization lies an hour deep. If a chain took
+  away more than that hour, the bitcoin could be gone while the deposit is not
+  in the vault.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.58 million gas each.

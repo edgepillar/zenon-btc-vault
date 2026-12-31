@@ -314,6 +314,15 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-light-vault-side-by-side.json":
         ("57c75ee56b9e1be170e45d76a347ed3123b8d58fc95997794ea7fd2a50d8f305",
          "manifest-2026-12-31-light-vault-side-by-side.json", "SHA256SUMS-2026-12-31-light-vault-side-by-side"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-light-vault-other-machines.json":
+        ("f49a3014779cbcd9484a4c6442e4748387b0b4f11e284751ad3ce250fadb5bd2",
+         "manifest-2026-12-31-light-vault-other-machines.json", "SHA256SUMS-2026-12-31-light-vault-other-machines"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-light-vault-other-systems.json":
+        ("23534a59e519ec6464513dc917394a940bdda6718bf45fb0027a0f3748a9e7c7",
+         "manifest-2026-12-31-light-vault-other-systems.json", "SHA256SUMS-2026-12-31-light-vault-other-systems"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-official-zenon-node.json":
+        ("36b2bece52f974aa8c21ce9dd95a21a2fe5c8de90f9d01668d797deb61678bf7",
+         "manifest-2026-12-31-official-zenon-node.json", "SHA256SUMS-2026-12-31-official-zenon-node"),
 }
 
 
@@ -335,14 +344,14 @@ class CommittedManifestTests(unittest.TestCase):
         sources = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / ".github" / "scripts").glob("*.sh"),
                    ROOT / "research" / "zeno-multi-asset-vault" / "fetch-capture.sh"]
         pinned = {int(match) for path in sources
-                  for match in re.findall(r"(?<![0-9])(15[0-9]{9})(?![0-9])", path.read_text())}
+                  for match in re.findall(r"(?<![0-9])(15[0-9]{9})(?![0-9])", path.read_text(encoding="utf-8"))}
         archived = {item["artifact_id"] for item in self.manifest["artifacts"]}
         self.assertTrue(pinned)
         self.assertEqual(pinned - archived, set())
 
     def test_documentation_links_name_archived_assets(self):
         linked = {match for path in tracked_markdown()
-                  for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text())}
+                  for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text(encoding="utf-8"))}
         assets = {item["asset"] for item in self.manifest["artifacts"]} | {
             "manifest.json", "SHA256SUMS", "logs-manifest.json", "LOGS-SHA256SUMS"}
         for path, (digest, *files) in SUPPLEMENTS.items():
@@ -368,7 +377,8 @@ class CommittedManifestTests(unittest.TestCase):
 
     def test_documentation_has_no_expiring_artifact_links(self):
         expiring = re.compile(r"/actions/runs/[0-9]+/artifacts/[0-9]+")
-        self.assertEqual([str(path.relative_to(ROOT)) for path in tracked_markdown() if expiring.search(path.read_text())], [])
+        self.assertEqual([str(path.relative_to(ROOT)) for path in tracked_markdown()
+                          if expiring.search(path.read_text(encoding="utf-8"))], [])
 
 
 class LookupTests(unittest.TestCase):
