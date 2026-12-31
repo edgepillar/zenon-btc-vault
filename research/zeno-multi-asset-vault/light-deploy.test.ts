@@ -114,7 +114,7 @@ async function world(t: TestContext, seed: number) {
   // The one block that no Momentum holds yet, and the Momentums' hashes by their heights.
   let out: { made: AccountBlockTemplate; lands: number } | undefined
   let [price, named, dropped] = [BASE, 0, 0]
-  const forks = chance(0.5) ? 0.05 : 0
+  const forks = chance(0.5) ? 0.2 : 0
   const momentums = new Map<number, string>()
   const momentum = (height: number) => momentums.set(height, (named += 1).toString(16).padStart(64, "0"))
   momentum(now)
