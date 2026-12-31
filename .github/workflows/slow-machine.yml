@@ -1,4 +1,4 @@
-name: Try the check of the free memory
+name: See what the install and the build take on the disk
 
 on:
   push:
@@ -8,9 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  disk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,18 +19,18 @@ jobs:
         with:
           node-version: '24.17.0'
           package-manager-cache: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
       - shell: bash
         run: |
-          grep -E "^(MemAvailable|SwapFree)" /proc/meminfo
-          script=research/zeno-multi-asset-vault/check-relayer.sh
-          with() {
-            printf 'MemTotal: 9 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' "$1" "$2" > "$RUNNER_TEMP/meminfo"
-            # The script goes on to a repository that it cannot reach.
-            sudo unshare -m -n bash -c 'mount --bind "$1" /proc/meminfo; bash "$2" "$3" 2>&1 | tail -n 2; echo "status ${PIPESTATUS[0]}"' \
-              - "$RUNNER_TEMP/meminfo" "$script" "$RUNNER_TEMP/work-$1-$2"
-          }
-          with 1000000 0
-          with 1000000 1621439
-          with 1000000 1621440
-          with 2621440 0
-          bash "$script" "$RUNNER_TEMP/work" > full.log 2>&1; status=$?; tail -n 3 full.log; exit $status
+          used() { echo "USED $1: $(($(df --output=used -k "$HOME" | tail -n 1) / 1024)) MiB"; }
+          sudo rm -rf "$HOME/.npm" "$HOME/go" "$HOME/.cache/go-build"
+          used start
+          bash research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs" > install.log 2>&1
+          used install; du -sm "$HOME/vault-programs" "$HOME/vault-programs/devnet" "$HOME/.npm" | sed 's/^/DU /'
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
+          used toolchain
+          bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$HOME/vault-build" > build.log 2>&1
+          used build; du -sm "$HOME/vault-build" "$HOME/vault-build/sdk/target" "$HOME/go" "$HOME/.cache/go-build" "$HOME/.cargo" "$HOME/.rustup" | sed 's/^/DU /'
