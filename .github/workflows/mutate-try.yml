@@ -1,4 +1,4 @@
-name: Try faults in new code
+name: Try faults in the Lane A programs
 
 on:
   push:
@@ -8,23 +8,48 @@ permissions:
   contents: read
 
 jobs:
-  faults:
+  programs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - run: python3 -B mutate_lane.py ${{ matrix.part }} 10
+  wallet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '24.17.0'
-          package-manager-cache: false
-      - shell: bash
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zenon-network/go-zenon
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh
+      - working-directory: zenon-source
+        shell: bash
         run: |
-          bash research/zeno-multi-asset-vault/check-relayer.sh "$RUNNER_TEMP/programs" > check.log 2>&1 || { tail -n 30 check.log; exit 1; }
-          python3 -B mutate_try.py "$RUNNER_TEMP/programs/devnet" ${{ matrix.part }} 8
+          for name in node operators wallet; do
+            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
+          done
+          go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
+          python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 10
