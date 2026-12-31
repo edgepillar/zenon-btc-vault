@@ -15,10 +15,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: install, quota: 100 }
-          - { what: install, quota: 25 }
-          - { what: install, quota: 10 }
-          - { what: build, quota: 10 }
+          - { what: install, quota: 400, memory: 512M }
+          - { what: install, quota: 400, memory: 768M }
+          - { what: install, quota: 400, memory: 1G }
+          - { what: install, quota: 400, memory: 2G }
+          - { what: build, quota: 400, memory: 1G }
+          - { what: build, quota: 400, memory: 2G }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +37,7 @@ jobs:
         env:
           QUOTA: ${{ matrix.quota }}
           WHAT: ${{ matrix.what }}
+          MEMORY: ${{ matrix.memory }}
         run: |
           rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
           case "$WHAT" in
@@ -42,5 +45,5 @@ jobs:
             build) script=research/zeno-multi-asset-vault/contract-light-client/check.sh;;
           esac
           # So much of one processor for everything together.
-          sudo systemd-run --pipe --wait --collect -p CPUQuota="$QUOTA%" -p User="$USER" -p WorkingDirectory="$PWD" \
-            -E PATH="$PATH" -E HOME="$HOME" -E PS4='+ \t ' bash -x "$script" "$RUNNER_TEMP/work"
+          sudo systemd-run --pipe --wait --collect -p CPUQuota="$QUOTA%" -p MemoryMax="$MEMORY" -p MemorySwapMax=0 -p MemoryAccounting=yes -p User="$USER" -p WorkingDirectory="$PWD" \
+            -E PATH="$PATH" -E HOME="$HOME" -E PS4='+ \t ' bash -c 'bash -x "$0" "$1"; status=$?; cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.peak"; exit $status' "$script" "$RUNNER_TEMP/work"
