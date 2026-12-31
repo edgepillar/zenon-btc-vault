@@ -49,7 +49,7 @@ permissions:
   contents: read
 
 env:
-  ZENON_SOURCE: 7045ae8d859880c92d33d073da4fd05c2891a592 # v0.1.0-rc2
+  ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e # v1.0.0-rc1
   GOTOOLCHAIN: local
   GOWORK: 'off'
 
@@ -66,7 +66,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: 0x3639/go-zenon-v1
+          repository: zenon-network/go-zenon
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
@@ -78,7 +78,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: '1.26.8'
+          go-version: '1.26.12'
           cache: false
       - name: Build the adaptor test CLI and cross-check libsecp256k1-zkp
         timeout-minutes: 8
@@ -222,13 +222,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: 0x3639/go-zenon-v1
+          repository: zenon-network/go-zenon
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: '1.26.8'
+          go-version: '1.26.12'
           cache: false
       - name: Build the adaptor test CLI
         timeout-minutes: 8

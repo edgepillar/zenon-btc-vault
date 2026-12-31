@@ -6,13 +6,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 func TestVaultLaneABIP340(t *testing.T) {
@@ -131,7 +131,7 @@ func TestVaultLaneABIP340(t *testing.T) {
 		ctx := newLock(t)
 		data := pack(t, "Reclaim", id)
 		ctx.frontier.TimestampUnix = expiration - 1
-		requireRefusal(t, reclaim, ctx, blockFor(locker, data), vmerr.ReclaimNotDue)
+		requireRefusal(t, reclaim, ctx, blockFor(locker, data), vmerr.ErrReclaimNotDue)
 
 		ctx.frontier.TimestampUnix = expiration
 		requireRefusal(t, unlock, ctx, blockFor(recipient, unlockData(t, chainID)), vmerr.ErrExpired)

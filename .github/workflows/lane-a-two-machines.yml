@@ -56,7 +56,7 @@ jobs:
         run: python3 -B -m tests.tunnel check "$PARTY"
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
-          go-version: '1.26.8'
+          go-version: '1.26.12'
           cache: false
       - name: Install what the guide expects, and WireGuard
         timeout-minutes: 10

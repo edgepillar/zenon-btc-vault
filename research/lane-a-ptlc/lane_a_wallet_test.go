@@ -27,12 +27,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
 )
 
 const (
@@ -448,8 +448,8 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 		t.Fatalf("lock %v has become %v", first, second)
 	}
 
-	// The same happens to a block that still waits for its Momentum. The node goes on holding it, and would include no
-	// later block of the account.
+	// The same happens to a block that still waits for its Momentum. v1.0.0-rc1 lets go of it. An older node goes on
+	// holding it, and would include no later block of the account.
 	apart()
 	unlock := laneAFields{"ptlc_id": second, "secret": hex.EncodeToString(lock.secret[:])}
 	answers := recipient.send("unlock", unlock)
@@ -461,15 +461,16 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 	if answer := awaitMomentums(chain, answers); answer["unavailable"] == nil {
 		t.Fatalf("a block without its Momentum: %v", answer)
 	}
-	if left := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address); len(left) != 1 ||
-		left[0].Hash != stuck.Hash {
-		t.Fatalf("the node has let go of the block: %v", left)
+	left := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address)
+	if len(left) > 1 || len(left) == 1 && left[0].Hash != stuck.Hash {
+		t.Fatalf("the node holds other blocks: %v", left)
 	}
+	t.Logf("the node holds %d blocks without their Momentum", len(left))
 	block := recipient.insist("unlock", unlock)["block"]
 	if closed := only(ptlc.SelectorUnlock); closed.answer.Hash.String() != block || closed.send.Hash == stuck.Hash ||
 		!closed.is(recipient.address, ptlc.SelectorUnlock, 1) {
 		t.Fatalf("the unlock ended as %v", block)
-	} else if closed.send.TotalPlasma <= stuck.TotalPlasma {
+	} else if len(left) == 1 && closed.send.TotalPlasma <= stuck.TotalPlasma {
 		// Of two that pay the same, the node takes the one with the smaller hash. That would be luck.
 		t.Fatalf("the unlock pays %d plasma, and the one in its place %d", closed.send.TotalPlasma, stuck.TotalPlasma)
 	}
