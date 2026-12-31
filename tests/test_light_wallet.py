@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
@@ -384,6 +385,21 @@ class PayoutTests(unittest.TestCase):
         self.assertEqual([light_wallet.waits(knows, txid) for txid in "ab"], [True, False])
         with self.assertRaisesRegex(RPCError, "-28"):
             light_wallet.waits(node(getmempoolentry=entry), "a")
+
+
+class ProgramTests(unittest.TestCase):
+    def test_says_what_is_missing(self):
+        def says(*arguments):
+            done = subprocess.run([sys.executable, "-B", "-m", "vault_evidence.light_wallet", "--rpc-port", "1",
+                                   "--cookie", "/nowhere/.cookie", "--wallet", "vault", *arguments],
+                                  capture_output=True, text=True, cwd=PAGE.parents[3])
+            self.assertEqual((done.returncode, done.stdout), (1, ""))
+            return done.stderr
+
+        self.assertEqual(says("share", "0"),
+                         "share: The Bitcoin node does not run, or its cookie is not /nowhere/.cookie\n")
+        with self.assertRaisesRegex(RegtestError, "^/nowhere/payment.json: No such file or directory$"):
+            light_wallet.read(Path("/nowhere/payment.json"), "payment")
 
 
 class VersionTests(unittest.TestCase):

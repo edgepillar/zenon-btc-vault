@@ -36,7 +36,7 @@ from math import ceil
 from pathlib import Path
 import re
 
-from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require
+from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require, unanswered
 from vault_evidence import taproot
 from vault_evidence.light_release import AGE, silence
 from vault_evidence.spv_deposit import DUST
@@ -63,7 +63,6 @@ LEAST_CORE = 320_100
 REASONS = {
     -13: "The wallet is locked. Unlock it with `walletpassphrase` and try again",
     -18: "The node has not loaded a wallet of this name",
-    -28: "The node is still starting",
 }
 
 
@@ -350,6 +349,8 @@ def read(path, name):
     """What light-deposit.ts or light-release.ts has printed. The file is empty if the program printed no such line."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise RegtestError(f"{path}: {error.strerror}") from error
     except ValueError as error:
         raise RegtestError(f"{path} does not hold the {name} that the program prints") from error
 
@@ -394,9 +395,9 @@ def main():
             "back": lambda: back(wallet, args.txid, args.csv_delay, args.feerate),
         }[args.command]()
     except RPCError as error:
-        parser.exit(1, f"{args.command}: {REASONS.get(error.code, error)}\n")
+        parser.exit(1, f"{args.command}: {REASONS.get(error.code) or unanswered(error)}\n")
     except (RegtestError, OSError) as error:
-        parser.exit(1, f"{args.command}: {error}\n")
+        parser.exit(1, f"{args.command}: {unanswered(error)}\n")
     print(json.dumps(answer))
 
 

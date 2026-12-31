@@ -26,7 +26,7 @@ from struct import unpack_from
 import sys
 import time
 
-from regtest import BitcoinRPC, RegtestError
+from regtest import BitcoinRPC, RegtestError, unanswered
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED, Vault, vault_key
 from vault_evidence.light_relayer import LEVEL, Client, Missing, Node, Place, shared, warned
 from vault_evidence.spv_owner import hash_of, known
@@ -87,7 +87,7 @@ def main():
         print(json.dumps({"missing": missing.key.hex()}))
         return
     except OSError as error:
-        raise RegtestError(f"The Bitcoin node did not answer: {error}") from error
+        raise RegtestError(unanswered(error)) from error
     print(json.dumps({**seen, "deposit": state, "findings": findings}))
 
 

@@ -4,6 +4,7 @@ against the contract."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+from pathlib import Path
 from random import Random
 from struct import pack
 from types import SimpleNamespace
@@ -627,8 +628,14 @@ class DecisionTests(unittest.TestCase):
                 ([rpc(chain, 4), rpc(stranger)], 2, ["node-1-below"])):
             number, found = light_relayer.choose(light_relayer.look_all(nodes, root))
             self.assertEqual((number, sorted(found)), (chosen, alerts))
-        with self.assertRaises(RegtestError):
-            light_relayer.choose(light_relayer.look_all([rpc(None), rpc(None)], root))
+        # The cookie of a node that does not run is not there.
+        gone = light_relayer.BitcoinRPC(1, Path("/nowhere/.cookie"))
+        why = "The Bitcoin node does not run, or its cookie is not /nowhere/.cookie"
+        for nodes, reason in (([gone], why), ([rpc(None), gone], f"Node 1: .+\\. Node 2: {why}")):
+            with self.assertRaisesRegex(RegtestError, f"^{reason}$"):
+                light_relayer.choose(light_relayer.look_all(nodes, root))
+        self.assertEqual(light_relayer.choose(light_relayer.look_all([gone, rpc(chain)], root)),
+                         (2, {"node-1-failed": f"Node 1's RPC failed. {why}"}))
         # The operator hears what a node warns of itself, whichever node the relayer follows. Older ones give one text.
         rules, disk = "Unknown new rules activated (versionbit 5)", "Disk space is low!"
         for nodes, alerts in (
@@ -640,7 +647,9 @@ class DecisionTests(unittest.TestCase):
                 ([rpc(chain), rpc(stranger, warnings=[disk])],
                  {"node-2-disconnected": "Node 2's chain does not hold the client's root",
                   "node-2-warns": f"Node 2 warns: {disk}"}),
-                ([rpc(chain), rpc(chain, warnings=None)], {"node-2-failed": "Node 2's RPC failed"})):
+                ([rpc(chain), rpc(chain, warnings=None)], 
+                 {"node-2-failed": "Node 2's RPC failed. The Bitcoin node gave another answer than expected: "
+                  "TypeError(\"'NoneType' object is not iterable\")"})):
             self.assertEqual(light_relayer.choose(light_relayer.look_all(nodes, root)), (1, alerts))
 
     def test_it_says_when_no_node_sees_blocks_any_more(self):
