@@ -39,6 +39,14 @@ class RPCError(RegtestError):
         self.code = code
 
 
+class TurnedAway(RegtestError):
+    """A node answered with a status of HTTP and no error of its own."""
+
+    def __init__(self, method, status, port, cookie):
+        super().__init__(f"{method}: HTTP {status}")
+        self.status, self.port, self.cookie = status, port, cookie
+
+
 def require(condition, message):
     if not condition:
         raise RegtestError(message)
@@ -61,6 +69,10 @@ def unanswered(error):
         return f"This user may not read the Bitcoin node's cookie {error.filename}"
     if isinstance(error, RPCError) and error.code == -28:
         return "The Bitcoin node is still starting"
+    if isinstance(error, TurnedAway) and error.status == 401:
+        return f"The Bitcoin node at port {error.port} refuses the login in {error.cookie}"
+    if isinstance(error, TurnedAway) and error.status == 503:
+        return "The Bitcoin node has more calls to answer than it takes at once"
     if isinstance(error, RegtestError):
         return str(error)
     if isinstance(error, OSError):
@@ -98,12 +110,8 @@ class BitcoinRPC:
             if response.status != 200:
                 # Before version 28 Core gives such a status to an answer with an error too.
                 code = refusal(payload)
-                if code is not None:
-                    raise RPCError(method, code)
-                raise RegtestError({
-                    401: f"The Bitcoin node at port {self.port} refuses the login in {self.cookie}",
-                    503: "The Bitcoin node has more calls to answer than it takes at once",
-                }.get(response.status, f"{method}: HTTP {response.status}"))
+                raise (TurnedAway(method, response.status, self.port, self.cookie) if code is None
+                       else RPCError(method, code))
             require(len(payload) <= limit, f"{method}: RPC result exceeded its byte limit")
             result = json.loads(payload, parse_float=Decimal)
         finally:
