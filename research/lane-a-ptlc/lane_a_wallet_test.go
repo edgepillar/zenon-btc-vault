@@ -33,6 +33,7 @@ import (
 	"github.com/zenon-network/go-zenon/internal/pow"
 	"github.com/zenon-network/go-zenon/internal/types"
 	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 const (
@@ -830,6 +831,62 @@ func TestVaultLaneAWalletView(t *testing.T) {
 // Without enough plasma the wallet works for its block. It signs for one test
 // network, only one wallet at a time uses a key, and no new key replaces an old
 // one.
+// Others fill the Momentums and offer more than they have to. A lock and the call that opens it go through as long as
+// this party's own plasma is worth more, and with work where it is not. The test has these Momentums to itself, since
+// the wallets work on all processors.
+func TestVaultLaneAWalletCrowd(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	for name, sizes := range map[string]struct{ qsr, most, momentums uint64 }{
+		"plasma": {150, 2, 8}, "work": {operatorsQSR, 3, 100},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var crowd []*wallet.KeyPair
+			for seed := byte(0x80); len(crowd) < 25; seed++ {
+				crowd = append(crowd, NewDeterministicKeyPair(seed))
+			}
+			chain := newOperatorsChain(t.Context(), t, 200*time.Millisecond, crowd...)
+			locker, recipient := newLaneAWallet(chain, operatorsAmount, sizes.qsr), newLaneAWallet(chain, 0, sizes.qsr)
+			for _, party := range []*laneAWallet{locker, recipient} {
+				party.restart("-patience", "20s")
+			}
+			lock := newLaneALock(chain, name, recipient)
+			chain.most = sizes.most
+			for range 15 {
+				chain.produce(0)
+			}
+			within := func(party *laneAWallet, op string, fields laneAFields) laneAFields {
+				// The wallet signs when a place is cheapest, and that is when the others come.
+				for _, yes := chain.tempting(); !yes; _, yes = chain.tempting() {
+					chain.produce(0)
+				}
+				began := chain.MomentumPool().Height()
+				answer := party.insist(op, fields)
+				took := chain.MomentumPool().Height() - began
+				t.Logf("%s took %d Momentums", op, took)
+				if answer["error"] != nil || took > sizes.momentums {
+					t.Fatalf("%s after %d Momentums: %v", op, took, answer)
+				}
+				return answer
+			}
+			unlock := laneAFields{"secret": hex.EncodeToString(lock.secret[:])}
+			unlock["ptlc_id"] = within(locker, "lock", lock.fields)["ptlc_id"]
+			within(recipient, "unlock", unlock)
+			if chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
+				t.Fatal("the recipient must have the ZNN")
+			}
+			for _, call := range chain.calls() {
+				t.Logf("base plasma %d, fused %d, work %d", call.send.BasePlasma, call.send.FusedPlasma,
+					call.send.Difficulty/pow.PoWDifficultyPerPlasma)
+				if worked := call.send.Difficulty > 0; worked && name == "plasma" {
+					t.Fatal("an account with plasma of its own must not work")
+				}
+			}
+		})
+	}
+}
+
 func TestVaultLaneAWalletLimits(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
 		t.Skip("set LANE_A_WALLET")
