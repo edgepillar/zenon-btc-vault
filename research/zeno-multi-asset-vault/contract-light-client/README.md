@@ -222,9 +222,12 @@ answers get lost and the program is killed and started again:
 
 CI plays a few of these with every change. On 31 December 2026 it played 3.6
 million worlds of an account's calls, 1.4 million with two deposits side by
-side, 1.2 million each of a deposit and of what comes back, and 24,000
-deployments
-([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52906955530)),
+side, and 1.2 million each of a deposit and of what comes back
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52964808223)),
+120,000 deployments
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52972417263)),
+3.6 million of the signers' chains
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52935288244)),
 and 1,729 of the wallets' worlds
 ([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52909583696)).
 All of them passed. Before that the same kinds of worlds had shown
@@ -285,9 +288,9 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
    mainnet's tip, makes the room and keeps the client there for an hour. On 31
-   December 2026 it was [level after 50
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 104 million gas,
-   and the vault could take a deposit after 94 minutes and 177 million.
+   December 2026 it was [level after 36
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 74 million gas,
+   and the vault could take a deposit after 80 minutes and 147 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
@@ -1116,6 +1119,11 @@ explorers show a block, so that they can be compared without a node too.
   pause of Settlement it has that long for all the blocks that came meanwhile.
   With mainnet's rules the delay is six hours, and after two weeks, the longest
   that Settlement can be closed at a stretch, the relayer needs less than four.
+- A longer chain can replace Zenon's newest Momentums. The owner's programs make
+  their next call only once the last one lies a minute deep, and the signers let
+  a payout out only once its authorization lies an hour deep. If a chain took
+  away more than that hour, the bitcoin could be gone while the deposit is not
+  in the vault.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.58 million gas each.

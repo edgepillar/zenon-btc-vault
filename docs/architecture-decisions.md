@@ -739,8 +739,8 @@ because here nobody can skip that time.
 
 go-zenon-v1 has moved to `zenon-network/go-zenon` since, where nobody has
 released it yet, so CI stays with v0.1.0-rc2. On 31 December 2026 all of these
-tests [passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52882840198)
-with the newest commit there, `2e61a41`. The wallet and the tests had to follow
+tests [passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52964511777)
+with the newest commit there, `22b0849`. The wallet and the tests had to follow
 the module's new path and one renamed error. One test had expected that a node
 goes on holding a block after a longer chain has replaced the Momentum that it
 names. The newer node drops it, and the wallet makes the block anew in the same

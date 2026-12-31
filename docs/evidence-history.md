@@ -992,6 +992,21 @@ The other two play 1,504 and 1,729 worlds of the wallets, which passed too.
 [2026-12-31 light vault side by side manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-side-by-side.json) ·
 [2026-12-31 light vault side by side checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-side-by-side)
 
+A one-hundredth added ten logs. One is of a second rehearsal on mainnet's blocks
+that day, at `e6ac10a`, and one of the swap on the Zenon node in its official
+repository, at `22b0849`. Two are of devnet runs, at `4832687` and `781603f`.
+Three play random worlds, in all of which the programs held: 2.16 million with
+two deposits side by side and 3.6 million of the signers' chains, then 3.6
+million of an account's calls, 1.44 million side by side, 1.2 million each of a
+deposit and of what comes back and 24,000 deployments, and at last 120,000
+deployments in which longer chains take away what has landed. The eighth put 234
+small faults into the lines that had changed since 30 December. 41 of them went
+unnoticed, and the tests for those that matter came after it. The last two
+install the programs with parts of a processor and with little memory, of which
+2,304 MiB were not enough.
+[2026-12-31 light vault other machines manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-other-machines.json) ·
+[2026-12-31 light vault other machines checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-other-machines)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
