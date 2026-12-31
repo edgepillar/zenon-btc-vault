@@ -979,6 +979,7 @@ func TestVaultLaneAWalletCrowd(t *testing.T) {
 			locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
 			lock := newLaneALock(chain, "crowded", recipient)
 			chain.most = most
+			chain.watched = []types.Address{locker.address, recipient.address}
 			for range 15 {
 				chain.produce(0)
 			}

@@ -42,5 +42,5 @@ jobs:
           test -z "$(gofmt -l internal/node/lane_a_vault_*)" || gofmt -d internal/node/lane_a_vault_* | head -40
           timeout --kill-after=10s 12m go test -mod=readonly -count=1 -v -timeout=11m -parallel=4 \
             -run '^TestVaultLaneAWalletCrowd$' ./internal/node > "$RUNNER_TEMP/run.log" 2>&1 || status=$?
-          grep -vE '^\s*$' "$RUNNER_TEMP/run.log" | cut -c1-260 | tail -n 420
+          grep -vE '^\s*$' "$RUNNER_TEMP/run.log" | cut -c1-260
           exit "${status:-0}"

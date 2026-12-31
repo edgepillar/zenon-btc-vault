@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -370,6 +371,8 @@ type operatorsChain struct {
 	// The crowd fills every Momentum once it is there, unless a place costs more than `most` times the lowest price.
 	crowd []*wallet.KeyPair
 	most  uint64
+	// watched are accounts whose pending blocks the log shows.
+	watched []types.Address
 }
 
 func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration, crowd ...*wallet.KeyPair) *operatorsChain {
@@ -476,7 +479,13 @@ func (c *operatorsChain) jam() {
 			}
 		}
 	}
-	c.t.Logf("CROWD at %d: a simple block costs %d, %d blocks more", c.MomentumPool().Height(), asked.Fused, taken)
+	line := fmt.Sprintf("AT %d price %d crowd %d:", c.MomentumPool().Height(), asked.Fused*1000/pow.AccountBlockBasePlasma, taken)
+	for _, address := range c.watched {
+		for _, block := range c.AccountPool().GetUncommittedAccountBlocksByAddress(address) {
+			line += fmt.Sprintf(" [%d of base %d has fused %d and work %d]", block.Height, block.BasePlasma, block.FusedPlasma, block.Difficulty/pow.PoWDifficultyPerPlasma)
+		}
+	}
+	c.t.Log(line)
 }
 
 func (c *operatorsChain) active(id types.SporkId) bool {
