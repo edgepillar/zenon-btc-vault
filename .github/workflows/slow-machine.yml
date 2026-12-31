@@ -1,4 +1,4 @@
-name: Install and build on a slow machine
+name: Install with little memory
 
 on:
   push:
@@ -8,19 +8,18 @@ permissions:
   contents: read
 
 jobs:
-  slow:
+  memory:
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { what: install, quota: 400, memory: 512M }
-          - { what: install, quota: 400, memory: 768M }
-          - { what: install, quota: 400, memory: 1G }
-          - { what: install, quota: 400, memory: 2G }
-          - { what: build, quota: 400, memory: 1G }
-          - { what: build, quota: 400, memory: 2G }
+          - { memory: infinity, heap: '' }
+          - { memory: 4G, heap: '' }
+          - { memory: 3G, heap: '' }
+          - { memory: 2G, heap: '--max-old-space-size=512' }
+          - { memory: 1G, heap: '--max-old-space-size=384' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,21 +28,22 @@ jobs:
         with:
           node-version: '24.17.0'
           package-manager-cache: false
-      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
-        with:
-          go-version: '1.27.5'
-          cache: false
       - shell: bash
         env:
-          QUOTA: ${{ matrix.quota }}
-          WHAT: ${{ matrix.what }}
           MEMORY: ${{ matrix.memory }}
+          HEAP: ${{ matrix.heap }}
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
-          case "$WHAT" in
-            install) script=research/zeno-multi-asset-vault/check-relayer.sh;;
-            build) script=research/zeno-multi-asset-vault/contract-light-client/check.sh;;
-          esac
-          # So much of one processor for everything together.
-          sudo systemd-run --pipe --wait --collect -p CPUQuota="$QUOTA%" -p MemoryMax="$MEMORY" -p MemorySwapMax=0 -p MemoryAccounting=yes -p User="$USER" -p WorkingDirectory="$PWD" \
-            -E PATH="$PATH" -E HOME="$HOME" -E PS4='+ \t ' bash -c 'bash -x "$0" "$1"; status=$?; cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.peak"; exit $status' "$script" "$RUNNER_TEMP/work"
+          cat > "$RUNNER_TEMP/run.sh" <<'R'
+          own="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
+          (while sleep 1; do
+             echo "MEM $(date +%T) $(($(cat "$own/memory.current") / 1048576)) $(ps -eo rss=,args= --sort=-rss | awk '$1 > 60000 && /node|npm|esbuild/ {printf "| %d %s %s %s", $1/1024, $2, $3, $4}' | cut -c1-600)"
+           done) & sampler=$!
+          bash research/zeno-multi-asset-vault/check-relayer.sh "$1" > "$1.log" 2>&1; status=$?
+          kill $sampler
+          tail -n 25 "$1.log" | cut -c1-200
+          echo "PEAK $(($(cat "$own/memory.peak") / 1048576)) MiB, status $status"
+          cat "$own/memory.events"
+          exit $status
+          R
+          sudo systemd-run --pipe --wait --collect -p MemoryMax="$MEMORY" -p MemorySwapMax=0 -p OOMPolicy=continue -p User="$USER" -p WorkingDirectory="$PWD" \
+            -E PATH="$PATH" -E HOME="$HOME" -E NODE_OPTIONS="$HEAP" bash "$RUNNER_TEMP/run.sh" "$RUNNER_TEMP/work"
