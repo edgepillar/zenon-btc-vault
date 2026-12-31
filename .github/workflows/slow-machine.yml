@@ -1,4 +1,4 @@
-name: Follow Zenon's public testnet with three versions of its node
+name: Lock and unlock while others fill every Momentum
 
 on:
   push:
@@ -7,57 +7,40 @@ on:
 permissions:
   contents: read
 
+env:
+  ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e # v1.0.0-rc1
+  GOTOOLCHAIN: local
+  GOWORK: 'off'
+
 jobs:
-  node:
+  crowd:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {source: 0x3639/go-zenon-v1, commit: 7045ae8d859880c92d33d073da4fd05c2891a592}
-          - {source: 0x3639/go-zenon-v1, commit: 5bc3368fc87ada94394dfddb98320757bac3db65}
-          - {source: zenon-network/go-zenon, commit: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ matrix.source }}
-          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zenon-network/go-zenon
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.12'
           cache: false
-      - shell: bash
-        env:
-          BACKEND: libp2p
+      - name: Build the parties' Zenon wallet
+        working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh
+      - working-directory: zenon-source
+        shell: bash
         run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/testnet.XXXXXX")"; mkdir "$work/data"
-          go build -mod=readonly -o "$work/znnd" ./cmd/znnd
-          "$work/znnd" version
-          for name in config genesis; do curl -fsS --max-time 60 -o "$work/$name.json" "https://testnet.zenon.info/$name.json"; done
-          jq --arg data "$work/data" --arg genesis "$work/genesis.json" --arg backend "$BACKEND" '
-            .DataPath = $data | .WalletPath = $data + "/wallet" | .GenesisFile = $genesis | .RPC.HTTPHost = "127.0.0.1" | .RPC.WSHost = "127.0.0.1"
-            | if $backend == "" then . else .Net.P2PBackend = $backend end' "$work/config.json" > "$work/data/config.json"
-          jq .Net "$work/data/config.json"
-          "$work/znnd" --data "$work/data" > "$work/log" 2>&1 & node=$!
-          ask() { curl -s --max-time 20 -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}" "$1"; }
-          public=https://rpc.testnet.zenon.info own=http://127.0.0.1:35997
-          for at in $(seq 1 60); do
-            sleep 5
-            here="$(ask $own ledger.getFrontierMomentum '[]' | jq -r '.result.height // 0' || echo 0)"
-            peers="$(ask $own stats.networkInfo '[]' | jq -r '.result.numPeers // 0' || echo 0)"
-            (( at % 6 )) || there="$(ask $public ledger.getFrontierMomentum '[]' | jq -r '.result.height // 0')"
-            (( at % 6 )) || echo "after $((at * 5)) s: height $here of $there, $peers peers"
-            if (( at % 6 == 0 && here > 1000 && here + 3 >= there )); then break; fi
+          for name in node operators wallet; do
+            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
           done
-          low=$((here > 10 ? here - 10 : 1))
-          for url in $own $public; do ask $url ledger.getMomentumsByHeight "[$low,1]" | jq -c '.result.list[0] | {height, hash}'; done
-          ask $own embedded.spork.getAll '[0,50]' | jq -c '[.result.list[] | {name, activated}]'
-          kill "$node"; wait "$node" || true
-          for log in "$work/log" $(find "$work/data" -name '*.log'); do
-            echo "== $log"; wc -l "$log"
-            head -n 40 "$log" | cut -c1-260; echo ...; tail -n 25 "$log" | cut -c1-260
-          done || true
-          (( here > 1000 && here + 10 >= there ))
+          test -z "$(gofmt -l internal/node/lane_a_vault_*)" || gofmt -d internal/node/lane_a_vault_* | head -40
+          timeout --kill-after=10s 12m go test -mod=readonly -count=1 -v -timeout=11m -parallel=4 \
+            -run '^TestVaultLaneAWalletCrowd$' ./internal/node > "$RUNNER_TEMP/run.log" 2>&1 || status=$?
+          grep -vE '^\s*$' "$RUNNER_TEMP/run.log" | cut -c1-260 | tail -n 420
+          exit "${status:-0}"

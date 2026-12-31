@@ -33,6 +33,7 @@ import (
 	"github.com/zenon-network/go-zenon/internal/pow"
 	"github.com/zenon-network/go-zenon/internal/types"
 	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 const (
@@ -959,5 +960,41 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	poor.start(1778)
 	if answer := poor.ask("frontier", nil); answer["error"] == nil {
 		t.Fatalf("a wallet for another chain follows this one: %v", answer)
+	}
+}
+
+// Others fill every Momentum and pay more than they have to.
+func TestVaultLaneAWalletCrowd(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	for _, most := range []uint64{1, 2, 3, 6} {
+		t.Run(strconv.FormatUint(most, 10), func(t *testing.T) {
+			t.Parallel()
+			var crowd []*wallet.KeyPair
+			for one := range 30 {
+				crowd = append(crowd, NewDeterministicKeyPair(byte(0x80+one)))
+			}
+			chain := newOperatorsChain(t.Context(), t, 400*time.Millisecond, crowd...)
+			locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+			lock := newLaneALock(chain, "crowded", recipient)
+			chain.most = most
+			for range 15 {
+				chain.produce(0)
+			}
+			began := chain.MomentumPool().Height()
+			id := locker.insist("lock", lock.fields)["ptlc_id"]
+			t.Logf("LOCKED %v after %d Momentums", id, chain.MomentumPool().Height()-began)
+			for range 5 {
+				chain.produce(0)
+			}
+			began = chain.MomentumPool().Height()
+			block := recipient.insist("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})["block"]
+			t.Logf("UNLOCKED %v after %d Momentums", block, chain.MomentumPool().Height()-began)
+			for _, call := range chain.calls() {
+				t.Logf("CALL base %d, fused %d, difficulty %d, at %d", call.send.BasePlasma, call.send.FusedPlasma, call.send.Difficulty,
+					chain.confirmedAt(call.send))
+			}
+		})
 	}
 }
