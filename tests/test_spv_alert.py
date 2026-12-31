@@ -213,7 +213,7 @@ class MainTest(unittest.TestCase):
         stderr = io.StringIO()
         post = functools.partial(spv_alert.post, sleep=lambda seconds: None)
         with redirect_stderr(stderr):
-            code = spv_alert.main(argv, io.StringIO(stdin), self.env if env is None else env, post)
+            code = spv_alert.main(argv, io.BytesIO(stdin.encode()), self.env if env is None else env, post)
         return code, stderr.getvalue()
 
     def test_posts_an_alert_from_standard_input(self):
@@ -237,6 +237,21 @@ class MainTest(unittest.TestCase):
             code, stderr = self.main([self.config(webhook.url)], json.dumps(ALERT))
         self.assertEqual(code, 1)
         self.assertIn("the last answered 502", stderr)
+
+    def test_reads_utf_8_on_a_machine_with_another_encoding(self):
+        env = {**self.env, "PATH": os.environ.get("PATH", ""), "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0",
+               "PYTHONUTF8": "0"}
+        with Webhook([200]) as webhook:
+            path = self.root / "webhook.json"
+            path.write_text(json.dumps({"url": webhook.url, "source": "vault №1", "tokenCredential": "alert-token"},
+                                       ensure_ascii=False), encoding="utf-8")
+            done = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "vault_evidence" / "spv_alert.py"), str(path)], env=env,
+                cwd=self.root, input=json.dumps({**ALERT, "message": "“no answer”"}, ensure_ascii=False).encode(),
+                capture_output=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        (request,) = webhook.requests
+        self.assertEqual(json.loads(request["body"])["text"], "vault №1: node-2-failed raised: “no answer”")
 
     def test_reports_a_failed_unit_when_run_as_a_script(self):
         # As the failure unit runs it: in isolated mode, from any directory.

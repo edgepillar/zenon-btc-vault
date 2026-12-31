@@ -187,12 +187,13 @@ def main(argv=None, stdin=None, env=None, post_=post):
     env = os.environ if env is None else env
     try:
         try:
-            text = Path(args.config).read_text()
+            text = Path(args.config).read_text(encoding="utf-8")
         except OSError as error:
             raise ConfigError(f"The webhook configuration {args.config} cannot be read: {error.strerror}") from None
         config = load_config(text)
         token = read_token(config, env)
-        alert = unit_failed_alert(env) if args.unit_failed else parse_alert((stdin or sys.stdin).read())
+        # The relayer writes UTF-8, whatever language the machine speaks.
+        alert = unit_failed_alert(env) if args.unit_failed else parse_alert((stdin or sys.stdin.buffer).read().decode())
     except ConfigError as error:
         print(f"SPV_ALERT_FAILED {error}", file=sys.stderr)
         return EXIT_CONFIG
