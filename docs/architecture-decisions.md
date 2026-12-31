@@ -741,7 +741,10 @@ because here nobody can skip that time.
 CI runs all of this with the release candidate v1.0.0-rc1 of 31 December 2026,
 the first of go-zenon-v1 in Zenon's own repository, `zenon-network/go-zenon`.
 Until then it ran v0.1.0-rc2 from the repository in which go-zenon-v1 began, and
-the Signet pilots ran the older `124b4ced`.
+the Signet pilots ran the older `124b4ced`. With the new one all of these swaps
+[passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53022737538)
+that day, and so did one
+[between two machines](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056).
 
 ## Lane A adaptor backend
 
