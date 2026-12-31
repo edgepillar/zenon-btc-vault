@@ -326,6 +326,32 @@ class PayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
             pays([], a={**own, "confirmations": 1})
 
+    def test_says_what_the_wallet_has_if_it_cannot_pay(self):
+        coins = [{"txid": f"c{at}", "vout": 0, "amount": Decimal(amount), "spendable": at != 1, "safe": at != 2}
+                 for at, amount in enumerate(("0.004", "0.5", "0.6", "0.0001"))]
+
+        def pays(code, *before):
+            def send(*_):
+                raise RPCError("send", code)
+
+            waits = {"confirmations": 0, "fee": Decimal("-0.1"), "hex": "a"}
+            light_wallet.pay(
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=coins, send=send,
+                       listreceivedbyaddress=[{"txids": before}], gettransaction=waits,
+                       decoderawtransaction={"vin": [{"txid": "c9", "vout": 1}]}),
+                {"outputs": [{"bc1p": "0.0125"}, {"data": "00"}], "options": {}}, 2.5)
+
+        for code in (-4, -6):
+            with self.assertRaisesRegex(RegtestError, r"^The wallet cannot pay 0\.0125 BTC at 2\.5 sats for a virtual "
+                                        r"byte\. It has 0\.00410000 BTC, without the deposits$"):
+                pays(code)
+        with self.assertRaisesRegex(RegtestError, r"without the deposits and that payment\. The one before, a, still "
+                                    r"counts$"):
+            pays(-4, "a")
+        # Of anything else its number says enough, and its words could hold a key.
+        with self.assertRaisesRegex(RPCError, "send: RPC error -8"):
+            pays(-8)
+
     def test_a_block_may_take_a_payment_while_the_wallet_looks(self):
         """Of another wallet's payment this one knows only whether it waits and whether a block has it. Between these
         two questions a block takes it, and it must not look like one that nobody waits for."""

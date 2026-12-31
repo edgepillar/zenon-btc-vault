@@ -159,6 +159,10 @@ def join(wallet, index, keys, refund, csv_delay):
     return {"address": address, "cooperativeKey": cooperative.hex(), "refundKey": back.hex()}
 
 
+def _still(before):
+    return f". The one before, {before}, still counts" if before else ""
+
+
 def pay(wallet, payment, feerate):
     """Pays for a deposit that the wallet has joined, or replaces the payment that waits."""
     address, = payment["outputs"][0]
@@ -190,12 +194,22 @@ def pay(wallet, payment, feerate):
         options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
         options["add_inputs"] = True
     wallet.keep()
-    sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
+    try:
+        sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
+    except RPCError as error:
+        if error.code not in (-4, -6):
+            raise
+        # Mostly it has too little, but Core's number says no more than that it cannot.
+        left = sum(coin["amount"] for coin in wallet.coins(0) if coin["spendable"] and coin["safe"])
+        raise RegtestError(f"The wallet cannot pay {payment['outputs'][0][address]} BTC at {feerate:g} sats for a "
+                           f"virtual byte. It has {left:.8f} BTC, without the deposits"
+                           f"{' and that payment' if before else ''}"
+                           f"{_still(before)}") from None
     require(sent["complete"], "The wallet cannot sign the payment")
     # Core's own command would keep the payment and name it even if no node takes it, as one that adds too little fee.
     checked, = wallet.rpc.call("testmempoolaccept", [sent["hex"]])
     require(checked["allowed"], f"The node refuses the payment: {checked.get('reject-details')}"
-            f"{f'. The one before, {before}, still counts' if before else ''}")
+            f"{_still(before)}")
     wallet.rpc.call("sendrawtransaction", sent["hex"])
     # The wallet may pay for something else before anybody calls this again.
     wallet.keep()
