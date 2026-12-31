@@ -69,7 +69,9 @@ test("beside an executor of the owner's own they go by the batch with more input
         asked.push(tag)
         const inputs = tag === "latest" ? latest : pending
         if (inputs === undefined || inputs < 0n) throw new Error(`${tag} is down`)
-        return { inputs: async () => inputs, leaf: async () => tag, quota: async () => undefined } satisfies Snapshot
+        return {
+          inputs: async () => inputs, leaf: async () => tag, quota: async () => undefined, lies: async () => false,
+        } satisfies Snapshot
       },
     })
     return [await batch.leaf("head"), asked.sort()]
