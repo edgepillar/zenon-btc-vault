@@ -212,6 +212,8 @@ answers get lost and the program is killed and started again:
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
   meanwhile, whatever a longer chain undoes and however far the gateway lags.
+- [A payout](../light-owner.test.ts) may go out only on an authorization that no
+  longer chain takes away any more, up to the depth that the signers ask for.
 - [What a round reads](../light-owner.test.ts) has to be of one batch that
   Settlement or the operator's own executor holds, also where a gateway shows
   something else.
