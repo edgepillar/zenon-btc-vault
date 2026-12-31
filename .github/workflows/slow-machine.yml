@@ -1,4 +1,4 @@
-name: See how systemd hands a credential over
+name: Follow the page in virtual machines
 
 on:
   push:
@@ -8,53 +8,55 @@ permissions:
   contents: read
 
 jobs:
-  container:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - shell: bash
-        run: |
-          mkdir "$RUNNER_TEMP/image"
-          printf 'FROM docker.io/library/debian:13\nRUN apt-get update -q && apt-get install -qy systemd systemd-sysv dbus\nRUN useradd --system someone\nCMD ["/sbin/init"]\n' > "$RUNNER_TEMP/image/Dockerfile"
-          sudo podman build -q -t system "$RUNNER_TEMP/image"
-          sudo podman run -d --name system --systemd=always --privileged system; sleep 5
-          cat > probe.sh <<'P'
-          mkdir -p /etc/probe; install -d -o someone -m 0700 /etc/probe/own
-          systemd-creds encrypt --tpm2-pcrs= --name=word - /etc/probe/word.cred <<< secret
-          cp /etc/probe/word.cred /etc/probe/own/
-          try() { echo "--- $*"; systemd-run --quiet --pipe --wait --collect "$@" /bin/sh -c 'echo "$CREDENTIALS_DIRECTORY"; ls -la "$CREDENTIALS_DIRECTORY"; cat "$CREDENTIALS_DIRECTORY/word"' 2>&1; }
-          try -p LoadCredentialEncrypted=word:/etc/probe/word.cred
-          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/word.cred
-          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/own/word.cred
-          try -p User=someone -p PrivateMounts=yes -p LoadCredentialEncrypted=word:/etc/probe/word.cred
-          grep credentials /proc/self/mountinfo; findmnt -R /run | head -20
-          journalctl --no-pager -n 40 -p debug | grep -i cred
-          P
-          sudo podman cp probe.sh system:/probe.sh; sudo podman exec system bash /probe.sh
   machine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: debian-13
+            images: https://cloud.debian.org/images/cloud/trixie/latest/
+            name: debian-13-genericcloud-amd64.qcow2
+            packages: apt-get update -q && apt-get install -qy git openssl python3 curl cron
+          - system: fedora-45
+            images: https://mirrors.kernel.org/fedora/releases/45/Cloud/x86_64/images/
+            name: Fedora-Cloud-Base-Generic-[^"<>]*\.qcow2
+            packages: dnf install -qy git openssl python3 curl
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
       - shell: bash
+        env:
+          IMAGES: ${{ matrix.images }}
+          NAME: ${{ matrix.name }}
+          PACKAGES: ${{ matrix.packages }}
         run: |
-          ls -l /dev/kvm; sudo apt-get install -qy qemu-system-x86 qemu-utils cloud-image-utils > apt.log 2>&1 || { tail apt.log; exit 1; }
-          curl -fsSL -o debian.qcow2 https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
-          qemu-img resize debian.qcow2 12G
+          node="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
+          sudo apt-get update -q > apt.log 2>&1
+          sudo apt-get install -qy qemu-system-x86 qemu-utils cloud-image-utils >> apt.log 2>&1 || { tail apt.log; exit 1; }
+          cd "$RUNNER_TEMP"
+          file="$(curl -fsSL "$IMAGES" | grep -oE "$NAME" | sort -u | head -n 1)"; echo "$file"
+          curl -fsSL -o system.qcow2 "$IMAGES$file"
+          qemu-img resize -q system.qcow2 14G
           ssh-keygen -q -t ed25519 -N '' -f key
           printf '#cloud-config\nusers:\n  - name: runner\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    ssh_authorized_keys: [%s]\n' "$(cat key.pub)" > user-data
           cloud-localds seed.img user-data
-          sudo qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 3 -nographic -drive file=debian.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw \
-            -nic user,hostfwd=tcp::2222-:22 > console.log 2>&1 &
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -m 6144 -smp 4 -nographic -drive file=system.qcow2,if=virtio \
+            -drive file=seed.img,if=virtio,format=raw -nic user,hostfwd=tcp::2222-:22 > console.log 2>&1 &
           vm() { ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -i key -p 2222 runner@127.0.0.1 "$@"; }
-          for _ in $(seq 60); do vm true && break; sleep 5; done
-          vm 'systemctl --version | head -n 1; systemd-detect-virt; sudo useradd --system someone'
-          cat > probe.sh <<'P'
-          mkdir -p /etc/probe; install -d -o someone -m 0700 /etc/probe/own
-          systemd-creds encrypt --tpm2-pcrs= --name=word - /etc/probe/word.cred <<< secret
-          cp /etc/probe/word.cred /etc/probe/own/
-          try() { echo "--- $*"; systemd-run --quiet --pipe --wait --collect "$@" /bin/sh -c 'echo "$CREDENTIALS_DIRECTORY"; ls -la "$CREDENTIALS_DIRECTORY"; cat "$CREDENTIALS_DIRECTORY/word"' 2>&1; }
-          try -p LoadCredentialEncrypted=word:/etc/probe/word.cred
-          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/word.cred
-          try -p User=someone -p LoadCredentialEncrypted=word:/etc/probe/own/word.cred
-          P
-          vm 'sudo bash -s' < probe.sh
+          for _ in $(seq 60); do vm true < /dev/null && break; sleep 5; done
+          vm "cloud-init status --wait > /dev/null; sudo sh -c '$PACKAGES'" < /dev/null > packages.log 2>&1 || { tail packages.log; tail -n 20 console.log; exit 1; }
+          vm 'head -n 2 /etc/os-release; systemctl --version | head -n 1; systemd-detect-virt; python3 --version; getenforce; sudo mkdir /usr/local/node; mkdir work' < /dev/null || true
+          tar -C "$node" -cf - . | vm 'sudo tar -C /usr/local/node -xf -'
+          tar -C "$GITHUB_WORKSPACE" -cf - . | vm 'tar -C work -xf -'
+          status=0
+          vm 'cd work && PATH="/usr/local/node/bin:$PATH" USER=runner GITHUB_ACTIONS=true python3 -B -m tests.install_light_relayer' < /dev/null > run.log 2>&1 || status=$?
+          tail -n 50 run.log | cut -c1-400
+          [[ $status == 0 ]] || vm 'sudo ausearch -m avc -ts recent 2>/dev/null | tail -n 20; sudo journalctl --no-pager -p warning -n 30' < /dev/null || true
+          echo "STATUS $status"; exit $status
