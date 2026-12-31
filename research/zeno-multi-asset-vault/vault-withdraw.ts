@@ -11,7 +11,7 @@
 //
 //   tsx vault-withdraw.ts refund.json
 import { Hash, QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { checkCommon, ConfigError, isInteger, unpaying, type KeyConfig, type PlaceConfig, type VaultClient } from "./spv-client.js"
+import { checkCommon, ConfigError, isInteger, STAYS, unpaying, type KeyConfig, type PlaceConfig, type VaultClient } from "./spv-client.js"
 import { follow, open, runProgram, waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 import { worth } from "./vault-receive.js"
 
@@ -36,6 +36,8 @@ export interface WithdrawState {
     // Those that nobody has relayed, each with the Momentum from which Settlement takes it, and those in the queue.
     waiting: (Withdrawal & { from: number })[]
     queued: Withdrawal[]
+    // While there is none of either: the Momentum at which the program saw that first.
+    idle: string | null
   }
 }
 
@@ -78,12 +80,17 @@ export function lagging(batch: bigint | null, next: { submittedAtHeight: number 
 const named = ({ token, amount }: Withdrawal) => `The payment of ${amount} units of ${token}`
 
 // What the account does next about its payments.
-export function next({ vault: { momentum }, deposit: { until, waiting, queued } }: WithdrawState): WithdrawStep {
+export function next({ vault: { momentum }, deposit: { until, waiting, queued, idle } }: WithdrawState): WithdrawStep {
   const wait = (reason: string, wakeAt: string | null): WithdrawStep =>
     ({ step: "wait", reason, method: null, evidence: null, wakeAt, id: null })
   const [first] = [...waiting].sort((a, b) => a.from - b.from)
   if (first === undefined && queued.length === 0) {
-    return { ...wait("Settlement has sent every payment to the account that the gateway shows", null), step: "done" }
+    const sent = "Settlement has sent every payment to the account that the gateway shows"
+    // A longer chain can still undo what the newest Momentums have, so the program looks at the next ones as well.
+    if (BigInt(momentum) < BigInt(idle ?? momentum) + BigInt(STAYS)) {
+      return wait(`${sent}, but only just now`, String(BigInt(momentum) + 1n))
+    }
+    return { ...wait(sent, null), step: "done" }
   }
   if (until !== null) return wait(unpaying(until), until)
   if (first !== undefined && BigInt(first.from) <= BigInt(momentum)) {
@@ -123,9 +130,11 @@ export interface WithdrawReads {
   }>
 }
 
-// The payments to an account that are on their way. Settlement never forgets that a message was relayed, and neither does
-// `done`, so each is asked for once.
-export async function pending(reads: WithdrawReads, address: string, done: Set<string>): Promise<Omit<WithdrawState["deposit"], "until">> {
+// The payments to an account that are on their way. Settlement never forgets that a message was relayed, but a longer chain can undo
+// that. So each is asked for every time.
+export async function pending(
+  reads: WithdrawReads, address: string,
+): Promise<Pick<WithdrawState["deposit"], "waiting" | "queued">> {
   const paid = (id: string, recipient: string | null, asset: string | null, amount: string | null): Withdrawal | undefined => {
     const tokenStandard = TOKENS.get(asset ?? "")
     const token = recipient === address && tokenStandard && amount !== null ? worth({ amount, tokenStandard }) : undefined
@@ -137,9 +146,8 @@ export async function pending(reads: WithdrawReads, address: string, done: Set<s
     const { items, nextCursor } = await reads.messages(cursor)
     for (const { outboxId, batchId, recipient, assetId, amount } of items) {
       const payment = paid(outboxId, recipient, assetId, amount)
-      if (payment === undefined || done.has(outboxId)) continue
-      if (await reads.relayed(outboxId)) done.add(outboxId)
-      else waiting.push({ ...payment, from: await reads.final(batchId) })
+      if (payment === undefined || await reads.relayed(outboxId)) continue
+      waiting.push({ ...payment, from: await reads.final(batchId) })
     }
     cursor = nextCursor
     if (cursor === null) break
@@ -204,15 +212,22 @@ export function withdrawing(
 ): Omit<OwnerIO<WithdrawState, WithdrawStep>, "wait"> {
   const api = client.zenon.embedded.settlement
   const reads = readsOf(client, domainId, address)
-  const done = new Set<string>()
+  // By which Momentum the program had first seen that nothing was on its way. A look can take some of them.
+  let idle: bigint | undefined
   return {
     read: async () => {
       const momentum = await client.momentum()
       const { unpaid } = (await client.domain()).domain
-      const found = await pending(reads, address, done)
+      const found = await pending(reads, address)
       const late = await reads.late(momentum)
-      if (late !== undefined) throw new Error(late)
-      return { state: { vault: { momentum: String(momentum) }, deposit: { until: unpaid?.toString() ?? null, ...found } } }
+      if (late !== undefined) {
+        // What it shows later may have been sent only just now.
+        idle = undefined
+        throw new Error(late)
+      }
+      idle = found.waiting.length + found.queued.length > 0 ? undefined : idle ?? await client.momentum()
+      const deposit = { until: unpaid?.toString() ?? null, ...found, idle: idle?.toString() ?? null }
+      return { state: { vault: { momentum: String(momentum) }, deposit } }
     },
     decide: async (state) => next(state),
     pays: () => false,
