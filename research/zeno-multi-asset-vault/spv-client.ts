@@ -794,22 +794,22 @@ export class VaultClient {
     return undefined
   }
 
-  // The hash of a send to Settlement, once Settlement has accepted it.
-  async accepted(hash: Hash): Promise<Hash> {
-    if (!await this.took(hash)) throw new Error(`Settlement rejected ${hash}`)
+  // The hash of a send to Settlement, once Settlement has accepted it and that lies so many Momentums deep.
+  async accepted(hash: Hash, deep = 1): Promise<Hash> {
+    if (!await this.took(hash, deep)) throw new Error(`Settlement rejected ${hash}`)
     return hash
   }
 
   // Whether Settlement has accepted a send that a Momentum holds, once it has
   // received it. A longer chain can take the Momentum of either away. Then the
   // send may have gone for good, and Settlement receives it with another block.
-  private async took(hash: Hash): Promise<boolean> {
+  private async took(hash: Hash, deep = 1): Promise<boolean> {
     const { ledger } = this.zenon
     const confirmed = await awaited(`Settlement to receive ${hash}`, async () => {
       const send = await ledger.getAccountBlockByHash(hash)
       if (!send) throw new Error("The chain no longer holds it")
       const receive = send.pairedAccountBlock && await ledger.getAccountBlockByHash(send.pairedAccountBlock.hash)
-      return receive?.confirmationDetail ? receive : undefined
+      return (receive?.confirmationDetail?.numConfirmations ?? 0) >= deep ? receive : undefined
     }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const answer = Buffer.from(confirmed.data)

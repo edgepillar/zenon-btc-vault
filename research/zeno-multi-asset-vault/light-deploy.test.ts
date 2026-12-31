@@ -34,7 +34,7 @@ test("says what is missing before it pays anything", () => {
 // A domain where one account deploys and buys, and a program that is stopped after so many of its sends.
 function domain(held = 1_000n) {
   const sent: string[] = []
-  const world = { sent, held, failing: 0, purchased: 0, stopAfter: Infinity }
+  const world = { sent, held, failing: 0, purchased: 0, stopAfter: Infinity, others: 0 }
   const send = (what: string) => {
     sent.push(what)
     if (sent.length >= world.stopAfter) throw new Error("stopped")
@@ -43,13 +43,15 @@ function domain(held = 1_000n) {
     earlier: async () => sent.includes("deploy") ? Hash.parse("01".repeat(32)) : undefined,
     deliver: async () => {
       send("deploy")
+      // What somebody else buys for the contract as soon as it is there.
+      world.purchased += world.others
       return Hash.parse("01".repeat(32))
     },
     deployed: async () => sent.filter((what) => what === "deploy").length > world.failing ? "contract" : undefined,
     quota: async () => world.purchased,
     costs: async (deploys, bytes) => ({ deploy: deploys ? 100n : 0n, storage: BigInt(bytes), held: world.held }),
-    buy: async (contract, bytes, price) => {
-      assert.deepEqual([contract, price], ["contract", BigInt(bytes)])
+    buy: async (contract, bytes) => {
+      assert.equal(contract, "contract")
       world.purchased += bytes
       send(`buy ${bytes}`)
     },
@@ -69,6 +71,15 @@ test("deploys once and buys what is missing, wherever an earlier run was stopped
     // Somebody who knows the contract adds to it.
     assert.equal(await run(80, "contract"), "contract")
     assert.deepEqual(world.sent, ["deploy", "buy 50", "buy 30"])
+  }
+})
+
+test("leaves out what somebody else has bought for the contract meanwhile", async () => {
+  for (const [others, sent] of [[20, ["deploy", "buy 30"]], [50, ["deploy"]], [60, ["deploy"]]] as const) {
+    const { world, run } = domain()
+    world.others = others
+    assert.equal(await run(50), "contract")
+    assert.deepEqual(world.sent, sent)
   }
 })
 
@@ -97,76 +108,113 @@ const SOON = 600
 // A deployment on a node, a Settlement and a gateway that a seed draws, with the client's own code between them. Settlement takes the
 // chunks in any order and only counts them. It pauses, blocks land late, answers get lost, the module or the purchase may fail, the
 // gateway may show a wrong receipt before Settlement holds the batch, the executor stands still for a while, and the program is killed
-// and started again. The price of plasma moves, and a longer chain can take away the Momentum that a block names, so that the node lets
-// go of the block. Time passes only while the program waits.
+// and started again. The price of plasma moves. A longer chain can replace the last Momentums, and with them what Settlement and the
+// executor have made of the account's blocks. The node lets go of a block that names one of those, and keeps the others for a later one.
+// Time passes only while the program waits.
 async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, pauses, fails] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.02 : 0, chance(0.5) ? 0.05 : 0, chance(0.3) ? 0.3 : 0]
   // Settlement forgets a payload in chunks after 2,880 Momentums.
   const forgets = chance(0.3) ? 80 : 2_880
-  interface Call { method: string; hash?: string; index?: number; count?: number; bytes?: number }
-  interface Block { hash: string; made: AccountBlockTemplate; call: Call; lands: number; received?: boolean }
-  interface Input { sent: string; kind: "deploy" | "buy"; bytes: number; failed: boolean }
-  const blocks: Block[] = []
-  const inputs: Input[] = []
-  let [now, spent, until, down, executed, shown, run, wrong] = [100, 0, 0, 0, 0, 0, 0, ""]
-  let record: { start: number; count: number; held: Set<number> } | undefined
-  // The one block that no Momentum holds yet, and the Momentums' hashes by their heights.
-  let out: { made: AccountBlockTemplate; lands: number } | undefined
-  let [price, named, dropped] = [BASE, 0, 0]
+  interface Call { method: string; hash?: string; index?: number; count?: number; contract?: string; bytes?: number }
+  // A block of the account in a Momentum, the Momentum in which Settlement receives it, and whether it takes it.
+  interface Block { made: AccountBlockTemplate; call: Call; received?: { at: number; taken: boolean } }
+  interface Input { sent: string; kind: "deploy" | "buy" | "other"; contract: string; bytes: number; failed: boolean }
+  // What there is after a Momentum. No part of it changes later.
+  interface State {
+    blocks: Block[]
+    inputs: Input[]
+    record?: { start: number; count: number; held: number[] }
+    // How many of the inputs the executor has run, and how many of them Settlement holds in batches.
+    executed: number
+    shown: number
+  }
+  let named = 0
+  const name = () => (named += 1).toString(16).padStart(64, "0")
+  const chain: { id: string; state: State }[] = Array.from({ length: 101 }, () =>
+    ({ id: name(), state: { blocks: [], inputs: [], executed: 0, shown: 0 } }))
+  const now = () => chain.length - 1
+  const state = () => (chain[now()] as { state: State }).state
+  // The blocks that no Momentum holds yet, and the first one in which the lowest of them can land.
+  let out: AccountBlockTemplate[] = []
+  let [spent, until, down, run, wrong, lands, price, dropped, forked] = [0, 0, 0, 0, "", 0, BASE, 0, 0]
   const forks = chance(0.5) ? 0.2 : 0
-  const momentums = new Map<number, string>()
-  const momentum = (height: number) => momentums.set(height, (named += 1).toString(16).padStart(64, "0"))
-  momentum(now)
-  const live = () => record !== undefined && now < record.start + forgets
-  const id = (index: number) => contractId(ADDRESS, BigInt(index), chainId("example")).toString()
-  const failed = (input: Input) => inputs.indexOf(input) < executed && input.failed
-  // Whether Settlement takes the call.
-  const take = ({ hash, call: { method, index = 0, count = 0, bytes = 0 } }: Block): boolean => {
-    if (now < until) return false
+  const hashOf = ({ hash }: AccountBlockTemplate) => hash.toString()
+  // The state that Settlement's newest batch leads to.
+  const settled = () => ({ ...state(), inputs: state().inputs.slice(0, state().shown) })
+  const live = ({ record }: State) => record !== undefined && now() < record.start + forgets
+  const id = (index: number) => index < 0 ? "none" : contractId(ADDRESS, BigInt(index), chainId("example")).toString()
+  const failed = ({ inputs, executed }: State, input: Input) => inputs.indexOf(input) < executed && input.failed
+  const deployed = ({ inputs }: State) => inputs.findIndex(({ kind, failed: fell }) => kind === "deploy" && !fell)
+  const bought = ({ inputs }: State, contract: string) => inputs.reduce((sum, input) =>
+    sum + (input.kind === "buy" && !input.failed && input.contract === contract ? input.bytes : 0), 0)
+  // Whether Settlement takes the call. It changes the state of the Momentum to come.
+  const take = (next: State, { made, call: { method, index = 0, count = 0, contract = "", bytes = 0 } }: Block): boolean => {
+    if (now() < until) return false
+    const { inputs, record } = next
+    const sent = hashOf(made)
     if (method === "start") {
-      if (live()) return false
-      record = { start: now, count, held: new Set() }
+      if (live(next)) return false
+      next.record = { start: now(), count, held: [] }
     } else if (method === "buy") {
-      if (inputs.some((input) => input.kind === "buy" && !failed(input))) wrong = `it buys twice at ${now}`
-      inputs.push({ sent: hash, kind: "buy", bytes, failed: chance(fails) })
+      if (inputs.some((input) => input.kind === "buy" && !failed(next, input))) wrong = `it buys twice at ${now()}`
+      if (contract !== id(deployed(next))) wrong = `it buys storage for a contract that is not there at ${now()}`
+      next.inputs = [...inputs, { sent, kind: "buy", contract, bytes, failed: chance(fails) }]
     } else {
-      if (record === undefined || !live()) return false
+      if (record === undefined || !live(next)) return false
       if (method === "chunk") {
-        if (record.held.has(index)) return false
-        record.held.add(index)
+        if (record.held.includes(index)) return false
+        next.record = { ...record, held: [...record.held, index] }
       } else {
-        if (record.held.size < record.count) return false
-        record = undefined
-        if (inputs.some((input) => input.kind === "deploy" && !failed(input))) wrong = `it deploys twice at ${now}`
-        inputs.push({ sent: hash, kind: "deploy", bytes: 0, failed: chance(fails) })
+        if (record.held.length < record.count) return false
+        next.record = undefined
+        if (inputs.some((input) => input.kind === "deploy" && !failed(next, input))) wrong = `it deploys twice at ${now()}`
+        next.inputs = [...inputs, { sent, kind: "deploy", contract: "", bytes: 0, failed: chance(fails) }]
       }
     }
     return true
   }
+  // The node lets go of a block that names a Momentum of another chain, and of all that come after it.
+  const tidy = () => {
+    const kept = out.findIndex(({ momentumAcknowledged: { hash, height } }) => chain[Number(height)]?.id !== hash.toString())
+    if (kept < 0) return
+    dropped += out.length - kept
+    out = out.slice(0, kept)
+  }
+  const fork = () => {
+    const before = state().blocks
+    const gone = chain.splice(chain.length - 1 - below(3))
+    const undone = before.slice(state().blocks.length)
+    out = [...undone.map(({ made }) => made), ...out]
+    if (undone.length > 0) forked += 1
+    for (const _ of gone) chain.push({ id: name(), state: state() })
+    lands = now() + 1 + below(3)
+    tidy()
+  }
   const pass = () => {
-    // A longer chain replaces up to three Momentums, but none that has a block of the account.
-    const kept = Math.max(blocks.at(-1)?.lands ?? 0, now - 1 - below(3))
-    if (chance(forks)) for (let height = now; height > kept && momentums.has(height); height -= 1) momentum(height)
-    now += 1
-    momentum(now)
+    if (chance(forks)) fork()
     price = Math.min(4 * BASE, Math.max(BASE, Math.round(price * (chance(0.5) ? 1.1 : 0.9))))
-    const { hash, height } = out?.made.momentumAcknowledged ?? {}
-    if (out !== undefined && momentums.get(Number(height)) !== hash?.toString()) {
-      out = undefined
-      dropped += 1
-    } else if (out !== undefined && now >= out.lands && out.made.fusedPlasma >= price) {
-      const { made } = out
-      blocks.push({ hash: made.hash.toString(), made, call: JSON.parse(made.data.toString()) as Call, lands: now })
-      out = undefined
+    const next = { ...state() }
+    chain.push({ id: name(), state: next })
+    const waiting = next.blocks.findIndex(({ received }) => received === undefined)
+    if (waiting >= 0) {
+      const block = next.blocks[waiting] as Block
+      const taken = take(next, block)
+      next.blocks = next.blocks.map((each) => each === block ? { ...each, received: { at: now(), taken } } : each)
     }
-    if (now > until && now < SOON && chance(pauses)) until = now + 1 + below(chance(0.5) ? 3 : 40)
-    const next = blocks.find(({ received }) => received === undefined)
-    if (next !== undefined && now > next.lands) next.received = take(next)
+    // Others have inputs too.
+    if (chance(0.1)) next.inputs = [...next.inputs, { sent: "", kind: "other", contract: "", bytes: 0, failed: false }]
+    const [first] = out
+    if (first !== undefined && now() >= lands && first.fusedPlasma >= price) {
+      next.blocks = [...next.blocks, { made: first, call: JSON.parse(first.data.toString()) as Call }]
+      out = out.slice(1)
+      lands = now() + 1 + below(3)
+    }
+    if (now() > until && now() < SOON && chance(pauses)) until = now() + 1 + below(chance(0.5) ? 3 : 40)
     // The domain's executor may be down for longer than the client waits for a receipt.
-    if (now >= down && now < SOON && chance(0.02)) down = now + 100
-    if (now >= down && chance(0.5)) executed = inputs.length
-    if (chance(0.3)) shown = executed
+    if (now() >= down && now() < SOON && chance(0.02)) down = now() + 100
+    if (now() >= down && chance(0.5)) next.executed = next.inputs.length
+    if (chance(0.3)) next.shown = next.executed
   }
   let die = (_: string) => {}
   // What the program asks takes no time, but the answer may be lost, and nothing comes back once the program is killed.
@@ -177,11 +225,11 @@ async function world(t: TestContext, seed: number) {
     if (chance(lost)) throw new Error("Connection closed before the node replied")
     return found
   }
-  t.mock.method(Date, "now", () => 10_000 * now + spent)
+  t.mock.method(Date, "now", () => 10_000 * now() + spent)
   t.mock.method(globalThis, "setTimeout", (done: () => void, ms = 0) => {
     const mine = run
     for (spent += ms; spent >= 10_000; spent -= 10_000) pass()
-    if (now > 2 * SOON) die("waiting")
+    if (now() > 2 * SOON) die("waiting")
     setImmediate(() => { if (mine === run) done() })
   })
   const start = async () => {
@@ -189,80 +237,93 @@ async function world(t: TestContext, seed: number) {
     const block = (call: Call) => new AccountBlockTemplate({
       blockType: 2, toAddress: SETTLEMENT_ADDRESS, tokenStandard: ZNN_ZTS, amount: 0n, data: Buffer.from(JSON.stringify(call)),
     })
-    const receives = ({ hash, received, lands }: Block) => received === undefined ? undefined : {
-      hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? { numConfirmations: now - lands - 1 } : undefined,
-      data: Buffer.from(received ? "0000000000000001" : "00", "hex"),
+    const receives = ({ made, received }: Block) => received === undefined ? undefined : {
+      hash: `receive ${hashOf(made)}`, confirmationDetail: now() > received.at ? { numConfirmations: now() - received.at } : undefined,
+      data: Buffer.from(received.taken ? "0000000000000001" : "00", "hex"),
     }
     // Only the receive's own answer says whether a Momentum holds it.
     const paired = (each: Block) => {
       const [receive, { hash, height, toAddress, data }] = [receives(each), each.made]
       return { hash, height, toAddress, data, pairedAccountBlock: receive && { hash: receive.hash } }
     }
+    const all = (): Block[] => [...state().blocks, ...out.map((made) => ({ made, call: { method: "" } }))]
     const ledger = {
       getAccountBlocksByPage: async (_address: object, page = 0, size = 1_000) => await answer(() => ({
-        list: [...blocks].reverse().slice(page * size, page * size + size).map(paired),
+        list: all().reverse().slice(page * size, page * size + size).map(paired),
       })),
       getAccountBlockByHash: async (hash: { toString(): string }) => await answer(() => {
-        const each = blocks.find((other) => hash.toString().endsWith(other.hash))
+        const each = all().find(({ made }) => hash.toString().endsWith(hashOf(made)))
         if (each === undefined) return null
         return hash.toString().startsWith("receive") ? receives(each) : paired(each)
       }),
     }
     const api = {
       getPeripheryConfig: async () => await answer(() => ({ znnPerByteOfPayload: 1n, znnPerByteOfState: 1n })),
-      getChunkedInputRecord: async () => await answer(() =>
-        record === undefined ? null : { receivedCount: record.held.size, isExpired: !live() }),
+      getChunkedInputRecord: async () => await answer(() => {
+        const { record } = state()
+        return record === undefined ? null : { receivedCount: record.held.length, isExpired: !live(state()) }
+      }),
       chunkedInputStart: (_d: number, _c: object, _l: bigint, hash: Hash, _s: bigint, count: number) =>
         block({ method: "start", hash: hash.toString(), count }),
       chunkedInputChunk: (_d: number, hash: Hash, index: number) => block({ method: "chunk", hash: hash.toString(), index }),
       chunkedInputFinalize: (_d: number, hash: Hash) => block({ method: "finalize", hash: hash.toString() }),
-      buyStorage: (_d: number, _c: Hash, bytes: bigint) => block({ method: "buy", bytes: Number(bytes) }),
+      buyStorage: (_d: number, contract: Hash, bytes: bigint) =>
+        block({ method: "buy", contract: contract.toString(), bytes: Number(bytes) }),
     }
-    const last = () => out?.made ?? blocks.at(-1)?.made
+    const last = () => all().at(-1)?.made
+    const left = (but?: AccountBlockTemplate) => out.reduce((sum, each) => sum - (each === but ? 0 : each.fusedPlasma), 5 * BASE)
     const node: AccountNode = {
-      quote: async () => await answer(() =>
-        ({ available: 5 * BASE - (out?.made.fusedPlasma ?? 0), base: BASE, asked: price })),
+      quote: async () => await answer(() => ({ available: left(), base: BASE, asked: price })),
       most: async () => await answer(() => 5 * BASE),
       next: async () => await answer(() => ({
         height: Number(last()?.height ?? 0) + 1, previousHash: last()?.hash ?? EMPTY_HASH,
-        momentumAcknowledged: new HashHeight(Hash.parse(momentums.get(now) ?? ""), now),
+        momentumAcknowledged: new HashHeight(Hash.parse(chain[now()]?.id ?? ""), now()),
       })),
-      momentum: async () => await answer(() => BigInt(now)),
-      pending: async () => await answer(() => out?.made),
-      confirmed: async (hash) => await answer(() => blocks.some((each) => each.hash === hash.toString())),
-      made: async (height) => await answer(() => [...blocks.map(({ made }) => made), ...(out === undefined ? [] : [out.made])]
-        .find((made) => Number(made.height) === height)?.hash),
+      momentum: async () => await answer(() => BigInt(now())),
+      pending: async () => await answer(() => out[0]),
+      confirmed: async (hash) => await answer(() => state().blocks.some(({ made }) => hashOf(made) === hash.toString())),
+      made: async (height) => await answer(() => all().find(({ made }) => Number(made.height) === height)?.made.hash),
       prove: async () => { throw new Error("The account has the plasma") },
       publish: async (made) => await answer(() => {
-        const before = blocks.at(-1)?.made
-        if (Number(made.height) !== blocks.length + 1 || made.previousHash.toString() !== (before?.hash ?? EMPTY_HASH).toString() ||
-          momentums.get(Number(made.momentumAcknowledged.height)) !== made.momentumAcknowledged.hash.toString() ||
-          made.fusedPlasma > 5 * BASE || out !== undefined && made.fusedPlasma <= out.made.fusedPlasma) {
+        const at = all().findIndex((each) => Number(each.made.height) === Number(made.height))
+        const [other, before] = [at < 0 ? undefined : all()[at]?.made, all().at(at < 0 ? -1 : at - 1)?.made]
+        if (Number(made.height) !== Number(before?.height ?? 0) + 1 || at >= 0 && !out.includes(other as AccountBlockTemplate) ||
+          made.previousHash.toString() !== (before?.hash ?? EMPTY_HASH).toString() ||
+          chain[Number(made.momentumAcknowledged.height)]?.id !== made.momentumAcknowledged.hash.toString() ||
+          made.fusedPlasma > left(other) || other !== undefined && made.fusedPlasma <= other.fusedPlasma) {
           throw new Error("The node refuses the block")
         }
-        // By now Settlement has every block before, so the program can know which chunks it holds.
+        // By now Settlement has every block before, so the program can know which chunks it holds. A longer chain changes that.
         const { method, index = 0 } = JSON.parse(made.data.toString()) as Call
-        if (method === "chunk" && live() && record?.held.has(index)) wrong = `it sends chunk ${index} again at ${now}`
-        out = { made, lands: now + 1 + below(3) }
+        if (forks === 0 && method === "chunk" && live(state()) && state().record?.held.includes(index)) {
+          wrong = `it sends chunk ${index} again at ${now()}`
+        }
+        out = [...out.slice(0, other === undefined ? out.length : out.indexOf(other)), made]
+        if (out.length === 1) lands = now() + 1 + below(3)
       }),
     }
-    const held = (contract: string, batch: number) => inputs.slice(0, batch).reduce((sum, { kind, bytes, failed: fell }) =>
-      sum + (kind === "buy" && !fell && contract !== "" ? bytes : 0), 0)
     const client = (contract: string) => Object.assign(Object.create(VaultClient.prototype) as object, {
       options: { contract, zenon: { domainId: 1 } }, beside: false, zenon: { ledger, embedded: { settlement: api } },
       signer: { key, plasmaLimit: 1n, account: node, publisher: new AccountPublisher(node, key, settle) },
       contractId: Hash.parse("00".repeat(32)),
-      momentum: async () => await answer(() => BigInt(now)),
-      domain: async () => await answer(() => ({ received: BigInt(inputs.length) })),
+      momentum: async () => await answer(() => BigInt(now())),
+      domain: async () => await answer(() => ({ received: BigInt(state().inputs.length) })),
       balance: async () => await answer(() => 10n ** 9n), close: () => {},
       chain: async () => await answer(() => chainId("example").toString()),
-      module: async () => await answer(() => ({ codeHash: "code", immutable: true })),
+      module: async () => await answer(() => ({ codeHash: contract === id(deployed(settled())) ? "code" : null, immutable: true })),
       snapshot: async () => await answer(() => {
-        const batch = shown
-        return { inputs: async () => BigInt(batch), quota: async () => ({ purchased: held(contract, batch), used: 0 }) }
+        const [held, { shown }] = [settled(), state()]
+        return {
+          inputs: async () => BigInt(shown),
+          quota: async () => {
+            if (contract !== id(deployed(held))) throw new Error(`No contract holds code at ${contract}`)
+            return { purchased: bought(held, contract), used: 0 }
+          },
+        }
       }),
       source: async () => ({ gateway: {
         getReceipt: async (hash: string) => await answer(() => {
+          const { inputs, shown } = state()
           const index = inputs.findIndex(({ sent }) => sent === hash)
           if (index < 0 || index >= shown && chance(0.8)) return { unverified: { tag: "pending" } }
           const [held, { failed: fell }] = [index < shown, inputs[index] as Input]
@@ -286,23 +347,23 @@ async function world(t: TestContext, seed: number) {
     const last = await Promise.race([start().catch((error: unknown) => String(error)), killed])
     assert.equal(wrong, "", `world ${seed}: ${wrong}`)
     assert.doesNotMatch(last ?? "", /receipt/, `world ${seed}: it gives up on a receipt`)
-    const deployed = inputs.findIndex((input) => input.kind === "deploy" && !input.failed)
-    if (deployed >= 0 && last === id(deployed)) break
-    assert.ok(now < 2 * SOON, `world ${seed}: at ${now} still ${last}, and the last pause ended at ${until}`)
+    if (deployed(state()) >= 0 && last === id(deployed(state()))) break
+    assert.doesNotMatch(last ?? "", /^[0-9a-f]{64}$/, `world ${seed}: it names a contract that is not there`)
+    assert.ok(now() < 2 * SOON, `world ${seed}: at ${now()} still ${last}, and the last pause ended at ${until}`)
     pass()
   }
-  const bought = inputs.filter(({ kind, failed: fell }) => kind === "buy" && !fell).reduce((sum, { bytes }) => sum + bytes, 0)
-  assert.equal(bought, STORAGE, `world ${seed}`)
-  return { runs: run, dropped }
+  assert.equal(bought(state(), id(deployed(state()))), STORAGE, `world ${seed}`)
+  return { runs: run, dropped, forked }
 }
 
 test("in random domains it deploys once and buys once, and no pause keeps it up for long", async (t) => {
-  const all = { runs: 0, dropped: 0 }
+  const all = { runs: 0, dropped: 0, forked: 0 }
   for (const seed of seeds(30)) {
-    const { runs, dropped } = await world(t, seed)
+    const { runs, dropped, forked } = await world(t, seed)
     all.runs += runs
     all.dropped += dropped
+    all.forked += forked
     t.mock.reset()
   }
-  assert.ok(all.runs > 60 && all.dropped > 10, JSON.stringify(all))
+  assert.ok(all.runs > 60 && all.dropped > 10 && all.forked > 10, JSON.stringify(all))
 })
