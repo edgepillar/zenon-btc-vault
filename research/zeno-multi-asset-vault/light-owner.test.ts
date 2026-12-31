@@ -7,7 +7,7 @@ import { chainId, NotFoundError, StaleAnswerError } from "zeno-client"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
 import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
-import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
+import { parseReleaseConfig, settled, writer, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
@@ -69,7 +69,9 @@ test("beside an executor of the owner's own they go by the batch with more input
         asked.push(tag)
         const inputs = tag === "latest" ? latest : pending
         if (inputs === undefined || inputs < 0n) throw new Error(`${tag} is down`)
-        return { inputs: async () => inputs, leaf: async () => tag, quota: async () => undefined } satisfies Snapshot
+        return {
+          inputs: async () => inputs, leaf: async () => tag, quota: async () => undefined, lies: async () => false,
+        } satisfies Snapshot
       },
     })
     return [await batch.leaf("head"), asked.sort()]
@@ -196,7 +198,7 @@ test("a release names what the parties have agreed on, and needs no key", () => 
   assert.deepEqual(parseReleaseConfig(JSON.stringify(config)), config)
   for (const change of [
     { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { age: 0 },
-    { from: -1 }, { intervalMs: 0 },
+    { from: -1 }, { intervalMs: 0 }, { deep: 0 },
     ...[{ codeHash: "01" }, { rules: { depth: 144, csvDelay: 1_008 } }]
       .map((part) => ({ vault: { ...config.vault, ...part } })),
     ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 0 }, { sats: 329 }, { recipient: "42" }, { txid: undefined }]
@@ -204,6 +206,23 @@ test("a release names what the parties have agreed on, and needs no key", () => 
   ]) {
     assert.throws(() => parseReleaseConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }
+})
+
+test("lets no payout out while a longer chain could still take the authorization away", () => {
+  const step = (name: "release" | "wait" | "late") => ({
+    step: name, reason: "it", method: null, evidence: null, wakeAt: null, before: 1_108,
+    payout: name === "release" ? { txid: "cc", vout: 0, height: 100, sats: 330, script: "51", address: "bc1p" } : null,
+  })
+  for (const name of ["release", "wait", "late"] as const) assert.deepEqual(settled(step(name), true, 360), step(name))
+  for (const name of ["wait", "late"] as const) assert.deepEqual(settled(step(name), false, 360), step(name))
+  const { step: held, payout, reason } = settled(step("release"), false, 360)
+  assert.deepEqual([held, payout], ["wait", null])
+  assert.match(reason, /^The authorization lies less than 360 Momentums deep/)
+  // `test_the_signers_program_finds_the_last_writer` in test_light_release.py checks the place.
+  const record = Buffer.alloc(119 + 77, 0xff)
+  record.writeBigUInt64BE(70_000_000_001n, 111)
+  assert.equal(writer(record.toString("hex")), 70_000_000_001n)
+  assert.throws(() => writer("00".repeat(118)), /^Error: Expected a vault's record$/)
 })
 
 const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 2_500 }

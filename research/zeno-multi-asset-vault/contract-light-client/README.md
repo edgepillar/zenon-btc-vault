@@ -865,11 +865,15 @@ nothing: the depositor takes the bitcoin back as before, and then the deposit.
 Whoever signs with the key of the cooperative release cannot take a payout back,
 so each signer has to look first. [`light-release.ts`](../light-release.ts) does
 that and signs nothing itself. It waits until Settlement has finalized a batch
-with the authorization. The signer's own Bitcoin node has to show the payment,
-as deep as the module asks and unspent. Then the program prints the output, the
-recipient and the first block that could hold a refund instead. It has no key
-and needs none. `owner` is the depositor's Zenon account, and the rest of
-`deposit` is what the parties have agreed on:
+with the authorization. Where a domain has no withdrawal delay, that is at once,
+and a longer chain can still replace Zenon's newest Momentums. The bitcoin would
+be gone then, and the deposit perhaps not in the vault. So the program also
+waits until the authorization lies `deep` Momentums deep, by default an hour.
+The signer's own Bitcoin node has to show the payment, as deep as the module
+asks and unspent. Then the program prints the output, the recipient and the
+first block that could hold a refund instead. It has no key and needs none.
+`owner` is the depositor's Zenon account, and the rest of `deposit` is what the
+parties have agreed on:
 
 ```json
 {
@@ -891,7 +895,7 @@ and needs none. `owner` is the depositor's Zenon account, and the rest of
     "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222",
     "txid": "3333333333333333333333333333333333333333333333333333333333333333"
   },
-  "blocks": 144, "age": 180, "from": 979000, "intervalMs": 60000
+  "blocks": 144, "deep": 360, "age": 180, "from": 979000, "intervalMs": 60000
 }
 ```
 

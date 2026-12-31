@@ -28,6 +28,8 @@ const RECENT_BLOCKS = 50
 // that counts as one that stays. A longer chain can replace the newest
 // Momentums. Settlement may then receive the call again behind other inputs.
 export const STAYS = 6
+// How many of Settlement's batches a page of them has.
+const BATCHES = 50
 // How old a node's newest Momentum may be. The network makes one every ten seconds.
 const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
@@ -423,6 +425,10 @@ export interface Snapshot {
   // the same inputs into other batches, so a batch's number does not tell
   // which of their states is newer.
   inputs(): Promise<bigint>
+  // Whether an input of the domain lies so many Momentums deep: Settlement took
+  // its batch as long ago, on the chain that the node follows now. That chain
+  // also has to hold this state's batch.
+  lies(input: bigint, deep: number): Promise<boolean>
 }
 
 export interface ClientOptions {
@@ -575,6 +581,23 @@ export class VaultClient {
         const batch = "unverified" in answer ? answer.unverified : { ...answer.unproven, postStateRoot: answer.postStateRoot }
         same(batch.postStateRoot)
         return batch.lastInputSeq + 1n
+      },
+      lies: async (input, deep) => {
+        const { settlement: api } = this.zenon.embedded
+        const old = Number(await this.momentum()) - deep
+        // The node's own word, since the gateway's client keeps the root of a
+        // batch that Settlement has finalized, and would not see it go.
+        const held = await api.getBatch(domainId, Number(at))
+        same(held?.postStateRoot.toString() ?? "")
+        // The newest batches come first.
+        for (let page = 0; ; page += 1) {
+          const { list } = await api.getBatches(domainId, page, BATCHES)
+          for (const { firstInputSeq, lastInputSeq, submittedAtHeight } of list) {
+            if (submittedAtHeight <= old) return input <= BigInt(lastInputSeq)
+            if (input >= BigInt(firstInputSeq)) return false
+          }
+          if (list.length === 0) return false
+        }
       },
     }
   }
