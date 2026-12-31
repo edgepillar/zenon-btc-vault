@@ -37,7 +37,7 @@ import json
 from pathlib import Path
 import sys
 
-from regtest import BitcoinRPC, RegtestError, RPCError, require
+from regtest import BitcoinRPC, RegtestError, RPCError, require, unanswered
 from vault_evidence.light_relayer import FINAL, HEAD, LEVEL, PIECE, Client, Missing, prove
 from vault_evidence.spv_deposit import ALL, DUST, Terms, payment
 from vault_evidence.spv_evidence import Chain, hash256, parse_transaction
@@ -384,7 +384,7 @@ def main():
         print(json.dumps({"missing": missing.key.hex()}))
         return
     except OSError as error:
-        raise RegtestError(f"The Bitcoin node did not answer: {error}") from error
+        raise RegtestError(unanswered(error)) from error
     print(json.dumps(answer))
 
 

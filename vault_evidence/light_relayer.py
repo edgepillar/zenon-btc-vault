@@ -54,7 +54,7 @@ from struct import unpack_from
 import sys
 import time
 
-from regtest import BitcoinRPC, RegtestError, require
+from regtest import BitcoinRPC, RegtestError, require, unanswered
 from vault_evidence.spv_evidence import (
     Chain, compact, final_evidence, find_transaction, hash256, tx_proof, witness_proof)
 from vault_evidence.spv_relayer import block_work
@@ -410,12 +410,13 @@ def warned(rpc):
 @dataclass(frozen=True)
 class View:
     """What one node shows: `connected` if its best chain holds the client's root, or `below`, `disconnected` or
-    `failed`, the time of its newest block, and what it warns of itself."""
+    `failed`, the time of its newest block, what it warns of itself, and why it has `failed`."""
     status: str
     node: Node | None = None
     work: int = 0
     time: int | None = None
     warning: str = ""
+    fault: str = ""
 
 
 def look(rpc, root):
@@ -427,8 +428,8 @@ def look(rpc, root):
             return View("disconnected", node, warning=warning)
         tip = rpc.call("getblockheader", node.hash(node.height)[::-1].hex())
         work, found = int(tip["chainwork"], 16), tip.get("time")
-    except (RegtestError, OSError, ValueError, KeyError, TypeError):
-        return View("failed")
+    except (RegtestError, OSError, ValueError, KeyError, TypeError) as error:
+        return View("failed", fault=unanswered(error))
     return View("connected", node, work, found, warning)
 
 
@@ -448,13 +449,14 @@ def choose(views, lag_alert=3, age_alert=None, now=None):
     rank = {"connected": 3, "disconnected": 2, "below": 1, "failed": 0}
     chosen, best = max(numbered, key=lambda item: (rank[item[1].status], item[1].work, -item[0]))
     if best.status == "failed":
-        raise RegtestError("No node answered")
+        faults = [view.fault if len(views) == 1 else f"Node {number}: {view.fault}" for number, view in numbered]
+        raise RegtestError(". ".join(faults))
     alerts = {}
     for number, view in numbered:
         if number == chosen:
             continue
         if view.status == "failed":
-            alerts[f"node-{number}-failed"] = f"Node {number}'s RPC failed"
+            alerts[f"node-{number}-failed"] = f"Node {number}'s RPC failed. {view.fault}"
         elif view.status == "below":
             alerts[f"node-{number}-below"] = f"Node {number}'s tip is below the client's root"
         elif view.status == "disconnected":

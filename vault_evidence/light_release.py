@@ -28,7 +28,7 @@ from pathlib import Path
 import sys
 import time
 
-from regtest import BitcoinRPC, RegtestError, require
+from regtest import BitcoinRPC, RegtestError, require, unanswered
 from vault_evidence.light_owner import REFUNDED, REGISTERED, Node, Vault, agreed, missing_payment
 from vault_evidence.spv_owner import Wait, hash_of, known
 
@@ -122,7 +122,7 @@ def main():
         answer = {"step": step.step, "reason": step.reason, "method": None, "evidence": None, "wakeAt": None,
                   "before": step.before, "payout": found}
     except OSError as error:
-        raise RegtestError(f"The Bitcoin node did not answer: {error}") from error
+        raise RegtestError(unanswered(error)) from error
     print(json.dumps(answer))
 
 
