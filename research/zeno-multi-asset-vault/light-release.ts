@@ -4,10 +4,12 @@
 // `vault_evidence.light_release` decides that.
 //
 // It believes the vault only in a batch that Settlement has finalized, and only with the module that the configuration
-// names, which nobody may be able to change. It has no key of its own and signs nothing. Once the payout may go out it
-// prints the output to spend, the recipient, and the first block that could hold a refund instead, and ends with 0.
-// The holder signs and sends the payout then, with light_wallet.py if several share the key. After a wait it has to be
-// asked again.
+// names, which nobody may be able to change. A domain without a withdrawal delay finalizes each batch at once, and a
+// longer chain can still replace Zenon's newest Momentums. The bitcoin would be gone then, and the deposit perhaps not
+// in the vault. So the authorization also has to lie some Momentums deep. The program has no key of its own and signs
+// nothing. Once the payout may go out it prints the output to spend, the recipient, and the first block that could hold
+// a refund instead, and ends with 0. The holder signs and sends the payout then, with light_wallet.py if several share
+// the key. After a wait it has to be asked again.
 //
 // It ends with 1 if no payout may go out any more, with the reason.
 //
@@ -42,6 +44,8 @@ export interface LightReleaseConfig extends PlaceConfig {
   }
   // How many blocks the payout has to have for itself. It should confirm within them even while fees are high.
   blocks: number
+  // How many Momentums deep the depositor's authorization has to lie, 360 by default, which is an hour.
+  deep?: number
   // For how many minutes the node may have seen no block, 180 by default. One that has lost its network counts too many
   // blocks left.
   age?: number
@@ -60,7 +64,29 @@ interface Step extends OwnerStep {
 
 interface State {
   vault: { momentum: string }
-  deposit: { record: string | null }
+  // `stays` says whether the input that wrote the record last lies deep enough.
+  deposit: { record: string | null; stays: boolean }
+}
+
+const DEEP = 360
+// The bytes of the vault's record that hold the index of the input that wrote it last, as `Vault.read` in light_owner.py reads
+// them.
+const WRITER = [111, 119] as const
+
+// The index of the input that has written a record last.
+export function writer(record: string): bigint {
+  const [from, to] = WRITER
+  const bytes = Buffer.from(record, "hex")
+  if (bytes.length < to) throw new Error("Expected a vault's record")
+  return bytes.subarray(from, to).readBigUInt64BE()
+}
+
+// What is left of a decision. No payout goes out while a longer chain could still take the authorization away.
+export function settled(step: Step, stays: boolean, deep: number): Step {
+  return step.step !== "release" || stays ? step : {
+    ...step, step: "wait", payout: null,
+    reason: `The authorization lies less than ${deep} Momentums deep, so a longer chain could still take it away`,
+  }
 }
 
 function fail(message: string): never {
@@ -73,7 +99,7 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkPlace(config, fail)
   checkNode(config.bitcoin, fail)
-  const { vault: { codeHash, rules }, deposit, blocks, age } = config
+  const { vault: { codeHash, rules }, deposit, blocks, age, deep } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
   if (!isText(rules)) fail("needs the file with the module's rules")
   if (!isText(config.network)) fail("needs the name of the domain's network")
@@ -85,6 +111,7 @@ export function parseReleaseConfig(text: string): LightReleaseConfig {
     fail("needs the payout's recipient, both keys and the payment's txid")
   }
   if (!isInteger(blocks, 1)) fail("needs how many blocks the payout has to have for itself")
+  if (deep !== undefined && !isInteger(deep, 1)) fail("needs how many Momentums deep the authorization has to lie, or none of its own")
   if (age !== undefined && !isInteger(age, 1)) fail("needs for how many minutes the node may see no block, or no such limit")
   if (config.from !== undefined && !isInteger(config.from, 0)) fail("needs the height from which to look as a whole number")
   if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
@@ -104,20 +131,23 @@ async function main(configPath: string): Promise<void> {
     cooperativeKey,
   }
   const key = `0x${recordKey(txid)}`
+  const { deep = DEEP } = config
   console.log("LIGHT_RELEASE_STARTED", JSON.stringify({ contract, txid }))
   const last = await follow<State, Step>({
     read: async () => ({
       state: await retried(async () => {
-        const record = await (await client.snapshot("finalized", key)).leaf(key)
-        return { vault: { momentum: String(await client.momentum()) }, deposit: { record } }
+        const batch = await client.snapshot("finalized", key)
+        const record = await batch.leaf(key)
+        const stays = record !== null && await batch.lies(writer(record), deep)
+        return { vault: { momentum: String(await client.momentum()) }, deposit: { record, stays } }
       }),
     }),
-    decide: async ({ deposit: { record } }) => await python<Step>(config.repository, [
+    decide: async ({ deposit: { record, stays } }) => settled(await python<Step>(config.repository, [
       "vault_evidence.light_release", "--rpc-port", String(rpcPort), "--cookie", cookie,
     ], JSON.stringify({
       record, terms, txid, blocks: config.blocks, from: config.from ?? 0, rules: { depth: funding.depth, csvDelay },
       ...(config.age === undefined ? {} : { age: config.age }),
-    }), SEARCH_TIMEOUT_MS),
+    }), SEARCH_TIMEOUT_MS), stays, deep),
     // It calls nothing.
     pays: () => false,
     submit: async () => undefined,

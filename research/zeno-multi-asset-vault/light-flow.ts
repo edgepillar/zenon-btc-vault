@@ -364,7 +364,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     await runOwner("release", name, {
       zenon: common.zenon, vault: { ...common.vault, codeHash }, network: "devnet", repository: repo,
       bitcoin: owner.bitcoin, from: owner.from ?? 0, intervalMs: owner.intervalMs,
-      deposit: { ...deposit, owner: user.address.toString() }, blocks, ...(age === undefined ? {} : { age }),
+      deposit: { ...deposit, owner: user.address.toString() }, blocks, deep: 12, ...(age === undefined ? {} : { age }),
     })
 
   // How the vault stands for somebody outside who has a node and no key.

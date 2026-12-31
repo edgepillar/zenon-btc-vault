@@ -8,15 +8,18 @@ them, and can hold the refund key in the same wallet.
 - `share` shows the two public keys that a wallet gives to the others for a deposit;
 - `join` makes the deposit's output from everybody's keys and lets the wallet watch it and sign for it. All of them have
   to see the same address and keys;
-- `pay` pays what the depositor's program has asked for. Called again before a block has the payment, it replaces that
-  for a higher fee. Core's `bumpfee` would do so too, but may put the change before the deposit's output, and then the
-  vault does not take the deposit;
+- `pay` pays what the depositor's program has asked for, with coins that a block has, so that nothing else has to
+  confirm before. Called again before a block has the payment, it replaces that for a higher fee. Core's `bumpfee` would
+  do so too, but may put the change before the deposit's output, and then the vault does not take the deposit;
 - `sign` adds the wallet's part to a payout that `light_release.py` has released. Each signer calls it twice: first for
   a nonce, and once everybody's is there for a signature. It signs nothing but that payout, and looks again whether the
   payout still has the next blocks for itself, on a node that has seen one lately;
 - `send` sends the signed payout. The recipient gets the whole deposit, since a second transaction pays the fee, from
   any wallet. Sent again with a higher rate it replaces that one, and nobody has to sign again;
 - `back` takes the bitcoin back with the refund key.
+
+Called again for a higher fee, `back` can drop payments that spend the refund before. It names them as `dropped`, and
+the wallet has to make them again.
 
 A wallet that has joined counts the deposit's output among its own coins, but it cannot sign for that alone. Core would
 take it for another payment all the same, and that payment then fails. So `pay` and `send` lock the outputs of all
@@ -183,12 +186,16 @@ def pay(wallet, payment, feerate):
         require(lost == 0, f"The payment {txid} has lost its coins to something else, which has {lost} blocks. Before "
                 f"it has {SETTLED} the payment could still count, so pay again then")
         versions.append((waiting, -known["fee"], txid, known["hex"]))
-    options, before = {**payment["options"], "add_to_wallet": False}, None
+    # A payment that stood on the change of another one would be gone once somebody raises the fee of that.
+    options, before = {**payment["options"], "add_to_wallet": False, "minconf": 1}, None
     if versions:
         # Of several that have replaced each other the mempool holds the last one, which pays most. It drops that too
         # once it asks for a higher fee, but others may still have it. So the new payment spends the same coins, and
         # only one of them all can confirm.
-        *_, before, raw = max(versions)
+        waiting, _, before, raw = max(versions)
+        later = wallet.rpc.call("getmempooldescendants", before) if waiting else []
+        require(not later, f"The payment {', '.join(later)} spends the change of {before}, and a higher fee here would "
+                "drop it. Raise the fee of that one instead, since a block then takes both, or wait for a block")
         coins = wallet.rpc.call("decoderawtransaction", raw)["vin"]
         options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
         options["add_inputs"] = True
@@ -199,16 +206,16 @@ def pay(wallet, payment, feerate):
         if error.code not in (-4, -6):
             raise
         # Mostly it has too little, but Core's number says no more than that it cannot.
-        left = sum(coin["amount"] for coin in wallet.coins(0) if coin["spendable"] and coin["safe"])
+        left = sum(coin["amount"] for coin in wallet.coins(1) if coin["spendable"])
         raise RegtestError(f"The wallet cannot pay {payment['outputs'][0][address]} BTC at {feerate:g} sats for a "
-                           f"virtual byte. It has {left:.8f} BTC, without the deposits"
+                           f"virtual byte. It has {left:.8f} BTC in blocks, without the deposits"
                            f"{' and that payment' if before else ''}"
                            f"{_still(before)}") from None
     require(sent["complete"], "The wallet cannot sign the payment")
     # Core's own command would keep the payment and name it even if no node takes it, as one that adds too little fee.
     checked, = wallet.rpc.call("testmempoolaccept", [sent["hex"]])
-    require(checked["allowed"], f"The node refuses the payment: {checked.get('reject-details')}"
-            f"{_still(before)}")
+    require(checked["allowed"], "The node refuses the payment: "
+            f"{checked.get('reject-details') or checked.get('reject-reason')}{_still(before)}")
     wallet.rpc.call("sendrawtransaction", sent["hex"])
     # The wallet may pay for something else before anybody calls this again.
     wallet.keep()
@@ -341,8 +348,12 @@ def back(wallet, txid, csv_delay, feerate):
     first = rpc.call("getblockcount") + 1 - held["confirmations"] + csv_delay
     if not sent:
         return {"txid": None, "sent": False, "from": first}
+    # The wallet may have paid for something else with what a refund for a lower fee gives it. That goes, since this one
+    # cannot wait. The payout's fee has no such payments: its transaction is of version 3, which takes none on top.
+    before = rpc.call("gettxspendingprevout", [{"txid": txid, "vout": vout}])[0].get("spendingtxid")
+    later = [] if before is None else rpc.call("getmempooldescendants", before)
     rpc.call("sendrawtransaction", signed)
-    return {"txid": checked["txid"], "sent": True, "sats": sats - fee}
+    return {"txid": checked["txid"], "sent": True, "sats": sats - fee, **({"dropped": later} if later else {})}
 
 
 def read(path, name):
