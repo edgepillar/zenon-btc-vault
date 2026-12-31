@@ -341,14 +341,14 @@ class CommittedManifestTests(unittest.TestCase):
         sources = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / ".github" / "scripts").glob("*.sh"),
                    ROOT / "research" / "zeno-multi-asset-vault" / "fetch-capture.sh"]
         pinned = {int(match) for path in sources
-                  for match in re.findall(r"(?<![0-9])(15[0-9]{9})(?![0-9])", path.read_text())}
+                  for match in re.findall(r"(?<![0-9])(15[0-9]{9})(?![0-9])", path.read_text(encoding="utf-8"))}
         archived = {item["artifact_id"] for item in self.manifest["artifacts"]}
         self.assertTrue(pinned)
         self.assertEqual(pinned - archived, set())
 
     def test_documentation_links_name_archived_assets(self):
         linked = {match for path in tracked_markdown()
-                  for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text())}
+                  for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text(encoding="utf-8"))}
         assets = {item["asset"] for item in self.manifest["artifacts"]} | {
             "manifest.json", "SHA256SUMS", "logs-manifest.json", "LOGS-SHA256SUMS"}
         for path, (digest, *files) in SUPPLEMENTS.items():
@@ -374,7 +374,8 @@ class CommittedManifestTests(unittest.TestCase):
 
     def test_documentation_has_no_expiring_artifact_links(self):
         expiring = re.compile(r"/actions/runs/[0-9]+/artifacts/[0-9]+")
-        self.assertEqual([str(path.relative_to(ROOT)) for path in tracked_markdown() if expiring.search(path.read_text())], [])
+        self.assertEqual([str(path.relative_to(ROOT)) for path in tracked_markdown()
+                          if expiring.search(path.read_text(encoding="utf-8"))], [])
 
 
 class LookupTests(unittest.TestCase):
