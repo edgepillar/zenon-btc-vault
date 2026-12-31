@@ -369,6 +369,35 @@ test("a call counts as received once its receive lies six Momentums deep", async
   }
 })
 
+test("finds a call behind any number of payments that the account has taken since", async () => {
+  const hash = (of: number) => Hash.parse(of.toString(16).padStart(64, "0"))
+  for (const since of [0, 99, 100, 101, 1_250]) {
+    // The newest first, and one more payment comes in with every page.
+    const list = Array.from({ length: since + 3 }, (_, at) => ({
+      hash: hash(since + 3 - at), toAddress: at === since ? SETTLEMENT_ADDRESS.toString() : "z1other", data: Buffer.from(String(at)),
+      pairedAccountBlock: { hash: hash(9_999) },
+    }))
+    let [more, pages] = [0, 0]
+    // The call and its receive.
+    const block = { confirmationDetail: { numConfirmations: 600 }, pairedAccountBlock: { hash: hash(9_999) },
+      data: Buffer.from("0000000000000001", "hex") }
+    const client = clientOf({
+      options: { zenon: { domainId: 1 } }, signer: { key: { address: "z1me" }, publisher: { finish: async () => {} } },
+      zenon: { ledger: {
+        getAccountBlocksByPage: async (_address: string, page = 0, size = 0) => {
+          pages += 1
+          if (page > 0) list.unshift({ ...list[0] as typeof list[0], hash: hash(20_000 + (more += 1)), toAddress: "z1other" })
+          return { list: list.slice(page * size, page * size + size) }
+        },
+        getAccountBlockByHash: async () => block,
+      }, embedded: { settlement: { chunkedInputFinalize: () => ({ data: Buffer.from(String(since)) }) } } },
+    })
+    assert.deepEqual(await client.newest(), { hash: hash(3).toString(), received: true })
+    assert.ok(pages <= Math.floor(since / 100) + 2, `${since} ${pages}`)
+    assert.equal((await client.handedOver(new Uint8Array(20_000)))?.toString(), hash(3).toString())
+  }
+})
+
 test("publishes right after the block that the look for the account's last call has seen", async () => {
   const given: [string, string | undefined][] = []
   let list: { hash: Hash; toAddress: string; data: Buffer }[] = []

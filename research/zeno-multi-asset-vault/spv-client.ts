@@ -22,8 +22,9 @@ export const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 // For how long a node may not answer while Settlement takes a call.
 export const SILENT_MS = 60_000
-// Among how many of the account's last blocks its newest call is looked for.
-const RECENT_BLOCKS = 50
+// How many of the account's blocks a page of them has. The newest call is
+// mostly on the first one.
+const BLOCKS = 100
 // How many Momentums deep Settlement's receive of a call has to lie before
 // that counts as one that stays. A longer chain can replace the newest
 // Momentums. Settlement may then receive the call again behind other inputs.
@@ -627,20 +628,35 @@ export class VaultClient {
     }
   }
 
-  // The account's newest call to Settlement, if one of its last blocks is one,
+  // The account's blocks from the newest one on, as far as the caller goes. A
+  // block that comes in meanwhile makes the next page begin with one that has
+  // been there, and hides none.
+  private async *blocks() {
+    for (let page = 0; ; page += 1) {
+      const { list } = await this.zenon.ledger.getAccountBlocksByPage(this.caller.key.address, page, BLOCKS)
+      yield* list
+      if (list.length < BLOCKS) return
+    }
+  }
+
+  // The account's newest call to Settlement, if it has made one,
   // and whether Settlement has received it for good. A block that no Momentum
   // holds yet lands first.
   async newest(): Promise<{ hash: string; received: boolean } | undefined> {
-    const { key, publisher } = this.caller
     const { ledger } = this.zenon
-    await publisher.finish()
-    // The node lists the newest block first.
-    const { list } = await ledger.getAccountBlocksByPage(key.address, 0, RECENT_BLOCKS)
-    this.last = list[0]?.hash ?? EMPTY_HASH
-    const call = list.find(({ toAddress }) => toAddress.toString() === SETTLEMENT_ADDRESS.toString())
-    if (call === undefined) return undefined
-    const receive = call.pairedAccountBlock && await ledger.getAccountBlockByHash(call.pairedAccountBlock.hash)
-    return { hash: call.hash.toString(), received: (receive?.confirmationDetail?.numConfirmations ?? 0) >= STAYS }
+    await this.caller.publisher.finish()
+    let last: Hash | undefined
+    let found: { hash: string; received: boolean } | undefined
+    // However many payments the account has taken since, none may hide a call.
+    for await (const { hash, toAddress, pairedAccountBlock } of this.blocks()) {
+      last ??= hash
+      if (toAddress.toString() !== SETTLEMENT_ADDRESS.toString()) continue
+      const receive = pairedAccountBlock && await ledger.getAccountBlockByHash(pairedAccountBlock.hash)
+      found = { hash: hash.toString(), received: (receive?.confirmationDetail?.numConfirmations ?? 0) >= STAYS }
+      break
+    }
+    this.last = last ?? EMPTY_HASH
+    return found
   }
 
   // What the account holds of a token. What somebody has sent it counts once
@@ -712,11 +728,9 @@ export class VaultClient {
   // how many there are, and a pause can keep one out and let the next ones in.
   // So the account's own blocks have to tell.
   private async held(start: AccountBlockTemplate, chunks: AccountBlockTemplate[]): Promise<Set<AccountBlockTemplate>> {
-    const { key, publisher } = this.caller
-    await publisher.finish()
+    await this.caller.publisher.finish()
     const found = new Set<AccountBlockTemplate>()
-    // The node lists the newest block first, up to a thousand.
-    for (const block of (await this.zenon.ledger.getAccountBlocksByPage(key.address)).list) {
+    for await (const block of this.blocks()) {
       if (block.toAddress.toString() !== SETTLEMENT_ADDRESS.toString()) continue
       const same = [start, ...chunks].find(({ data }) => data.equals(block.data))
       if (same === undefined || !await this.took(block.hash)) continue
@@ -761,23 +775,22 @@ export class VaultClient {
     return await this.accepted(await this.publishCall(data, attached))
   }
 
-  // The account's newest send that handed this payload over in chunks, if one of
-  // its last blocks did and Settlement took it. Settlement forgets the chunks
+  // The account's newest send that handed this payload over in chunks, if one did
+  // and Settlement took it. Settlement forgets the chunks
   // with that, so without this look a program that is started again would hand
   // all of them over once more.
   async handedOver(payload: Uint8Array): Promise<Hash | undefined> {
-    const { key, publisher } = this.caller
-    const { ledger, embedded: { settlement: api } } = this.zenon
-    await publisher.finish()
+    const { settlement: api } = this.zenon.embedded
+    await this.caller.publisher.finish()
     const { payloadHash, fee } = settlement.planChunkedInput(payload, { znnPerByteOfPayload: 1n }, 0)
     const { data } = api.chunkedInputFinalize(this.options.zenon.domainId, payloadHash, fee)
-    // The node lists the newest block first, up to a thousand.
-    const { list } = await ledger.getAccountBlocksByPage(key.address)
-    for (const block of list) {
+    let last: Hash | undefined
+    for await (const block of this.blocks()) {
+      last ??= block.hash
       const same = block.toAddress.toString() === SETTLEMENT_ADDRESS.toString() && data.equals(block.data)
       if (same && await this.took(block.hash)) return block.hash
     }
-    this.last = list[0]?.hash ?? EMPTY_HASH
+    this.last = last ?? EMPTY_HASH
     return undefined
   }
 
