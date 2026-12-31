@@ -1023,6 +1023,15 @@ mainnet's sizes, and all of them passed.
 [2026-12-31 official zenon node manifest](manifests/evidence-archive-manifest-2026-12-31-official-zenon-node.json) ·
 [2026-12-31 official zenon node checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-official-zenon-node)
 
+A one-hundred-and-third added four logs. One is of a third rehearsal on
+mainnet's blocks that day, at `de282bf`. The other three are of the Lane A swap
+on a Zenon chain where others fill every Momentum. The first compares the wallet
+before and after it learned to offer its own plasma: the old one's calls waited
+for up to 135 Momentums, so its test failed. The last two, at `12045ab`, are all
+swaps of CI and one between two machines, with the new wallet.
+[2026-12-31 crowded zenon manifest](manifests/evidence-archive-manifest-2026-12-31-crowded-zenon.json) ·
+[2026-12-31 crowded zenon checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-crowded-zenon)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
@@ -1040,7 +1049,7 @@ The guest check consumes the
 from producer revision `df417f016e275443c8680155f8166ddfeda2fa00`,
 run `46907572606`, attempt 1. Its SHA-256 is
 `ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e`.
-The original Actions artifact expires on 1 January 2027 at 15:18:45 UTC.
+The original Actions artifact was kept until 1 January 2027.
 The link points to its permanent copy.
 A newer devnet capture has its own source and artifact identity.
 
