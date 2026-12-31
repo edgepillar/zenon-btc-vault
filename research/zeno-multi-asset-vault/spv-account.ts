@@ -171,8 +171,10 @@ export class AccountPublisher {
       // again if the node has let go of that.
       const more = offer(Math.max(asked, pays), gone ? available : available + pays)
       if (more < asked || !gone && more <= pays) return undefined
+      // If the block before has changed as well, that may be this call in a
+      // version that another node had kept. So the caller has to look again.
       const place = gone ? await this.node.next() : last
-      if (place.height !== block.height) return undefined
+      if (place.height !== last.height || place.previousHash.toString() !== last.previousHash.toString()) throw dropped(block.height)
       const next = this.sign(block, place, more)
       try {
         await this.hand(next, versions)

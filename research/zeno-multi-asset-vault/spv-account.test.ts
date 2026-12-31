@@ -345,6 +345,24 @@ test("signs a block again that the node has let go of, with a newer Momentum", a
   assert.deepEqual(network.taken.map((block) => [block.hash.toString(), block.momentumAcknowledged.height]), [[hash.toString(), 101]])
 })
 
+test("signs no dropped block again on another one than before", async () => {
+  // The version of an earlier run, which another node had kept, takes the place of the block below.
+  const network = forgetful(1_000_000, 101n)
+  const [below, earlier] = await Promise.all(["another's", "deposit"].map(async (data) => {
+    const block = new AccountBlockTemplate({ ...call(data), ...await network.next(), fusedPlasma: BASE })
+    block.hash = computeAccountBlockHash({ ...block, nonce: "00".repeat(8) })
+    return block
+  }))
+  const { pass } = network
+  network.pass = () => {
+    pass()
+    if (network.now === 101n) network.taken.splice(0, 1, earlier)
+  }
+  network.taken.push(below)
+  await assert.rejects(publisher(network).publish(call("deposit")), /^Error: The node no longer has the account's block 2\. /)
+  assert.deepEqual([network.published, network.taken.map(({ data }) => data.toString())], [[125_000], ["deposit"]])
+})
+
 test("says so if the node has let go of a block with proof of work", async () => {
   const network = forgetful(0, 101n)
   await assert.rejects(publisher(network).publish(call("answer")), /^Error: The node no longer has the account's block 1\. /)
@@ -476,7 +494,8 @@ async function world(seed: number) {
     if (error instanceof assert.AssertionError) throw error
     seen[error instanceof Killed ? "killed" : "failed"] += 1
     const why = error instanceof Killed ? "Killed" : String(error)
-    const beside = /^Error: (The node refuses the block|Another program of the same account has made its block \d+)$/
+    const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
+      "The node no longer has the account's block \\d+\\. .*)$")
     const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
     assert.ok(usual || strange > 0 && beside.test(why), `world ${seed}: ${why}`)
   }
