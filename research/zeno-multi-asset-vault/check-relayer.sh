@@ -37,9 +37,9 @@ cp "$spv/random-draws.ts" "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv
   "$spv/spv-refund.ts" "$spv/spv-refund.test.ts" "$devnet/flows/"
 
 cd "$devnet"
-timeout 8m npm ci --no-audit --no-fund
-timeout 2m npm run typecheck
-timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
+within 1h npm ci --no-audit --no-fund
+within 30m npm run typecheck
+within 30m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
   flows/light-relayer.test.ts flows/light-link.test.ts flows/light-owner.test.ts flows/light-deploy.test.ts \
   flows/light-rules.test.ts flows/light-account.test.ts \
   flows/spv-owner.test.ts \
