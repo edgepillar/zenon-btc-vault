@@ -24,10 +24,10 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 export const SILENT_MS = 60_000
 // Among how many of the account's last blocks its newest call is looked for.
 const RECENT_BLOCKS = 50
-// Of how many Momentums the last has to follow Settlement's receive of a call
-// before that counts as one that stays. A longer chain can replace the newest
+// How many Momentums deep Settlement's receive of a call has to lie before
+// that counts as one that stays. A longer chain can replace the newest
 // Momentums. Settlement may then receive the call again behind other inputs.
-const STAYS = 6
+export const STAYS = 6
 // How old a node's newest Momentum may be. The network makes one every ten seconds.
 const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
