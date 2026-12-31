@@ -978,6 +978,20 @@ which 163 and 101 went unnoticed.
 [2026-12-30 light vault many worlds manifest](manifests/evidence-archive-manifest-2026-12-30-light-vault-many-worlds.json) ·
 [2026-12-30 light vault many worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-30-light-vault-many-worlds)
 
+A ninety-ninth added twelve logs. One is of a rehearsal on mainnet's blocks at
+`c9c7e58`, and one of the swap on the Zenon node in its official repository.
+Four are of devnet runs, the last with every change of that day's programs. Four
+play random worlds of an account's calls. The first was stopped at a call that
+went out twice, which a change of the same day had brought. The next found one
+more in 14 million worlds, and the third three among 1.4 million worlds with two
+deposits side by side. Each of them led to a change, as did one that the latter
+kind of world had shown before, when it was new. In the last one 3.6 million
+worlds of an account's calls passed, 1.4 million with two deposits side by side,
+1.2 million each of a deposit and of what comes back, and 24,000 deployments.
+The other two play 1,504 and 1,729 worlds of the wallets, which passed too.
+[2026-12-31 light vault side by side manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-side-by-side.json) ·
+[2026-12-31 light vault side by side checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-side-by-side)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

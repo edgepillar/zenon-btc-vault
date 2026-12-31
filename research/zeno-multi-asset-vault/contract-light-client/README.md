@@ -194,8 +194,9 @@ The parts that move the owner's money run in random worlds of their own, where
 answers get lost and the program is killed and started again:
 
 - [Each call of an account](../spv-account.test.ts) has to land once and in its
-  order, while the price of plasma moves and the node may take an older version
-  of a block than the last one.
+  order, while the price of plasma moves, the node may take an older version of
+  a block than the last one, and longer chains replace the Momentums that the
+  blocks name.
 - [A deposit's ZNN or QSR](../light-owner.test.ts) may never go out while an
   earlier call for it is still on its way or has worked, also where Settlement
   refuses a call, the vault reverts one, or the state that the program sees is
@@ -210,19 +211,25 @@ answers get lost and the program is killed and started again:
   once, although the module goes in chunks of which a pause may keep some out.
 - [What comes back](../vault-withdraw.test.ts) has to be sent by Settlement
   before the program that brings it to Zenon ends, whatever others relay
-  meanwhile and however far the gateway lags.
+  meanwhile, whatever a longer chain undoes and however far the gateway lags.
+- [A payout](../light-owner.test.ts) may go out only on an authorization that no
+  longer chain takes away any more, up to the depth that the signers ask for.
 - [What a round reads](../light-owner.test.ts) has to be of one batch that
   Settlement or the operator's own executor holds, also where a gateway shows
   something else.
 
-CI plays a few of these with every change. On 30 December 2026 it played
-[3.6 million of a deposit's worlds, 1.2 million each of an account's calls and of
-the reads, 18,000
-deployments](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825206373),
-[1.2 million
-withdrawals](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52828136221)
-and [3,050 of the
-wallets' worlds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52829905574).
+CI plays a few of these with every change. On 31 December 2026 it played 3.6
+million worlds of an account's calls, 1.4 million with two deposits side by
+side, 1.2 million each of a deposit and of what comes back, and 24,000
+deployments
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52906955530)),
+and 1,729 of the wallets' worlds
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52909583696)).
+All of them passed. Before that the same kinds of worlds had shown
+[four ways](../../../docs/evidence-history.md#permanent-evidence-archive) in
+which a call could go out twice. Of what a round reads it played 1.2 million
+worlds the day before
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825206373)).
 
 ## Your nodes
 
@@ -275,10 +282,10 @@ on a node that a relayer asks. If Core runs as yourself, its cookie is
    workflow](../../../.github/workflows/light-devnet.yml) picks a root four days
    below the tip, builds the module with the commands below and deploys it on an
    isolated devnet. A relayer with the configuration below brings the client to
-   mainnet's tip, makes the room and keeps the client there for an hour. On 30
-   December 2026 it was [level after 45
-   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 93 million gas,
-   and the vault could take a deposit after 89 minutes and 164 million.
+   mainnet's tip, makes the room and keeps the client there for an hour. On 31
+   December 2026 it was [level after 50
+   minutes](../spv-devnet-runs.md#on-mainnets-own-blocks) and 104 million gas,
+   and the vault could take a deposit after 94 minutes and 177 million.
 5. [Deploy it](#deploying-the-vault) so that nobody can ever change it. Its
    contract ID is part of every funding, so nothing moves to another deployment
    later. Publish that ID together with the module's hash, the commit of this
