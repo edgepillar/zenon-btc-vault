@@ -225,6 +225,101 @@ test("lets no payout out while a longer chain could still take the authorization
   assert.throws(() => writer("00".repeat(118)), /^Error: Expected a vault's record$/)
 })
 
+// A domain that finalizes each batch at once, on a chain whose newest Momentums a longer one can replace between any two answers. The
+// depositor authorizes the payout, and after a longer chain that call can be gone, or come again behind other inputs. The gateway may
+// still show a batch that is gone, as a client that keeps its root would let it.
+async function chains(seed: number) {
+  const { chance, below } = draws(seed)
+  const deep = 2 + below(12)
+  const key = `0x${"0e".repeat(32)}`
+  interface Batch { root: string; first: number; last: number; at: number; writer: number | undefined }
+  interface Made { batches: Batch[]; inputs: ("authorize" | "other")[] }
+  let [named, asked, forks] = [0, 0, 0]
+  const chain: Made[] = [{ batches: [], inputs: [] }]
+  const all = () => chain.flatMap(({ batches }) => batches)
+  const inputs = () => chain.flatMap((made) => made.inputs)
+  const every: Batch[] = []
+  const pass = () => {
+    if (chance(0.25) && chain.length > deep) {
+      forks += 1
+      // It is never as long as the depth that the signers ask for.
+      const gone = chain.splice(chain.length - 1 - below(Math.min(deep - 1, chain.length - 1)))
+      for (const _ of gone) chain.push({ batches: [], inputs: [] })
+    }
+    const made: Made = { batches: [], inputs: [] }
+    const taken = inputs()
+    const newest = all().at(-1)
+    const from = newest === undefined ? 0 : newest.last + 1
+    if (taken.length > from && chance(0.6)) {
+      const written = taken.indexOf("authorize")
+      const batch = { root: (named += 1).toString(16).padStart(64, "0"), first: from, last: taken.length - 1, at: chain.length,
+        writer: written < 0 ? undefined : written }
+      made.batches.push(batch)
+      every.push(batch)
+    }
+    if (chance(0.5)) made.inputs.push("other")
+    // The depositor makes the call again if it is gone, sooner or later.
+    if (!taken.includes("authorize") && chance(0.15)) made.inputs.push("authorize")
+    chain.push(made)
+  }
+  const answer = async <T>(value: () => T): Promise<T> => {
+    asked += 1
+    if (chance(0.3)) pass()
+    return value()
+  }
+  const listed = (batch: Batch | undefined) => batch === undefined ? null : {
+    firstInputSeq: batch.first, lastInputSeq: batch.last, submittedAtHeight: batch.at, postStateRoot: batch.root,
+  }
+  let shown: Batch | undefined
+  const client = Object.assign(Object.create(VaultClient.prototype) as object, {
+    options: { contract: "ab", iface: {}, zenon: { domainId: 1 } }, beside: false,
+    momentum: async () => await answer(() => BigInt(chain.length - 1)),
+    source: async () => ({ contracts: { storage: async () => await answer(() => {
+      const newest = all().at(-1)
+      shown = chance(0.5) ? every[Math.max(0, every.length - 1 - below(6))] : newest
+      if (shown === undefined) throw new Error("Settlement holds no batch")
+      const record = Buffer.alloc(119)
+      record.writeBigUInt64BE(BigInt(shown.writer ?? 0), 111)
+      return {
+        result: { value: shown.writer === undefined ? null : record.toString("hex") }, batchId: BigInt(Math.max(0, all().indexOf(shown))),
+        postStateRoot: shown.root, check: { proofs: 1, pathsChecked: true },
+      }
+    }) } }),
+    zenon: { embedded: { settlement: {
+      getBatch: async (_domain: number, batch: number) => await answer(() => listed(all()[batch])),
+      getBatches: async (_domain: number, page: number) =>
+        await answer(() => ({ list: all().reverse().slice(3 * page, 3 * page + 3).map(listed) })),
+    } } },
+  }) as unknown as VaultClient
+  for (let round = 0; ; round += 1) {
+    assert.ok(round < 5_000, `world ${seed}: the payout never goes out`)
+    for (let some = below(4); some >= 0; some -= 1) pass()
+    try {
+      const batch = await client.snapshot("finalized", key)
+      const record = await batch.leaf(key)
+      if (record === null || !await batch.lies(writer(record), deep)) continue
+    } catch (error) {
+      // The batch is gone, or there is none yet.
+      if (/^Error: (Batch \d+ changed while the vault was read|Settlement holds no batch)$/.test(String(error))) continue
+      throw error
+    }
+    // The signers sign now. The longest chain that can still come leaves the authorization in the vault.
+    chain.splice(chain.length - deep + 1)
+    assert.ok(inputs().includes("authorize"), `world ${seed}: the authorization is gone`)
+    return { asked, forks }
+  }
+}
+
+test("in random chains no payout goes out on an authorization that can still go", async () => {
+  const all = { asked: 0, forks: 0 }
+  for (const seed of seeds(1_000)) {
+    const { asked, forks } = await chains(seed)
+    all.asked += asked
+    all.forks += forks
+  }
+  assert.ok(all.forks > 1_000, JSON.stringify(all))
+})
+
 const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 2_500 }
 
 test("a status needs limits, and no key", () => {
