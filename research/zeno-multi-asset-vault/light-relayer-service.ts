@@ -23,6 +23,9 @@ import type { GasBudget } from "./spv-relayer.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DECISION_TIMEOUT_MS = 4 * 60 * 1000
+// For how long a decision may look for a transaction whose first output somebody has spent. A node without a transaction
+// index then lists every block down from its tip, some hundred in a second or a few on a small machine.
+export const SEARCH_TIMEOUT_MS = 60 * 60 * 1000
 // The least gas that every call of the vault fits, with the starting values of Zeno's next gas table.
 export const LIGHT_PLASMA_LIMIT = 2_000_000n
 // The arguments of the relayer's longest call, which hands over eight blocks in 44 bytes each.
@@ -120,10 +123,8 @@ export function decisionArgs(
 
 // Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output. If
 // it fails, the last line of its errors says why.
-export async function python<T>(repository: string, args: string[], input: string): Promise<T> {
-  const child = spawn("python3", ["-B", "-m", ...args], {
-    cwd: repository, stdio: ["pipe", "pipe", "pipe"], timeout: DECISION_TIMEOUT_MS,
-  })
+export async function python<T>(repository: string, args: string[], input: string, timeout = DECISION_TIMEOUT_MS): Promise<T> {
+  const child = spawn("python3", ["-B", "-m", ...args], { cwd: repository, stdio: ["pipe", "pipe", "pipe"], timeout })
   const chunks: Buffer[] = []
   child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
   const errors: Buffer[] = []
