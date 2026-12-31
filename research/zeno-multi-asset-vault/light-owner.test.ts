@@ -4,12 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { chainId, NotFoundError, StaleAnswerError } from "zeno-client"
+import { settlement } from "znn-typescript-sdk"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
-import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
+import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey, TOKENS } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, recorded, settled, writer, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
-import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
+import { around, parseStatusConfig, surroundings, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
 import { ConfigError, runtimeChange, VaultClient, type Snapshot } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
@@ -369,6 +370,22 @@ test("a status finds what is wrong around the client", () => {
   ] as const) {
     assert.deepEqual(Object.keys(around({ ...well, ...wrong }, LIMITS, "01", "ab".repeat(32))), [key])
   }
+})
+
+test("a status takes what Settlement and the contract say", async () => {
+  const change = { at: 9_000, hash: "cd".repeat(32) }
+  const said = async (domain: object, quota?: { purchased: number; used: number }, waits?: typeof change) => {
+    const znn = settlement.assetIdFromZts(TOKENS.ZNN).toString()
+    return await surroundings({
+      module: async () => ({ codeHash: "01", immutable: true }), domain: async () => ({ domain, received: 5n }),
+      momentum: async () => 1_000n, change: async () => waits,
+      mostPaid: async (asset: { toString(): string }) => asset.toString() === znn ? 7n : 0n,
+    } as unknown as VaultClient, { quota: async () => quota })
+  }
+  const well = { momentum: 1_000, codeHash: "01", immutable: true, mostPaid: { ZNN: "7", QSR: "0" } }
+  assert.deepEqual(await said({}), { ...well, quotaLeft: null, closed: null, unpaid: null, change: null, waitingSince: null })
+  assert.deepEqual(await said({ closed: { reason: "a pause" }, unpaid: 9_000n, waitingSince: 820n }, { purchased: 900, used: 200 }, change),
+    { ...well, quotaLeft: 700, closed: "a pause", unpaid: "9000", change, waitingSince: 820 })
 })
 
 test("a refund names the output and every signed refund", () => {
