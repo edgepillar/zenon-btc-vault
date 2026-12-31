@@ -84,8 +84,11 @@ class RefusalTests(unittest.TestCase):
                 answers(status, error)
             self.assertEqual(raised.exception.code, -5)
         # Nothing of what else an answer holds counts, as of a node that is too busy or wants another password.
-        for status, body in ((401, ""), (503, "Work queue depth exceeded"), (500, '{"error": {"code": "-5"}}')):
-            with self.subTest(status=status), self.assertRaisesRegex(RegtestError, f"^getblock: HTTP {status}$"):
+        for status, body, why in (
+                (401, "", r"The Bitcoin node at port 8332 refuses the login in /.*/\.cookie"),
+                (503, "Work queue depth exceeded", "The Bitcoin node has more calls to answer than it takes at once"),
+                (403, "", "getblock: HTTP 403"), (500, '{"error": {"code": "-5"}}', "getblock: HTTP 500")):
+            with self.subTest(status=status), self.assertRaisesRegex(RegtestError, f"^{why}$"):
                 answers(status, body)
         for body in ("[]", "null", '{"error": null}', '{"error": {"code": true}}'):
             self.assertIsNone(refusal(body))

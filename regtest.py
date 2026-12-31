@@ -98,7 +98,12 @@ class BitcoinRPC:
             if response.status != 200:
                 # Before version 28 Core gives such a status to an answer with an error too.
                 code = refusal(payload)
-                raise RegtestError(f"{method}: HTTP {response.status}") if code is None else RPCError(method, code)
+                if code is not None:
+                    raise RPCError(method, code)
+                raise RegtestError({
+                    401: f"The Bitcoin node at port {self.port} refuses the login in {self.cookie}",
+                    503: "The Bitcoin node has more calls to answer than it takes at once",
+                }.get(response.status, f"{method}: HTTP {response.status}"))
             require(len(payload) <= limit, f"{method}: RPC result exceeded its byte limit")
             result = json.loads(payload, parse_float=Decimal)
         finally:
