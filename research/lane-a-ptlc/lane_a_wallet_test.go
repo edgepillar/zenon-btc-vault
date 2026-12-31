@@ -742,8 +742,6 @@ func TestVaultLaneAWalletPeers(t *testing.T) {
 	low, high := newLaneALock(chain, "low", w), newLaneALock(chain, "high", w)
 	first, second := unheard("lock", low.fields), unheard("lock", high.fields)
 	own.follow(chain)
-	// Each new block for a place that the network has left empty adds some work.
-	w.restart("-patience", "3s")
 	// The network lacks both, so the second lock gets the place of the first one. Until a Momentum holds it there, the
 	// first one could still appear.
 	for _, lock := range []laneALock{high, low} {

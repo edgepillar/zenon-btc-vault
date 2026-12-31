@@ -517,14 +517,18 @@ func (p *account) bid(asked price, at place, now momentum) (fused, difficulty ui
 	if now.Version < dynamic {
 		perFused, perWork = pow.PriceScaleFactor, pow.PriceScaleFactor
 	}
-	// The network has left the stuck block out, so the new one adds twice the work, and an eighth of the lowest price.
-	work := 2*(at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused)) + asked.Base*perWork/pow.PriceScaleFactor/8 + 1
+	// The network may only lack the stuck block, so the first one in its place adds next to nothing. If others outbid that
+	// one too, each new one does twice the work of the last, and as much as an eighth of the lowest price more.
+	worked, work := at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused), uint64(1)
+	if worked > 0 {
+		work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8
+	}
 	// Each kind of plasma counts by the other one's price. The offer has to reach the lowest price and beat the stuck one.
 	worth := func(fused, work uint64) *big.Int {
 		return new(big.Int).Add(product(fused, perWork), product(work, perFused))
 	}
 	lowest := new(big.Int).Div(product(asked.Base, perFused, perWork), product(pow.PriceScaleFactor))
-	stuck := worth(at.stuck.Fused, at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused))
+	stuck := worth(at.stuck.Fused, worked)
 	stuck.Mul(stuck, product(asked.Base)).Div(stuck, product(max(1, at.stuck.BasePlasma)))
 	for _, least := range []*big.Int{lowest, stuck} {
 		if lacks := least.Sub(least, worth(fused, 0)); lacks.Sign() >= 0 {
