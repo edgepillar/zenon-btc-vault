@@ -229,6 +229,14 @@ class PayoutTests(unittest.TestCase):
         self.assertEqual(back(330 + 227, "03", ["04"])["dropped"], ["04"])
         with self.assertRaisesRegex(RegtestError, "The output of 556 sats cannot pay 227 sats"):
             back(329 + 227)
+        # None of what is left is a deposit's, or nothing is left.
+        found.pop()
+        with self.assertRaisesRegex(RegtestError, "The wallet knows no deposit among the outputs that this payment still"):
+            back(330 + 227)
+        found.clear()
+        for known in (False, True):
+            with self.assertRaisesRegex(RegtestError, "The chain holds no output of this payment, or something has spent"):
+                back(330 + 227, spent=3, known=known)
 
     def test_pays_with_no_output_of_a_deposit(self):
         """Core counts them among the wallet's coins, but the wallet alone cannot sign for them."""
@@ -241,8 +249,9 @@ class PayoutTests(unittest.TestCase):
             self.assertEqual((unlock, persistent), (False, True))
             locked.extend(coin["txid"] for coin in held)
 
-        def unspent(_):
-            return [coin for coin in coins if coin["txid"] not in locked]
+        def unspent(least):
+            """A coin that a block has waits for none, and what no block has yet needs the lock as well."""
+            return [coin for coin in coins if coin["txid"] not in locked and least <= coin.get("confirmations", 6)]
 
         paying = wallet(gettxspendingprevout=[{}], listunspent=unspent, lockunspent=lock)
         self.assertEqual(light_wallet._coin(paying, "01")[0], {"txid": "c3", "vout": 2})
@@ -255,7 +264,8 @@ class PayoutTests(unittest.TestCase):
 
         def broadcast(raw):
             self.assertEqual(raw, "raw c4")
-            coins.append({"txid": "c4", "vout": 0, "label": "vault 8", "amount": Decimal("0.01"), "spendable": True})
+            coins.append({"txid": "c4", "vout": 0, "label": "vault 8", "amount": Decimal("0.01"), "spendable": True,
+                          "confirmations": 0})
 
         locked.clear()
         found = light_wallet.pay(

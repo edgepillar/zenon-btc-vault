@@ -7,7 +7,7 @@ import { chainId, NotFoundError, StaleAnswerError } from "zeno-client"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
 import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
-import { parseReleaseConfig, settled, writer, type LightReleaseConfig } from "./light-release.js"
+import { parseReleaseConfig, recorded, settled, writer, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
@@ -225,6 +225,23 @@ test("lets no payout out while a longer chain could still take the authorization
   assert.throws(() => writer("00".repeat(118)), /^Error: Expected a vault's record$/)
 })
 
+test("asks how deep the last writer of a deposit's record lies in the newest finalized batch", async () => {
+  const record = Buffer.alloc(119 + 77)
+  record.writeBigUInt64BE(259n, 111)
+  for (const [held, lies] of [[null, true], [record.toString("hex"), true], [record.toString("hex"), false]] as const) {
+    const asked: unknown[] = []
+    const client = { snapshot: async (...what: unknown[]) => {
+      asked.push(what)
+      return {
+        leaf: async (key: string) => (asked.push(key), held), lies: async (...of: unknown[]) => (asked.push(of), lies),
+        inputs: async () => 0n, quota: async () => undefined,
+      }
+    } }
+    assert.deepEqual(await recorded(client, "0x0e", 360), { record: held, stays: held !== null && lies })
+    assert.deepEqual(asked, [["finalized", "0x0e"], "0x0e", ...(held === null ? [] : [[259n, 360]])])
+  }
+})
+
 // A domain that finalizes each batch at once, on a chain whose newest Momentums a longer one can replace between any two answers. The
 // depositor authorizes the payout, and after a longer chain that call can be gone, or come again behind other inputs. The gateway may
 // still show a batch that is gone, as a client that keeps its root would let it.
@@ -295,9 +312,7 @@ async function chains(seed: number) {
     assert.ok(round < 5_000, `world ${seed}: the payout never goes out`)
     for (let some = below(4); some >= 0; some -= 1) pass()
     try {
-      const batch = await client.snapshot("finalized", key)
-      const record = await batch.leaf(key)
-      if (record === null || !await batch.lies(writer(record), deep)) continue
+      if (!(await recorded(client, key, deep)).stays) continue
     } catch (error) {
       // The batch is gone, or there is none yet.
       if (/^Error: (Batch \d+ changed while the vault was read|Settlement holds no batch)$/.test(String(error))) continue
