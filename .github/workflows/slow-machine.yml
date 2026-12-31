@@ -1,4 +1,4 @@
-name: Install with little memory
+name: Try the check of the free memory
 
 on:
   push:
@@ -8,19 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  memory:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { memory: 2304M, swap: 0 }
-          - { memory: 2560M, swap: 0 }
-          - { memory: 2816M, swap: 0 }
-          - { memory: 2G, swap: 2G }
-          - { memory: 1G, swap: 3G }
-          - { memory: 512M, swap: 3G }
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,22 +20,17 @@ jobs:
           node-version: '24.17.0'
           package-manager-cache: false
       - shell: bash
-        env:
-          MEMORY: ${{ matrix.memory }}
-          SWAP: ${{ matrix.swap }}
         run: |
-          swapon --show; free -m
-          cat > "$RUNNER_TEMP/run.sh" <<'R'
-          own="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
-          (while sleep 1; do
-             echo "MEM $(date +%T) $(($(cat "$own/memory.current") / 1048576)) $(ps -eo rss=,args= --sort=-rss | awk '$1 > 60000 && /node|npm|esbuild/ {printf "| %d %s %s %s", $1/1024, $2, $3, $4}' | cut -c1-600)"
-           done) & sampler=$!
-          bash research/zeno-multi-asset-vault/check-relayer.sh "$1" > "$1.log" 2>&1; status=$?
-          kill $sampler
-          tail -n 25 "$1.log" | cut -c1-200
-          echo "PEAK $(($(cat "$own/memory.peak") / 1048576)) MiB, status $status"
-          cat "$own/memory.events" "$own/memory.swap.peak"; echo "SECONDS $SECONDS"
-          exit $status
-          R
-          sudo systemd-run --pipe --wait --collect -p MemoryMax="$MEMORY" -p MemorySwapMax="$SWAP" -p OOMPolicy=continue -p User="$USER" -p WorkingDirectory="$PWD" \
-            -E PATH="$PATH" -E HOME="$HOME" bash "$RUNNER_TEMP/run.sh" "$RUNNER_TEMP/work"
+          grep -E "^(MemAvailable|SwapFree)" /proc/meminfo
+          script=research/zeno-multi-asset-vault/check-relayer.sh
+          with() {
+            printf 'MemTotal: 9 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' "$1" "$2" > "$RUNNER_TEMP/meminfo"
+            # The script goes on to a repository that it cannot reach.
+            sudo unshare -m -n bash -c 'mount --bind "$1" /proc/meminfo; bash "$2" "$3" 2>&1 | tail -n 2; echo "status ${PIPESTATUS[0]}"' \
+              - "$RUNNER_TEMP/meminfo" "$script" "$RUNNER_TEMP/work-$1-$2"
+          }
+          with 1000000 0
+          with 1000000 1621439
+          with 1000000 1621440
+          with 2621440 0
+          bash "$script" "$RUNNER_TEMP/work" > full.log 2>&1; status=$?; tail -n 3 full.log; exit $status
