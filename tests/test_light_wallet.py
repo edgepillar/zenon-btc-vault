@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
@@ -29,10 +30,19 @@ def key(who, branch, index=0):
 
 def node(**answers):
     """A node that answers each method with a value or a function."""
-    def call(method, *params, wallet=None, timeout=None):
+    def call(method, *params, wallet=None, timeout=None, limit=None):
         answer = answers[method]
         return answer(*params) if callable(answer) else answer
     return SimpleNamespace(call=call)
+
+
+def holding(mempool):
+    """Core's answer about one transaction of the mempool."""
+    def entry(txid):
+        if txid not in mempool:
+            raise RPCError("getmempoolentry", -5)
+        return {"vsize": 150}
+    return entry
 
 
 def wallet(**answers):
@@ -232,7 +242,7 @@ class PayoutTests(unittest.TestCase):
 
         locked.clear()
         found = light_wallet.pay(
-            wallet(getaddressinfo={"ismine": True}, getrawmempool=[], listreceivedbyaddress=[], listunspent=unspent,
+            wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[], listunspent=unspent,
                    lockunspent=lock, send=send, testmempoolaccept=[{"allowed": True}],
                    sendrawtransaction=broadcast),
             {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
@@ -281,7 +291,7 @@ class PayoutTests(unittest.TestCase):
                 return [{"txids": [txid for txid, shown in known.items() if shown["confirmations"] >= least]}]
 
             found = light_wallet.pay(
-                wallet(getaddressinfo={"ismine": True}, getrawmempool=mempool, listunspent=[], send=send,
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(mempool), listunspent=[], send=send,
                        listreceivedbyaddress=received, sendrawtransaction=broadcast,
                        testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
                        gettransaction=lambda txid: {**known[txid], "hex": txid},
@@ -316,6 +326,80 @@ class PayoutTests(unittest.TestCase):
             pays([], "too little")
         with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
             pays([], a={**own, "confirmations": 1})
+
+    def test_says_what_the_wallet_has_if_it_cannot_pay(self):
+        coins = [{"txid": f"c{at}", "vout": 0, "amount": Decimal(amount), "spendable": at != 1, "safe": at != 2}
+                 for at, amount in enumerate(("0.004", "0.5", "0.6", "0.0001"))]
+
+        def pays(code, *before):
+            def send(*_):
+                raise RPCError("send", code)
+
+            waits = {"confirmations": 0, "fee": Decimal("-0.1"), "hex": "a"}
+            light_wallet.pay(
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=coins, send=send,
+                       listreceivedbyaddress=[{"txids": before}], gettransaction=waits,
+                       decoderawtransaction={"vin": [{"txid": "c9", "vout": 1}]}),
+                {"outputs": [{"bc1p": "0.0125"}, {"data": "00"}], "options": {}}, 2.5)
+
+        for code in (-4, -6):
+            with self.assertRaisesRegex(RegtestError, r"^The wallet cannot pay 0\.0125 BTC at 2\.5 sats for a virtual "
+                                        r"byte\. It has 0\.00410000 BTC, without the deposits$"):
+                pays(code)
+        with self.assertRaisesRegex(RegtestError, r"without the deposits and that payment\. The one before, a, still "
+                                    r"counts$"):
+            pays(-4, "a")
+        # Of anything else its number says enough, and its words could hold a key.
+        with self.assertRaisesRegex(RPCError, "send: RPC error -8"):
+            pays(-8)
+
+    def test_a_block_may_take_a_payment_while_the_wallet_looks(self):
+        """Of another wallet's payment this one knows only whether it waits and whether a block has it. Between these
+        two questions a block takes it, and it must not look like one that nobody waits for."""
+        asked = []
+
+        def shown(before, after):
+            def answer(txid):
+                asked.append(txid)
+                if len(asked) == 1:
+                    return before
+                if isinstance(after, Exception):
+                    raise after
+                return after
+            return answer
+
+        with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
+            light_wallet.pay(
+                wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[{"txids": ["a"]}],
+                       getmempoolentry=shown({"vsize": 150}, RPCError("getmempoolentry", -5)),
+                       gettransaction=shown({"confirmations": 0}, {"confirmations": 1})),
+                {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
+        self.assertEqual(asked, ["a", "a"])
+
+    def test_asks_again_where_the_node_does_not_know_whether_a_payment_waits(self):
+        """Only one of its errors says that the mempool does not hold it."""
+        def entry(_):
+            raise RPCError("getmempoolentry", -28)
+
+        knows = node(getmempoolentry=holding(["a"]))
+        self.assertEqual([light_wallet.waits(knows, txid) for txid in "ab"], [True, False])
+        with self.assertRaisesRegex(RPCError, "-28"):
+            light_wallet.waits(node(getmempoolentry=entry), "a")
+
+
+class ProgramTests(unittest.TestCase):
+    def test_says_what_is_missing(self):
+        def says(*arguments):
+            done = subprocess.run([sys.executable, "-B", "-m", "vault_evidence.light_wallet", "--rpc-port", "1",
+                                   "--cookie", "/nowhere/.cookie", "--wallet", "vault", *arguments],
+                                  capture_output=True, text=True, cwd=PAGE.parents[3])
+            self.assertEqual((done.returncode, done.stdout), (1, ""))
+            return done.stderr
+
+        self.assertEqual(says("share", "0"),
+                         "share: The Bitcoin node does not run, or its cookie is not /nowhere/.cookie\n")
+        with self.assertRaisesRegex(RegtestError, "^/nowhere/payment.json: No such file or directory$"):
+            light_wallet.read(Path("/nowhere/payment.json"), "payment")
 
 
 class VersionTests(unittest.TestCase):

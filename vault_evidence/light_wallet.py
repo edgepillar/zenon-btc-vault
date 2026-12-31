@@ -36,7 +36,7 @@ from math import ceil
 from pathlib import Path
 import re
 
-from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require
+from regtest import BitcoinRPC, RegtestError, RPCError, bitcoin_amount, require, unanswered
 from vault_evidence import taproot
 from vault_evidence.light_release import AGE, silence
 from vault_evidence.spv_deposit import DUST
@@ -54,6 +54,8 @@ ANCHOR = "51024e73"
 SETTLED = 6
 # How `join` names a deposit's output in the wallet, and among how many outputs of a payment `back` looks for it.
 LABEL, OUTPUTS = "vault ", 8
+# How long the list of a wallet's coins may be. One coin takes some 700 bytes of it.
+COINS_LIMIT = 64 * 1024 * 1024
 # The first version of Bitcoin Core with which the tests share a key. 28.4 and 29.5 do not know such a key, and 30.6 and
 # 31.4 crash at it.
 LEAST_CORE = 320_100
@@ -61,7 +63,6 @@ LEAST_CORE = 320_100
 REASONS = {
     -13: "The wallet is locked. Unlock it with `walletpassphrase` and try again",
     -18: "The node has not loaded a wallet of this name",
-    -28: "The node is still starting",
 }
 
 
@@ -70,6 +71,17 @@ def able(rpc):
     version = rpc.call("getnetworkinfo")["version"]
     require(version >= LEAST_CORE, f"The node is Bitcoin Core {version // 10_000}.{version // 100 % 100}, and a shared "
             f"key takes {LEAST_CORE // 10_000}.{LEAST_CORE // 100 % 100} or newer")
+
+
+def waits(rpc, txid):
+    """Whether the mempool holds a transaction. The list of all of them takes megabytes where tens of thousands wait."""
+    try:
+        rpc.call("getmempoolentry", txid)
+    except RPCError as error:
+        if error.code != -5:
+            raise
+        return False
+    return True
 
 
 class Wallet:
@@ -87,9 +99,13 @@ class Wallet:
                     return (*found.groups(), key.get("xprv"))
         raise RegtestError("The wallet has no Taproot account of its own")
 
+    def coins(self, least):
+        """What the wallet can spend with so many confirmations."""
+        return self.call("listunspent", least, limit=COINS_LIMIT)
+
     def keep(self):
         """Locks the outputs of deposits for good, so that the wallet pays for nothing with them."""
-        for coin in self.call("listunspent", 0):
+        for coin in self.coins(0):
             if coin.get("label", "").startswith(LABEL):
                 try:
                     self.call("lockunspent", False, [{"txid": coin["txid"], "vout": coin["vout"]}], True)
@@ -142,25 +158,31 @@ def join(wallet, index, keys, refund, csv_delay):
     return {"address": address, "cooperativeKey": cooperative.hex(), "refundKey": back.hex()}
 
 
+def _still(before):
+    return f". The one before, {before}, still counts" if before else ""
+
+
 def pay(wallet, payment, feerate):
     """Pays for a deposit that the wallet has joined, or replaces the payment that waits."""
     address, = payment["outputs"][0]
     require(wallet.call("getaddressinfo", address)["ismine"], "The wallet has not joined this deposit")
-    mempool, versions = wallet.rpc.call("getrawmempool"), []
     # One that has lost its coins to a transaction in a block has less than no confirmations, and is no longer listed
     # once that block is deep enough. Before, it counts again if another block replaces that one.
     received = wallet.call("listreceivedbyaddress", 1 - SETTLED, False, False, address)
-    made = {txid: wallet.call("gettransaction", txid) for each in received for txid in each["txids"]}
-    for txid, known in made.items():
+    # The mempool comes first. If a block takes the payment between the two calls, the second one tells of it.
+    made = {txid: (waits(wallet.rpc, txid), wallet.call("gettransaction", txid))
+            for each in received for txid in each["txids"]}
+    for txid, (_, known) in made.items():
         require(known["confirmations"] <= 0, f"A block already has the payment {txid}")
-    for txid, known in made.items():
+    versions = []
+    for txid, (waiting, known) in made.items():
         if "fee" not in known:
-            require(txid not in mempool, f"Another wallet has made the payment {txid}, which waits for a block")
+            require(not waiting, f"Another wallet has made the payment {txid}, which waits for a block")
             continue
         lost = -known["confirmations"]
         require(lost == 0, f"The payment {txid} has lost its coins to something else, which has {lost} blocks. Before "
                 f"it has {SETTLED} the payment could still count, so pay again then")
-        versions.append((txid in mempool, -known["fee"], txid, known["hex"]))
+        versions.append((waiting, -known["fee"], txid, known["hex"]))
     options, before = {**payment["options"], "add_to_wallet": False}, None
     if versions:
         # Of several that have replaced each other the mempool holds the last one, which pays most. It drops that too
@@ -171,12 +193,22 @@ def pay(wallet, payment, feerate):
         options["inputs"] = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in coins]
         options["add_inputs"] = True
     wallet.keep()
-    sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
+    try:
+        sent = wallet.call("send", payment["outputs"], None, "unset", feerate, options)
+    except RPCError as error:
+        if error.code not in (-4, -6):
+            raise
+        # Mostly it has too little, but Core's number says no more than that it cannot.
+        left = sum(coin["amount"] for coin in wallet.coins(0) if coin["spendable"] and coin["safe"])
+        raise RegtestError(f"The wallet cannot pay {payment['outputs'][0][address]} BTC at {feerate:g} sats for a "
+                           f"virtual byte. It has {left:.8f} BTC, without the deposits"
+                           f"{' and that payment' if before else ''}"
+                           f"{_still(before)}") from None
     require(sent["complete"], "The wallet cannot sign the payment")
     # Core's own command would keep the payment and name it even if no node takes it, as one that adds too little fee.
     checked, = wallet.rpc.call("testmempoolaccept", [sent["hex"]])
     require(checked["allowed"], f"The node refuses the payment: {checked.get('reject-details')}"
-            f"{f'. The one before, {before}, still counts' if before else ''}")
+            f"{_still(before)}")
     wallet.rpc.call("sendrawtransaction", sent["hex"])
     # The wallet may pay for something else before anybody calls this again.
     wallet.keep()
@@ -235,7 +267,7 @@ def _coin(wallet, payout_txid):
                 if coin is not None and wallet.call("getaddressinfo", coin["scriptPubKey"]["address"])["ismine"]:
                     return {"txid": spent["txid"], "vout": spent["vout"]}, coin["value"]
     wallet.keep()
-    coins = [coin for coin in wallet.call("listunspent", 1) if coin["spendable"]]
+    coins = [coin for coin in wallet.coins(1) if coin["spendable"]]
     require(coins, "The wallet has no confirmed coin that could pay the fee")
     coin = max(coins, key=lambda coin: coin["amount"])
     return {"txid": coin["txid"], "vout": coin["vout"]}, coin["amount"]
@@ -263,10 +295,10 @@ def send(wallet, payout, psbt, feerate):
     answer = rpc.call("submitpackage", [final["hex"], paying])
     if answer["package_msg"] != "success":
         reasons = {result["error"] for result in answer["tx-results"].values() if "error" in result}
-        waits = shown["txid"] in rpc.call("getrawmempool")
-        raise RegtestError(f"The node refuses {'this fee' if waits else 'the payout'}: "
+        waiting = waits(rpc, shown["txid"])
+        raise RegtestError(f"The node refuses {'this fee' if waiting else 'the payout'}: "
                            f"{', '.join(sorted(reasons)) or answer['package_msg']}"
-                           f"{'. The payout waits for a block with the fee of before' if waits else ''}")
+                           f"{'. The payout waits for a block with the fee of before' if waiting else ''}")
     return {"txid": shown["txid"], "feeTxid": rpc.call("decoderawtransaction", paying)["txid"], "fee": fee}
 
 
@@ -317,6 +349,8 @@ def read(path, name):
     """What light-deposit.ts or light-release.ts has printed. The file is empty if the program printed no such line."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise RegtestError(f"{path}: {error.strerror}") from error
     except ValueError as error:
         raise RegtestError(f"{path} does not hold the {name} that the program prints") from error
 
@@ -361,9 +395,9 @@ def main():
             "back": lambda: back(wallet, args.txid, args.csv_delay, args.feerate),
         }[args.command]()
     except RPCError as error:
-        parser.exit(1, f"{args.command}: {REASONS.get(error.code, error)}\n")
+        parser.exit(1, f"{args.command}: {REASONS.get(error.code) or unanswered(error)}\n")
     except (RegtestError, OSError) as error:
-        parser.exit(1, f"{args.command}: {error}\n")
+        parser.exit(1, f"{args.command}: {unanswered(error)}\n")
     print(json.dumps(answer))
 
 

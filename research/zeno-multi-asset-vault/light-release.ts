@@ -14,7 +14,7 @@
 //   tsx light-release.ts release.json
 import { Address, settlement } from "znn-typescript-sdk"
 import { checkModule, recordKey, TOKENS } from "./light-owner.js"
-import { python } from "./light-relayer-service.js"
+import { python, SEARCH_TIMEOUT_MS } from "./light-relayer-service.js"
 import { readRules } from "./light-rules.js"
 import {
   checkNode, checkPlace, ConfigError, isInteger, isText, retried, VaultClient, type NodeConfig, type PlaceConfig,
@@ -117,7 +117,7 @@ async function main(configPath: string): Promise<void> {
     ], JSON.stringify({
       record, terms, txid, blocks: config.blocks, from: config.from ?? 0, rules: { depth: funding.depth, csvDelay },
       ...(config.age === undefined ? {} : { age: config.age }),
-    })),
+    }), SEARCH_TIMEOUT_MS),
     // It calls nothing.
     pays: () => false,
     submit: async () => undefined,

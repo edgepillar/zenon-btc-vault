@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayClient, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { Hash, settlement, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
+import { Hash, settlement, SETTLEMENT_ADDRESS, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
 import {
   awaited, ConfigError, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type CallRecord, type Chain,
   type ClientOptions,
@@ -312,6 +312,52 @@ test("tells a call that worked from one that the vault reverted, and from anothe
   // The record comes first, since the call has spent its gas.
   assert.deepEqual(await record("REVERTED"), ["RevertedCall: refund ended with REVERTED, abort code 7", ["REVERTED"]])
   assert.deepEqual(await record("SUCCESS", "cd"), [`Error: The receipt of ${"0a".repeat(32)} is another contract's`, []])
+})
+
+test("a call counts as received once its receive lies six Momentums deep", async () => {
+  const [call, receive] = ["0a", "0b"].map((byte) => Hash.parse(byte.repeat(32)))
+  const newest = async (numConfirmations?: number, toAddress: object = SETTLEMENT_ADDRESS) => await clientOf({
+    signer: { key: { address: "z1me" }, publisher: { finish: async () => {} } }, zenon: { ledger: {
+      getAccountBlocksByPage: async () => ({
+        list: [{ toAddress: "z1other" }, { toAddress, hash: call, pairedAccountBlock: { hash: receive } }],
+      }),
+      getAccountBlockByHash: async (hash: Hash) => {
+        assert.equal(hash.toString(), receive.toString())
+        return numConfirmations === undefined ? null : { confirmationDetail: { numConfirmations } }
+      },
+    } },
+  }).newest()
+  assert.equal(await newest(9, { toString: () => "z1other" }), undefined)
+  for (const [confirmations, received] of [[undefined, false], [1, false], [5, false], [6, true], [600, true]] as const) {
+    assert.deepEqual(await newest(confirmations), { hash: call.toString(), received })
+  }
+})
+
+test("waits for Settlement's receive on whichever chain leads, and not for a send that this one has lost", async (t) => {
+  const [send, first, second] = ["0a", "0b", "0c"].map((byte) => Hash.parse(byte.repeat(32)))
+  let now = 0
+  t.mock.method(Date, "now", () => now)
+  t.mock.method(globalThis, "setTimeout", (go: () => void, ms: number) => { now += ms; queueMicrotask(go) })
+  // What the node knows at each second: the block that received the send, and whether a Momentum has that.
+  const took = async (seen: (seconds: number) => { receive?: Hash; confirmed?: boolean } | undefined, data = "0000000000000001") => {
+    now = 0
+    const client = clientOf({ zenon: { ledger: { getAccountBlockByHash: async (hash: Hash) => {
+      const found = seen(now / 1_000)
+      if (found === undefined) return null
+      if (hash.toString() === send.toString()) return { pairedAccountBlock: found.receive ? { hash: found.receive } : null }
+      const holds = found.confirmed && hash.toString() === found.receive?.toString()
+      return holds ? { confirmationDetail: {}, data: Buffer.from(data, "hex") } : null
+    } } } }) as unknown as { accepted(hash: Hash): Promise<Hash> }
+    return await client.accepted(send).then(String, String)
+  }
+  assert.equal(await took((at) => at < 6 ? {} : { receive: first, confirmed: at > 9 }), send.toString())
+  assert.equal(await took(() => ({ receive: first, confirmed: true }), "00"), `Error: Settlement rejected ${send}`)
+  // The first receive never gets a Momentum, and the send is away for a while.
+  const again = (at: number) => at < 9 ? { receive: first } : at < 60 ? undefined : { receive: second, confirmed: true }
+  assert.equal(await took(again), send.toString())
+  assert.equal(await took((at) => at < 9 ? {} : undefined),
+    `Error: Timed out waiting for Settlement to receive ${send}: The chain no longer holds it`)
+  assert.ok(now >= 60_000 && now < 90_000, `${now}`)
 })
 
 test("an account or an asset that the node does not know has nothing, and a domain has to be there", async () => {

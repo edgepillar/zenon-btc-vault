@@ -25,8 +25,7 @@ await follow({
   pays: ({ step }) => step === "register",
   lacks: () => own.lacking(async () => inputs),
   submit: async (step) => {
-    const { status, abortCode, gasUsed, input } = await ask("submit", { step })
-    own.made({ sendHash: String(input), globalInputIndex: input - 1 })
+    const { status, abortCode, gasUsed } = await ask("submit", { step })
     if (status !== "SUCCESS") throw new RevertedCall(step.method, status, abortCode, gasUsed)
   },
   wait: (ms, at) => ask("wait", { ms, at: at === undefined ? null : Number(at) }),

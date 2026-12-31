@@ -324,30 +324,104 @@ test("only waits for a pending block of another kind", async () => {
   assert.deepEqual(network.taken.map((block) => block.fusedPlasma), [BASE, 125_000])
 })
 
+// A network whose node lets go of every block at the Momentum `at`, as it does with those that name a Momentum which a longer
+// chain has replaced. It takes none before that.
+function forgetful(plasma: number, at: bigint) {
+  const network = new Network(plasma, () => 1_000, (_, now) => now > at)
+  const [next, pass] = [network.next, network.pass.bind(network)]
+  network.next = async () => ({ ...await next(), momentumAcknowledged: new HashHeight(EMPTY_HASH, Number(network.now)) })
+  network.pass = () => {
+    pass()
+    if (network.now === at) network.pool.clear()
+  }
+  return network
+}
+
+test("signs a block again that the node has let go of, with a newer Momentum", async () => {
+  // The account's plasma does not do for both versions.
+  const network = forgetful(130_000, 101n)
+  const hash = await publisher(network).publish(call("answer"))
+  assert.deepEqual(network.published, [125_000, 130_000])
+  assert.deepEqual(network.taken.map((block) => [block.hash.toString(), block.momentumAcknowledged.height]), [[hash.toString(), 101]])
+})
+
+test("signs no dropped block again on another one than before", async () => {
+  // The version of an earlier run, which another node had kept, takes the place of the block below.
+  const network = forgetful(1_000_000, 101n)
+  const [below, earlier] = await Promise.all(["another's", "deposit"].map(async (data) => {
+    const block = new AccountBlockTemplate({ ...call(data), ...await network.next(), fusedPlasma: BASE })
+    block.hash = computeAccountBlockHash({ ...block, nonce: "00".repeat(8) })
+    return block
+  }))
+  const { pass } = network
+  network.pass = () => {
+    pass()
+    if (network.now === 101n) network.taken.splice(0, 1, earlier)
+  }
+  network.taken.push(below)
+  await assert.rejects(publisher(network).publish(call("deposit")), /^Error: The node no longer has the account's block 2\. /)
+  assert.deepEqual([network.published, network.taken.map(({ data }) => data.toString())], [[125_000], ["deposit"]])
+})
+
+test("says so if the node has let go of a block with proof of work", async () => {
+  const network = forgetful(0, 101n)
+  await assert.rejects(publisher(network).publish(call("answer")), /^Error: The node no longer has the account's block 1\. /)
+  assert.deepEqual([network.proofs, network.taken.length], [1, 0])
+})
+
+test("signs nothing again that an earlier run has left and the node has let go of", async () => {
+  const network = forgetful(1_000_000, 101n)
+  const left = new AccountBlockTemplate({ ...call("deposit"), ...await network.next(), fusedPlasma: BASE })
+  left.hash = computeAccountBlockHash({ ...left, nonce: "00".repeat(8) })
+  network.pool.set(1, left)
+  await publisher(network).finish()
+  assert.deepEqual([network.published, network.taken.length, network.now], [[], 0, 101n])
+})
+
 // A node and a network that go wrong at random, always in the same way for a seed. Every answer can be lost, also that to a
 // block which the node has taken. The price moves, a Momentum may take an older version of a block, and another program of the
-// account makes one or outbids this one's. The program is killed and started again. `WORLDS=<n>` plays more of them.
+// account makes one or outbids this one's. A longer chain replaces the last Momentums, and then no node keeps or takes a block
+// that names one of those. The program is killed and started again. `WORLDS=<n>` plays more of them.
 class Killed extends Error {}
 
 async function world(seed: number) {
-  const { chance } = draws(seed)
+  const { chance, below } = draws(seed)
   // In whole units, as the node counts it.
   const plasma = chance(0.2) ? 110_000 : BASE * (chance(0.3) ? 3 : 10)
   const [lost, busy, kills, strange] = [chance(0.5) ? 0.2 : 0, chance(0.5) ? 0.6 : 0.1, chance(0.5) ? 0.03 : 0, chance(0.3) ? 0.02 : 0]
+  const forks = chance(0.4) ? 0.05 : 0
   let price = 1_000
   const network = new Network(plasma, () => price)
   const older = new Map<number, AccountBlockTemplate>()
+  const momentums = new Map<number, string>()
+  let [made, voids] = [0, 0]
+  const momentum = (height: number) => momentums.set(height, (made += 1).toString(16).padStart(64, "0"))
+  momentum(Number(network.now))
+  const newest = () => new HashHeight(Hash.parse(momentums.get(Number(network.now)) ?? ""), Number(network.now))
+  const stands = ({ momentumAcknowledged: { hash, height } }: AccountBlockTemplate) => momentums.get(Number(height)) === hash.toString()
+  const fork = () => {
+    for (let height = Number(network.now), left = 1 + below(3); left > 0 && momentums.has(height); height -= 1, left -= 1) momentum(height)
+    for (const [height, block] of older) if (!stands(block)) older.delete(height)
+    // The blocks above stand on this one.
+    for (const [height, block] of network.pool) {
+      if (stands(block)) continue
+      voids += 1
+      for (const each of [...network.pool.keys()]) if (each >= height) network.pool.delete(each)
+    }
+  }
   const pass = () => {
+    if (chance(forks)) fork()
     network.now += 1n
+    momentum(Number(network.now))
     price = Math.min(4_000, Math.max(1_000, price * (chance(0.5) ? 1.1 : 0.9)))
     if (chance(strange)) other()
-    const [height, newest] = [...network.pool][0] ?? []
-    if (height === undefined || newest === undefined || chance(busy)) return
+    const [height, last] = [...network.pool][0] ?? []
+    if (height === undefined || last === undefined || chance(busy)) return
     const before = older.get(height)
-    const stands = before?.previousHash.toString() === newest.previousHash.toString()
-    const block = before !== undefined && stands && chance(0.3) ? before : newest
+    const fits = before?.previousHash.toString() === last.previousHash.toString()
+    const block = before !== undefined && fits && chance(0.3) ? before : last
     if (block.difficulty === 0 && block.fusedPlasma < BASE * price / 1_000) return
-    if (block !== newest) network.pool.delete(height + 1)
+    if (block !== last) network.pool.delete(height + 1)
     network.pool.delete(height)
     network.taken.push(block)
   }
@@ -358,7 +432,7 @@ async function world(seed: number) {
     const height = (last?.height ?? 0) + 1
     const block = new AccountBlockTemplate({
       ...call(`another's ${others += 1}`), height, previousHash: last?.hash ?? EMPTY_HASH,
-      momentumAcknowledged: new HashHeight(EMPTY_HASH, 100), fusedPlasma: (mine?.fusedPlasma ?? BASE) + 1,
+      momentumAcknowledged: newest(), fusedPlasma: (mine?.fusedPlasma ?? BASE) + 1,
     })
     block.hash = computeAccountBlockHash({ ...block, nonce: "00".repeat(8) })
     // What stood on the block before is gone with it.
@@ -378,14 +452,17 @@ async function world(seed: number) {
     return answer
   }
   const node: AccountNode = {
-    quote: flaky(network.quote), most: flaky(network.most), next: flaky(network.next), momentum: flaky(network.momentum),
+    quote: flaky(network.quote), most: flaky(network.most), momentum: flaky(network.momentum),
     pending: flaky(network.pending), confirmed: flaky(network.confirmed), made: flaky(network.made), prove: flaky(network.prove),
+    next: flaky(async () => ({ ...await network.next(), momentumAcknowledged: newest() })),
     // A block can also stand on one of another program that no Momentum has yet.
     publish: flaky(async (block) => {
       const { height, fusedPlasma, previousHash } = block
       const at = (place: number) => [...network.taken, ...network.pool.values()].find((each) => each.height === place)
       const before = network.pool.get(height)
-      if (network.taken.length >= height || before !== undefined && fusedPlasma <= before.fusedPlasma ||
+      const left = (await network.quote()).available + (before?.fusedPlasma ?? 0)
+      if (block.difficulty === 0 && fusedPlasma > left || !stands(block) || network.taken.length >= height ||
+        before !== undefined && fusedPlasma <= before.fusedPlasma ||
         previousHash.toString() !== (at(height - 1)?.hash ?? EMPTY_HASH).toString()) throw new Error("The node refuses the block")
       network.pool.set(height, block)
       if (before !== undefined) older.set(height, before)
@@ -412,6 +489,16 @@ async function world(seed: number) {
   const payloads = () => network.taken.map(({ data }) => data.toString()).filter((text) => !text.startsWith("another's"))
   const seen = { killed: 0, failed: 0 }
   let publisher = start()
+  // Only a block that the node has not got, or that another program was faster with, ends a call.
+  const ends = (error: unknown) => {
+    if (error instanceof assert.AssertionError) throw error
+    seen[error instanceof Killed ? "killed" : "failed"] += 1
+    const why = error instanceof Killed ? "Killed" : String(error)
+    const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
+      "The node no longer has the account's block \\d+\\. .*)$")
+    const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
+    assert.ok(usual || strange > 0 && beside.test(why), `world ${seed}: ${why}`)
+  }
   const wanted = Array.from({ length: 8 }, (_, at) => `call ${at}`)
   for (const payload of wanted) {
     for (;;) {
@@ -421,34 +508,29 @@ async function world(seed: number) {
         assert.equal(block?.data.toString(), payload, `world ${seed}: the hash of ${payload} is another block's`)
         break
       } catch (error) {
-        if (error instanceof assert.AssertionError) throw error
-        seen[error instanceof Killed ? "killed" : "failed"] += 1
-        // Only a block that the node has not got, or that another program was faster with, ends a call.
-        const why = error instanceof Killed ? "Killed" : String(error)
-        const beside = /^Error: (The node refuses the block|Another program of the same account has made its block \d+)$/
-        const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
-        assert.ok(usual || strange > 0 && beside.test(why), `world ${seed}: ${why}`)
-        // Started again it goes on with the next call if the node has this one, and that has to wait for it. Beside another
-        // program it waits as `OwnCalls` does, until a Momentum has the account's newest block, and looks what became of the call.
-        dead = false
-        publisher = start()
-        if (strange === 0 && [...network.pool.values()].some(({ data }) => data.toString() === payload)) break
-        while (network.pool.size > 0) pass()
+        ends(error)
+        // Started again it waits, as `OwnCalls` does, until no block of the account is left, and looks what became of the call.
+        do {
+          dead = false
+          publisher = start()
+          await publisher.finish().catch(ends)
+        } while (network.pool.size > 0)
         if (payloads().includes(payload)) break
       }
     }
   }
   while (network.pool.size > 0) pass()
   assert.deepEqual(payloads(), wanted, `world ${seed}`)
-  return seen
+  return { ...seen, voids }
 }
 
 test("in random networks each call lands once, in its order", async () => {
-  const seen = { killed: 0, failed: 0 }
+  const seen = { killed: 0, failed: 0, voids: 0 }
   for (const seed of seeds(200)) {
-    const { killed, failed } = await world(seed)
+    const { killed, failed, voids } = await world(seed)
     seen.killed += killed
     seen.failed += failed
+    seen.voids += voids
   }
-  assert.ok(seen.killed > 20 && seen.failed > 5, JSON.stringify(seen))
+  assert.ok(seen.killed > 20 && seen.failed > 5 && seen.voids > 20, JSON.stringify(seen))
 })

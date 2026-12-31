@@ -53,6 +53,21 @@ def refusal(payload):
     return code if type(code) is int else None
 
 
+def unanswered(error):
+    """Why a call to a node has failed, for whoever runs the node. It takes its cookie away when it stops."""
+    if isinstance(error, FileNotFoundError):
+        return f"The Bitcoin node does not run, or its cookie is not {error.filename}"
+    if isinstance(error, PermissionError):
+        return f"This user may not read the Bitcoin node's cookie {error.filename}"
+    if isinstance(error, RPCError) and error.code == -28:
+        return "The Bitcoin node is still starting"
+    if isinstance(error, RegtestError):
+        return str(error)
+    if isinstance(error, OSError):
+        return f"The Bitcoin node did not answer: {error}"
+    return f"The Bitcoin node gave another answer than expected: {error!r}"
+
+
 def bitcoin_amount(satoshis):
     return format(Decimal(satoshis) / COIN, ".8f")
 

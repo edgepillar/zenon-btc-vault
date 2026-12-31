@@ -24,6 +24,10 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 export const SILENT_MS = 60_000
 // Among how many of the account's last blocks its newest call is looked for.
 const RECENT_BLOCKS = 50
+// Of how many Momentums the last has to follow Settlement's receive of a call
+// before that counts as one that stays. A longer chain can replace the newest
+// Momentums. Settlement may then receive the call again behind other inputs.
+const STAYS = 6
 // How old a node's newest Momentum may be. The network makes one every ten seconds.
 const OLD_MS = 10 * 60 * 1000
 // How often a read is tried while the gateway and the node are a batch
@@ -598,8 +602,8 @@ export class VaultClient {
   }
 
   // The account's newest call to Settlement, if one of its last blocks is one,
-  // and whether Settlement has received it. A block that no Momentum holds yet
-  // lands first.
+  // and whether Settlement has received it for good. A block that no Momentum
+  // holds yet lands first.
   async newest(): Promise<{ hash: string; received: boolean } | undefined> {
     const { key, publisher } = this.caller
     const { ledger } = this.zenon
@@ -609,7 +613,7 @@ export class VaultClient {
     const call = list.find(({ toAddress }) => toAddress.toString() === SETTLEMENT_ADDRESS.toString())
     if (call === undefined) return undefined
     const receive = call.pairedAccountBlock && await ledger.getAccountBlockByHash(call.pairedAccountBlock.hash)
-    return { hash: call.hash.toString(), received: Boolean(receive?.confirmationDetail) }
+    return { hash: call.hash.toString(), received: (receive?.confirmationDetail?.numConfirmations ?? 0) >= STAYS }
   }
 
   // What the account holds of a token. What somebody has sent it counts once
@@ -752,14 +756,16 @@ export class VaultClient {
     return hash
   }
 
-  // Whether Settlement has accepted a send, once it has received it.
+  // Whether Settlement has accepted a send that a Momentum holds, once it has
+  // received it. A longer chain can take the Momentum of either away. Then the
+  // send may have gone for good, and Settlement receives it with another block.
   private async took(hash: Hash): Promise<boolean> {
     const { ledger } = this.zenon
-    const receive = await awaited(`the receive of ${hash}`, async () =>
-      (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined, { silentMs: SILENT_MS })
-    const confirmed = await awaited(`the confirmation of ${receive.hash}`, async () => {
-      const block = await ledger.getAccountBlockByHash(receive.hash)
-      return block?.confirmationDetail ? block : undefined
+    const confirmed = await awaited(`Settlement to receive ${hash}`, async () => {
+      const send = await ledger.getAccountBlockByHash(hash)
+      if (!send) throw new Error("The chain no longer holds it")
+      const receive = send.pairedAccountBlock && await ledger.getAccountBlockByHash(send.pairedAccountBlock.hash)
+      return receive?.confirmationDetail ? receive : undefined
     }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const answer = Buffer.from(confirmed.data)

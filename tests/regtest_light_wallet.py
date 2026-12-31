@@ -60,14 +60,18 @@ class Deposit:
             "refundKey": found[0]["refundKey"], "cooperativeKey": found[0]["cooperativeKey"]}
         asked = payment(rpc, agreed(self.terms, self.csv_delay))
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
+        payment_file = files / f"payment-{index}.json"
+        payment_file.write_text(json.dumps(asked))
         if payer is not None:
+            others[-1].call("pay", payment_file, "--feerate", 5, fails="It has 0.00000000 BTC, without the deposits\n")
             self.txid = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=payer)["txid"]
             return
         # As the program prints it. The first fee is too low.
-        payment_file = files / f"payment-{index}.json"
-        payment_file.write_text(json.dumps(asked))
         first = depositor.call("pay", payment_file, "--feerate", 2)
         depositor.call("pay", payment_file, "--feerate", 2.05, fails=f"The one before, {first['txid']}, still counts")
+        # At this rate it could not even with all of its coins.
+        depositor.call("pay", payment_file, "--feerate", 90_000,
+                       fails=f"without the deposits and that payment. The one before, {first['txid']}, still counts")
         second = depositor.call("pay", payment_file, "--feerate", 9)
         require((first["replaced"], second["replaced"]) == (None, first["txid"]), "Expected one to replace the other")
         waiting = rpc.call("getrawmempool")

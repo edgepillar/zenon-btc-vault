@@ -15,6 +15,10 @@
 // Momentum, so that a new version never drops a later block. Plasma is not
 // spent: a Momentum later it is back.
 //
+// A block names the newest Momentum. If a longer chain replaces that one, no
+// Momentum can take the block any more, and the node lets go of it. Then it is
+// signed again with a Momentum of the longer chain.
+//
 // A connection that breaks says nothing about a block that is on its way. So
 // the node is asked whether it has the block once it is back, and the block
 // is made anew only if it has not.
@@ -74,6 +78,8 @@ export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Pr
 
 const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
 const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
+const dropped = (height: number) => new Error(`The node no longer has the account's block ${height}. A longer chain may have ` +
+  "replaced the Momentum that it names")
 
 export class AccountPublisher {
   private readonly node: AccountNode
@@ -137,7 +143,8 @@ export class AccountPublisher {
   }
 
   // Waits until a Momentum holds the block or, if `again`, another version of
-  // it that pays more. With `any` it takes whatever block has its place.
+  // it, which pays more or names a newer Momentum. With `any` it takes whatever
+  // block has its place, or none if the node has let go of it.
   private async land(block: AccountBlockTemplate, again: boolean, any = false): Promise<Hash> {
     const versions = [block]
     let since: bigint | undefined
@@ -150,21 +157,30 @@ export class AccountPublisher {
         if (any) return made
         throw taken(block.height)
       }
+      const gone = made === undefined
+      if (gone && any) return block.hash
+      if (!again && gone) throw dropped(block.height)
       if (!again) return undefined
-      const { fusedPlasma: pays } = versions[versions.length - 1]
+      const last = versions[versions.length - 1]
+      const { fusedPlasma: pays } = last
       const { available, asked } = await this.node.quote(block)
       const now = await this.node.momentum()
       since ??= now
-      if (asked <= pays && now < since + MISSED) return undefined
-      // The new version takes the plasma of the last one too.
-      const more = offer(Math.max(asked, pays), available + pays)
-      if (more <= pays || more < asked) return undefined
-      const next = this.sign(block, block, more)
+      if (!gone && asked <= pays && now < since + MISSED) return undefined
+      // The new version takes the plasma of the last one too, which is free
+      // again if the node has let go of that.
+      const more = offer(Math.max(asked, pays), gone ? available : available + pays)
+      if (more < asked || !gone && more <= pays) return undefined
+      // If the block before has changed as well, that may be this call in a
+      // version that another node had kept. So the caller has to look again.
+      const place = gone ? await this.node.next() : last
+      if (place.height !== last.height || place.previousHash.toString() !== last.previousHash.toString()) throw dropped(block.height)
+      const next = this.sign(block, place, more)
       try {
         await this.hand(next, versions)
       } catch (error) {
         // A Momentum may have taken the last version meanwhile.
-        if (await this.node.confirmed(versions[versions.length - 1].hash)) return undefined
+        if (await this.node.confirmed(last.hash)) return undefined
         throw error
       }
       versions.push(next)

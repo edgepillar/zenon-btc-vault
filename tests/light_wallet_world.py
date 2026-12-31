@@ -34,16 +34,16 @@ from vault_evidence.spv_deposit import payment
 COINS = 6
 # After how many blocks the depositor can take the bitcoin back.
 DELAY = 20
-# Why a step may leave everything as it is. The numbers are Core's, for a wallet that lacks coins or a fee that it finds
-# too high or too low.
+# Why a step may leave everything as it is. The numbers are Core's, for a fee that it finds too high or too low.
 KNOWN = {
-    "pay": ("The node refuses the payment", "A block already has the payment", "has lost its coins to something else"),
+    "pay": ("The node refuses the payment", "A block already has the payment", "has lost its coins to something else",
+            "The wallet cannot pay"),
     "send": ("The node refuses this fee", "The node refuses the payout", "The wallet has no confirmed coin",
              "The coin of"),
     "back": ("The node refuses the refund", "The chain holds no output of this payment",
              "The wallet knows no deposit among the outputs that this payment still has"),
 }
-LACKS = (-4, -6, -8, -26)
+LACKS = (-8, -26)
 RATES = (1, 2, 3, 5, 8, 13, 21, 34, 55, 90)
 # What a node takes that asks for 20 sats for a virtual byte, and keeps nothing when it stops.
 DEAR = ("-persistmempool=0", "-minrelaytxfee=0.0002", "-incrementalrelayfee=0.0002")

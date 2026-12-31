@@ -7,7 +7,7 @@ import threading
 import unittest
 from unittest import mock
 
-from regtest import RPC_LIMIT, BitcoinRPC, RegtestError, RPCError, refusal
+from regtest import RPC_LIMIT, BitcoinRPC, RegtestError, RPCError, refusal, unanswered
 
 
 class LimitTests(unittest.TestCase):
@@ -44,6 +44,27 @@ class LimitTests(unittest.TestCase):
             self.rpc.call("getblock", "00", 0)
         self.assertEqual(len(self.rpc.call("getblock", "00", 0, limit=4 * 1024 * 1024)), 3 * 1024 * 1024)
         self.assertGreater(3 * 1024 * 1024, RPC_LIMIT)
+
+
+class UnansweredTests(unittest.TestCase):
+    def test_says_why_a_node_gave_no_answer(self):
+        def why(cookie):
+            try:
+                return BitcoinRPC(1, cookie).call("getblockcount")
+            except (OSError, RegtestError) as error:
+                return unanswered(error)
+
+        with tempfile.TemporaryDirectory() as directory:
+            cookie = Path(directory) / ".cookie"
+            self.assertEqual(why(cookie), f"The Bitcoin node does not run, or its cookie is not {cookie}")
+            cookie.write_text("__cookie__:secret")
+            # Nothing listens at this port.
+            self.assertRegex(why(cookie), r"^The Bitcoin node did not answer: .*Connection refused$")
+            denied = PermissionError(13, "Permission denied", str(cookie))
+            with mock.patch.object(Path, "read_bytes", side_effect=denied):
+                self.assertEqual(why(cookie), f"This user may not read the Bitcoin node's cookie {cookie}")
+        self.assertEqual([unanswered(error) for error in (RPCError("getblockcount", -28), RPCError("getblock", -5))],
+                         ["The Bitcoin node is still starting", "getblock: RPC error -5"])
 
 
 class RefusalTests(unittest.TestCase):
