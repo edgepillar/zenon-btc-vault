@@ -233,12 +233,14 @@ def second(relayer, hook, got):
 
 
 def main():
+    # As on a machine whose administrator lets nobody read what somebody else has made.
+    os.umask(0o077)
     prepare()
     member, = shown("Your nodes", "sh")
     assert "bitcoin" in run(member + 'id --name --groups "$USER"').split()
     # Nobody has built the module here, so the second block has nothing to copy.
     install, remove, _, owner_key, _ = shown("Installing the programs", "sh")
-    assert install.startswith(CLONE)
+    assert install.count(CLONE) == 1
     install = install.replace(CLONE, f"sudo cp -R '{ROOT}' /opt/zenon-btc-vault\n")
     run(install)
     owned = address_of(run(owner_key))
