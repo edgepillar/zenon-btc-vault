@@ -160,10 +160,7 @@ async function main(configPath: string): Promise<void> {
       await guarded(await io.decide(state) as Step, asked, BigInt(deposit.amount), deposit.asset, config.knownChange),
     pays: ({ step }) => step === "register",
     submit: async (step) => {
-      const told = (record: CallRecord) => {
-        io.own.made(record)
-        console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
-      }
+      const told = (record: CallRecord) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record))
       const evidence = Buffer.from(step.evidence ?? "", "hex")
       const sats = BigInt(deposit.sats)
       const [recipient, outputKey, refundKey] = [deposit.recipient, step.outputKey, deposit.refundKey]

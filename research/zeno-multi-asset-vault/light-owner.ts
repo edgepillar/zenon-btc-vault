@@ -9,7 +9,7 @@ import { QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
 import { LIGHT_PLASMA_LIMIT, python, SEARCH_TIMEOUT_MS } from "./light-relayer-service.js"
 import type { ModuleRules } from "./light-rules.js"
 import {
-  checkCommon, checkNode, ConfigError, isInteger, isText, retried, type CallRecord, type KeyConfig, type NodeConfig, type Snapshot,
+  checkCommon, checkNode, ConfigError, isInteger, isText, retried, type KeyConfig, type NodeConfig, type Snapshot,
   type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
@@ -97,7 +97,7 @@ export async function decided<Answer>(
   }
 }
 
-// What an account has sent to Settlement, and what Settlement has received.
+// What an account has sent to Settlement, whether that has received it for good, and how many inputs it has received by now.
 export interface Account {
   newest(): Promise<{ hash: string; received: boolean } | undefined>
   received(): Promise<bigint>
@@ -105,7 +105,8 @@ export interface Account {
 
 // Tells whether a state may lack a call that the account has made already: one of a run before, or one whose receipt did not
 // come because the gateway or the executor was down. Without that call the program would make it again, and hand over a
-// deposit twice. Settlement takes an account's blocks in their order, so the newest call is enough to look for.
+// deposit twice. Settlement takes an account's blocks in their order, so the newest call is enough to look for. It has to lie
+// some Momentums deep, since a longer chain can change its place among the inputs.
 export class OwnCalls {
   private readonly account: Account
   // How many of the domain's inputs a state has to hold for this call to be among them.
@@ -115,17 +116,12 @@ export class OwnCalls {
     this.account = account
   }
 
-  // Takes the record of a call that a batch holds. The domain counts its inputs from 0.
-  made({ sendHash, globalInputIndex }: Pick<CallRecord, "sendHash" | "globalInputIndex">): void {
-    this.held = { hash: sendHash, inputs: BigInt(globalInputIndex) + 1n }
-  }
-
   // `inputs` says how many of the domain's inputs led to the state.
   async lacking(inputs: () => Promise<bigint>): Promise<string | undefined> {
     const newest = await this.account.newest()
     if (newest === undefined) return undefined
-    if (!newest.received) return `Settlement has not received the account's last call ${newest.hash} yet`
-    // Without a record the call is one of those that Settlement has received by now.
+    if (!newest.received) return `Settlement has not received the account's last call ${newest.hash} yet, or only just now`
+    // The call is one of those that Settlement has received by now.
     if (this.held?.hash !== newest.hash) this.held = { hash: newest.hash, inputs: await this.account.received() }
     return await inputs() < this.held.inputs ? `The vault's state may lack the account's last call ${newest.hash}` : undefined
   }
@@ -149,12 +145,11 @@ export async function newestBatch(client: Pick<VaultClient, "beside" | "snapshot
 // output is there.
 export function lightIO(
   client: VaultClient, config: LightOwnerConfig, rules: ModuleRules, way: "deposit" | "refund", input: object, key: string | null,
-): Pick<OwnerIO<LightState, LightStep>, "read" | "decide" | "lacks" | "wait"> & { own: OwnCalls } {
+): Pick<OwnerIO<LightState, LightStep>, "read" | "decide" | "lacks" | "wait"> {
   // The batch that the last round read, from which its decision reads more.
   let batch: Snapshot | undefined
   const own = new OwnCalls({ newest: () => client.newest(), received: async () => (await client.domain()).received })
   return {
-    own,
     lacks: async () => await own.lacking(() => retried(() => (batch as Snapshot).inputs())),
     read: async () => {
       const state = await retried(async () => {

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayClient, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { Hash, settlement, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
+import { Hash, settlement, SETTLEMENT_ADDRESS, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
 import {
   awaited, ConfigError, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type CallRecord, type Chain,
   type ClientOptions,
@@ -312,6 +312,25 @@ test("tells a call that worked from one that the vault reverted, and from anothe
   // The record comes first, since the call has spent its gas.
   assert.deepEqual(await record("REVERTED"), ["RevertedCall: refund ended with REVERTED, abort code 7", ["REVERTED"]])
   assert.deepEqual(await record("SUCCESS", "cd"), [`Error: The receipt of ${"0a".repeat(32)} is another contract's`, []])
+})
+
+test("a call counts as received once its receive lies six Momentums deep", async () => {
+  const [call, receive] = ["0a", "0b"].map((byte) => Hash.parse(byte.repeat(32)))
+  const newest = async (numConfirmations?: number, toAddress: object = SETTLEMENT_ADDRESS) => await clientOf({
+    signer: { key: { address: "z1me" }, publisher: { finish: async () => {} } }, zenon: { ledger: {
+      getAccountBlocksByPage: async () => ({
+        list: [{ toAddress: "z1other" }, { toAddress, hash: call, pairedAccountBlock: { hash: receive } }],
+      }),
+      getAccountBlockByHash: async (hash: Hash) => {
+        assert.equal(hash.toString(), receive.toString())
+        return numConfirmations === undefined ? null : { confirmationDetail: { numConfirmations } }
+      },
+    } },
+  }).newest()
+  assert.equal(await newest(9, { toString: () => "z1other" }), undefined)
+  for (const [confirmations, received] of [[undefined, false], [1, false], [5, false], [6, true], [600, true]] as const) {
+    assert.deepEqual(await newest(confirmations), { hash: call.toString(), received })
+  }
 })
 
 test("waits for Settlement's receive on whichever chain leads, and not for a send that this one has lost", async (t) => {

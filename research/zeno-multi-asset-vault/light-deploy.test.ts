@@ -166,7 +166,7 @@ async function world(t: TestContext, seed: number) {
     }
     const block = (call: Call) => ({ toAddress: SETTLEMENT_ADDRESS, call, data: Buffer.from(JSON.stringify(call)) })
     const receives = ({ hash, received, lands }: Block) => received === undefined ? undefined : {
-      hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? {} : undefined,
+      hash: `receive ${hash}`, confirmationDetail: now > lands + 1 ? { numConfirmations: now - lands - 1 } : undefined,
       data: Buffer.from(received ? "0000000000000001" : "00", "hex"),
     }
     // Only the receive's own answer says whether a Momentum holds it.
