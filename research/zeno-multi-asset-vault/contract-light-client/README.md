@@ -340,10 +340,11 @@ python3 -B -m tests.header_node root 8332 /var/lib/bitcoind/.cookie "$HOME/heade
 
 They get the same hash only if the root is a block of the chain that their node
 follows, and if nobody has changed the contract. The machine makes no
-difference. By itself Cargo gives each kind another order of the module's
-functions, so `check.sh` calls rustc through a
-[wrapper](harness/rustc-any-host.sh). CI builds the module on three kinds of
-machines, Linux and macOS among them, and compares the hashes.
+difference. Another version of Rust would, so `check.sh` stops where it finds
+one. By itself Cargo gives each kind another order of the module's functions, so
+`check.sh` calls rustc through a [wrapper](harness/rustc-any-host.sh). CI builds
+the module on three kinds of machines, Linux and macOS among them, and compares
+the hashes.
 
 ## Installing the programs
 
@@ -351,7 +352,11 @@ The relayer and the programs for a deposit are TypeScript, and import two
 packages at the commits that Zeno's devnet pins.
 [`check-relayer.sh`](../check-relayer.sh) fetches that devnet, puts the programs
 into its `flows` directory, installs the packages from GitHub and npm, and runs
-the type check and the programs' tests. It starts no devnet. What the programs
+the type check and the programs' tests. It starts no devnet. A machine that
+gives it a quarter of a processor needs some ten minutes for that. npm builds
+the two packages from their sources and takes 2.5 GB of memory meanwhile, and 1
+GB with swap for the rest will do. Where less is free the script stops before
+that, since Linux could end one of your nodes to make room. What the programs
 decide is Python in a checkout of this repository, which each configuration
 names as its `repository` and which needs nothing but Python 3.9 or newer.
 Zeno's packages ask for Node.js 22.23, 24.17 or 26.1, or a later one of the same
@@ -361,9 +366,14 @@ Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
 
 ```sh
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
+sudo chmod -R a+rX /opt/zenon-btc-vault
 bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
+sudo chmod -R a+rX /opt/spv-relayer
 ```
+
+`chmod` lets the relayer's user read both, also where the administrator has set
+that nobody reads what somebody else makes.
 
 The programs read the state of the module that their own commit builds, and
 another commit may keep it in another form. So whoever joins a vault that is
@@ -585,6 +595,7 @@ the token:
 
 ```sh
 sudo useradd --system --groups bitcoin --shell /usr/sbin/nologin spv-relayer
+sudo install -d -m 0755 /etc/spv-relayer
 sudo install -d -o spv-relayer -m 0700 /etc/spv-relayer/light
 cd /opt/spv-relayer
 password="$(openssl rand -hex 24)"

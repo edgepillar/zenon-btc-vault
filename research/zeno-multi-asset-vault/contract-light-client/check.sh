@@ -25,6 +25,14 @@ if [[ $# -gt 2 ]]; then
 fi
 source "$research/upstream.sh"
 fetch_zeno "$work"
+cd "$work/sdk"
+# Another compiler builds another module, and nobody could compare its hash.
+rust="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+if [[ "$(rustc --version)" != "rustc $rust "* ]]; then
+  echo "The module needs Rust $rust, and rustc here is $(command -v rustc): $(rustc --version). It has to be rustup's," \
+    "without RUSTUP_TOOLCHAIN in the environment." >&2
+  exit 1
+fi
 # The patches that let a test choose a call's Momentum leave execution and
 # metering unchanged. The third is part of the module: the SDK stores values of
 # up to 32 bytes, and the runtime takes 16 KiB, so it adds functions for values
@@ -44,6 +52,9 @@ cd "$work/sdk"
 git checkout --quiet -- crates Cargo.lock Cargo.toml
 git clean -fdq -- examples
 rustc --version
+# What the machine's own configuration may say about both.
+export CARGO_TARGET_DIR="$work/sdk/target"
+unset CARGO_BUILD_TARGET
 cargo fetch --locked
 git apply "$harness/zeno-testing-momentum.patch" "$here/harness/zeno-contract-values.patch"
 # The verifier's and the client's dev-dependencies are not in the SDK's lock, so

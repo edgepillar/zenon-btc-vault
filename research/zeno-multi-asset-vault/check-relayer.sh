@@ -13,6 +13,24 @@ spv="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$spv/upstream.sh"
 devnet="$work/devnet"
 
+# npm builds two packages from their sources at once, and one of them needs the other and builds it once more. Where the
+# memory does not do for that, Linux ends a program to make room, and that may be a node on the same machine.
+if [[ -r /proc/meminfo ]]; then
+  free="$(awk '/^(MemAvailable|SwapFree):/ {kib += $2} END {print int(kib / 1024)}' /proc/meminfo)"
+  if ((free < 2560)); then
+    echo "The install takes 2560 MiB of memory, and this machine has $free free with its swap. Give it more swap" \
+      "for as long as that takes, or install the programs on another machine of the same kind and copy them." >&2
+    exit 1
+  fi
+fi
+
+# Whoever has turned the packages' scripts off decides about it.
+if [[ "$(npm config get ignore-scripts)" == true ]]; then
+  echo "npm's configuration has ignore-scripts, and Zeno's two packages build themselves with a script when they are" \
+    "installed. To let them, start this command again with NPM_CONFIG_IGNORE_SCRIPTS=false before it." >&2
+  exit 1
+fi
+
 fetch_source "$devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
 # The devnet runs the sources that the vault is built and tested with.
 for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
@@ -37,9 +55,10 @@ cp "$spv/random-draws.ts" "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv
   "$spv/spv-refund.ts" "$spv/spv-refund.test.ts" "$devnet/flows/"
 
 cd "$devnet"
-timeout 8m npm ci --no-audit --no-fund
-timeout 2m npm run typecheck
-timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
+# The programs run with a package that only developers need elsewhere, and NODE_ENV=production would leave that out.
+within 1h npm ci --no-audit --no-fund --include=dev
+within 30m npm run typecheck
+within 30m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
   flows/light-relayer.test.ts flows/light-link.test.ts flows/light-owner.test.ts flows/light-deploy.test.ts \
   flows/light-rules.test.ts flows/light-account.test.ts \
   flows/spv-owner.test.ts \
