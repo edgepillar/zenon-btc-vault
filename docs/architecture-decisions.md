@@ -674,10 +674,11 @@ to its account, before it makes a call and after a refusal, and receives that
 payment. The program asks it once more when the lock has been gone for 31
 Momentums.
 
-A Zenon node can keep a pending block even when the chain drops the Momentum
-that the block builds on. It can then never include that block, nor any later
-one of the account. The wallet recognizes this and signs a block for the same
-place that pays more plasma, which the node prefers.
+When the chain drops the Momentum that a pending block builds on, the block can
+never be included. go-zenon-v1 lets go of it since v1.0.0-rc1, and the wallet
+makes the block anew. An older node keeps it and includes no later one of the
+account. The wallet recognizes this too, and signs a block for the same place
+that pays more plasma, which the node prefers.
 
 Where the account lacks plasma, the wallet works for it. A request takes that no
 longer than a minute, and the next one goes on with the search, so that the
@@ -737,14 +738,10 @@ the last one the depositor takes its refund and the counterparty its ZNN. Its
 lock takes ten minutes to expire and not twelve hours as on the tests' nodes,
 because here nobody can skip that time.
 
-go-zenon-v1 has moved to `zenon-network/go-zenon` since, where nobody has
-released it yet, so CI stays with v0.1.0-rc2. On 31 December 2026 all of these
-tests [passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52964511777)
-with the newest commit there, `22b0849`. The wallet and the tests had to follow
-the module's new path and one renamed error. One test had expected that a node
-goes on holding a block after a longer chain has replaced the Momentum that it
-names. The newer node drops it, and the wallet makes the block anew in the same
-way.
+CI runs all of this with the release candidate v1.0.0-rc1 of 31 December 2026,
+the first of go-zenon-v1 in Zenon's own repository, `zenon-network/go-zenon`.
+Until then it ran v0.1.0-rc2 from the repository in which go-zenon-v1 began, and
+the Signet pilots ran the older `124b4ced`.
 
 ## Lane A adaptor backend
 

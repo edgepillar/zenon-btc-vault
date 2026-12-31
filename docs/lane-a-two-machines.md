@@ -24,7 +24,7 @@ The guide shows the files of an operator named `operator` who keeps them in
 - Bitcoin Core 32.1 or later with a wallet, in step with Signet. The first sync
   downloads about 26 GB. An older one does not have the two fee estimators that
   the programs ask, so they refuse it.
-- Python 3.9 or later with TLS 1.3, OpenSSL, Go 1.26.8, and Rust 1.96.0 from
+- Python 3.9 or later with TLS 1.3, OpenSSL, Go 1.26.12, and Rust 1.96.0 from
   rustup.
 - The same revision of this repository as the other operator.
 
@@ -41,21 +41,20 @@ hours after it was made.
 
 ```sh
 git clone https://github.com/edgepillar/zenon-btc-vault
-git clone https://github.com/0x3639/go-zenon-v1
-git -C go-zenon-v1 checkout 7045ae8d859880c92d33d073da4fd05c2891a592
-cp -R zenon-btc-vault/research/lane-a-ptlc/wallet go-zenon-v1/cmd/lane-a-wallet
+git clone https://github.com/zenon-network/go-zenon
+git -C go-zenon checkout 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
+cp -R zenon-btc-vault/research/lane-a-ptlc/wallet go-zenon/cmd/lane-a-wallet
 mkdir -m 700 ~/lane-a ~/lane-a/bin
-(cd go-zenon-v1 && go build -o ~/lane-a/bin/ ./cmd/lane-a-wallet ./cmd/znnd)
+(cd go-zenon && go build -o ~/lane-a/bin/ ./cmd/lane-a-wallet ./cmd/znnd)
 cargo +1.96.0 install --debug --locked --root ~/lane-a --path zenon-btc-vault/research/lane-a-adaptor
 ```
 
-The third command picks go-zenon-v1's release candidate v0.1.0-rc2. The node has
-moved to `zenon-network/go-zenon` since, where the swap [passes
-too](architecture-decisions.md#lane-a-operators), but there is no release of it
-yet. `~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet
-`lane-a-wallet` and the Zenon node `znnd`. All later commands run in
-`zenon-btc-vault`. After an update of the repository copy the wallet and build
-again, because the programs ask it questions that an older one does not know.
+The third command picks the Zenon node's release candidate v1.0.0-rc1.
+`~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet `lane-a-wallet`
+and the Zenon node `znnd`. All later commands run in `zenon-btc-vault`. After an
+update of the repository look here for another commit of the node, copy the
+wallet and build again, because the programs ask it questions that an older one
+does not know.
 
 This rehearses a whole swap on one machine, with Bitcoin on regtest. It takes
 about twelve minutes:
