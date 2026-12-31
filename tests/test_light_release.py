@@ -139,9 +139,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_the_signers_program_finds_the_last_writer(self):
         """It looks how deep the input lies whose index the vault's record has last."""
-        program = Path(__file__).resolve().parents[1] / "research/zeno-multi-asset-vault/light-release.ts"
-        start, end = map(int, re.search(r"^const WRITER = \[(\d+), (\d+)\] as const$", program.read_text(encoding="utf-8"),
-                                        re.M).groups())
+        path = Path(__file__).resolve().parents[1] / "research/zeno-multi-asset-vault/light-release.ts"
+        program = path.read_text(encoding="utf-8")
+        start, end = map(int, re.search(r"^const WRITER = \[(\d+), (\d+)\] as const$", program, re.M).groups())
         for state in (REGISTERED, AUTHORIZED, REFUNDED):
             held = written(TERMS, state, changed=70_000_000_001)
             self.assertEqual((int.from_bytes(held[start:end], "big"), held[start - 1], end - start),
