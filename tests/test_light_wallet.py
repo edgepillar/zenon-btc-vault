@@ -29,10 +29,19 @@ def key(who, branch, index=0):
 
 def node(**answers):
     """A node that answers each method with a value or a function."""
-    def call(method, *params, wallet=None, timeout=None):
+    def call(method, *params, wallet=None, timeout=None, limit=None):
         answer = answers[method]
         return answer(*params) if callable(answer) else answer
     return SimpleNamespace(call=call)
+
+
+def holding(mempool):
+    """Core's answer about one transaction of the mempool."""
+    def entry(txid):
+        if txid not in mempool:
+            raise RPCError("getmempoolentry", -5)
+        return {"vsize": 150}
+    return entry
 
 
 def wallet(**answers):
@@ -232,7 +241,7 @@ class PayoutTests(unittest.TestCase):
 
         locked.clear()
         found = light_wallet.pay(
-            wallet(getaddressinfo={"ismine": True}, getrawmempool=[], listreceivedbyaddress=[], listunspent=unspent,
+            wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[], listunspent=unspent,
                    lockunspent=lock, send=send, testmempoolaccept=[{"allowed": True}],
                    sendrawtransaction=broadcast),
             {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
@@ -281,7 +290,7 @@ class PayoutTests(unittest.TestCase):
                 return [{"txids": [txid for txid, shown in known.items() if shown["confirmations"] >= least]}]
 
             found = light_wallet.pay(
-                wallet(getaddressinfo={"ismine": True}, getrawmempool=mempool, listunspent=[], send=send,
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(mempool), listunspent=[], send=send,
                        listreceivedbyaddress=received, sendrawtransaction=broadcast,
                        testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
                        gettransaction=lambda txid: {**known[txid], "hex": txid},
@@ -316,6 +325,39 @@ class PayoutTests(unittest.TestCase):
             pays([], "too little")
         with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
             pays([], a={**own, "confirmations": 1})
+
+    def test_a_block_may_take_a_payment_while_the_wallet_looks(self):
+        """Of another wallet's payment this one knows only whether it waits and whether a block has it. Between these
+        two questions a block takes it, and it must not look like one that nobody waits for."""
+        asked = []
+
+        def shown(before, after):
+            def answer(txid):
+                asked.append(txid)
+                if len(asked) == 1:
+                    return before
+                if isinstance(after, Exception):
+                    raise after
+                return after
+            return answer
+
+        with self.assertRaisesRegex(RegtestError, "A block already has the payment a"):
+            light_wallet.pay(
+                wallet(getaddressinfo={"ismine": True}, listreceivedbyaddress=[{"txids": ["a"]}],
+                       getmempoolentry=shown({"vsize": 150}, RPCError("getmempoolentry", -5)),
+                       gettransaction=shown({"confirmations": 0}, {"confirmations": 1})),
+                {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {}}, 5)
+        self.assertEqual(asked, ["a", "a"])
+
+    def test_asks_again_where_the_node_does_not_know_whether_a_payment_waits(self):
+        """Only one of its errors says that the mempool does not hold it."""
+        def entry(_):
+            raise RPCError("getmempoolentry", -28)
+
+        knows = node(getmempoolentry=holding(["a"]))
+        self.assertEqual([light_wallet.waits(knows, txid) for txid in "ab"], [True, False])
+        with self.assertRaisesRegex(RPCError, "-28"):
+            light_wallet.waits(node(getmempoolentry=entry), "a")
 
 
 class VersionTests(unittest.TestCase):
