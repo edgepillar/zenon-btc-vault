@@ -1,4 +1,4 @@
-name: Build with other settings of Rust
+name: Follow the page on other systems
 
 on:
   push:
@@ -8,38 +8,50 @@ permissions:
   contents: read
 
 jobs:
-  rust:
+  systems:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        setting: [none, target-dir, config, toolchain, flags]
-        script: [before, after]
+        include:
+          - image: docker.io/library/debian:13
+            packages: apt-get update -q && apt-get install -qy systemd systemd-sysv dbus sudo git openssl python3 curl procps cron xz-utils
+          - image: docker.io/library/fedora:43
+            packages: dnf install -qy systemd sudo git openssl python3 curl procps-ng gawk xz which findutils
+          - image: docker.io/library/archlinux:latest
+            packages: pacman -Syu --noconfirm --needed systemd sudo git openssl python curl procps-ng gawk xz which
+          - image: docker.io/opensuse/tumbleweed:latest
+            packages: zypper --non-interactive install -y systemd sudo git-core openssl python3 curl procps gawk xz which findutils
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          go-version: '1.27.5'
-          cache: false
+          node-version: '24.17.0'
+          package-manager-cache: false
       - shell: bash
         env:
-          SETTING: ${{ matrix.setting }}
-          SCRIPT: ${{ matrix.script }}
+          IMAGE: ${{ matrix.image }}
+          PACKAGES: ${{ matrix.packages }}
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt
-          case "$SETTING" in
-            target-dir) export CARGO_TARGET_DIR="$RUNNER_TEMP/shared-target";;
-            config) mkdir -p "$HOME/.cargo"; printf '[build]\ntarget-dir = "%s"\nrustflags = ["-C", "target-cpu=native"]\n' "$RUNNER_TEMP/shared" >> "$HOME/.cargo/config.toml";;
-            toolchain) rustup toolchain install nightly --profile minimal --target wasm32v1-none --component rust-src,clippy,rustfmt; export RUSTUP_TOOLCHAIN=nightly;;
-            flags) export RUSTFLAGS="-C target-cpu=native -C opt-level=1" CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_LTO=off;;
-          esac
-          [[ "$SCRIPT" == after ]] || git show origin/main:research/zeno-multi-asset-vault/contract-light-client/check.sh \
-            > research/zeno-multi-asset-vault/contract-light-client/check.sh
-          status=0; bash research/zeno-multi-asset-vault/contract-light-client/check.sh "$RUNNER_TEMP/build" > build.log 2>&1 || status=$?
-          tail -n 4 build.log | cut -c1-400
-          cat "$RUNNER_TEMP"/build/sdk/examples/btc_vault_light/artifacts/*.hashes.json 2>/dev/null | grep -o '"code_hash": *"[0-9a-f]*"' | cut -c1-40 | sed 's/^/HASH /' || true
-          echo "STATUS $status"
+          node="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
+          mkdir "$RUNNER_TEMP/image"
+          cat > "$RUNNER_TEMP/image/Dockerfile" <<D
+          FROM $IMAGE
+          RUN $PACKAGES
+          RUN useradd --create-home --shell /bin/bash runner && echo 'runner ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/runner
+          CMD ["/sbin/init"]
+          D
+          sudo podman build -q -t system "$RUNNER_TEMP/image"
+          sudo podman run -d --name system --systemd=always --privileged --hostname system \
+            -v "$PWD:/repo:ro" -v "$node:/usr/local/node:ro" system
+          sleep 5
+          sudo podman exec system bash -c 'cat /etc/os-release | head -n 2; systemctl --version | head -n 1; python3 --version; sudo --version | head -n 1; systemctl is-system-running; true'
+          status=0
+          sudo podman exec -u runner -w /home/runner -e USER=runner -e HOME=/home/runner -e GITHUB_ACTIONS=true system bash -lc '
+            export PATH="/usr/local/node/bin:$PATH"
+            cp -R /repo work && cd work && python3 -B -m tests.install_light_relayer' > run.log 2>&1 || status=$?
+          tail -n 40 run.log | cut -c1-400
+          echo "STATUS $status"; exit $status
