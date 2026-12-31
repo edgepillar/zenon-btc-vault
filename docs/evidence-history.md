@@ -1007,6 +1007,13 @@ install the programs with parts of a processor and with little memory, of which
 [2026-12-31 light vault other machines manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-other-machines.json) ·
 [2026-12-31 light vault other machines checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-other-machines)
 
+A one-hundred-and-first added three logs. Two are of virtual machines in which
+the commands on the light vault's page ran from the first to the last: Fedora 45
+with SELinux, and Debian 13. The third is of the devnet run at `68cf3f4`, which
+has the changes that these machines and the ones before them led to.
+[2026-12-31 light vault other systems manifest](manifests/evidence-archive-manifest-2026-12-31-light-vault-other-systems.json) ·
+[2026-12-31 light vault other systems checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-light-vault-other-systems)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

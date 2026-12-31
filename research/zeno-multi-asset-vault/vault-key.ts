@@ -4,7 +4,7 @@
 // is.
 //
 //   tsx vault-key.ts key.json < password
-import { writeFile } from "node:fs/promises"
+import { open, unlink } from "node:fs/promises"
 import { text } from "node:stream/consumers"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { ConfigError } from "./spv-client.js"
@@ -15,7 +15,18 @@ export async function makeKey(path: string, typed: string): Promise<string> {
   if (password.length === 0) throw new ConfigError("The password on standard input is empty")
   const store = KeyStore.newRandom()
   const encrypted = await new KeyFile(password).encrypt(store)
-  await writeFile(path, `${JSON.stringify(encrypted)}\n`, { flag: "wx", mode: 0o600 })
+  const file = await open(path, "wx", 0o600)
+  try {
+    await file.writeFile(`${JSON.stringify(encrypted)}\n`)
+    // It is on the disk before anybody hears of the account, or a power cut could take the only key to what it holds.
+    await file.sync()
+  } catch (error) {
+    // Half a file would keep the next try from making a whole one.
+    await unlink(path)
+    throw error
+  } finally {
+    await file.close()
+  }
   return store.getKeyPair(0).address.toString()
 }
 
