@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,6 +60,7 @@ const (
 	maxWait             = 5       // how many Momentums may leave a block out, although the first one usually takes it
 	maxBelow            = 16      // how many blocks to look at below those of a job, as they may be pending too
 	stretch      uint64 = 1 << 12 // how many nonces a processor tries before it looks up
+	dynamic      uint64 = 2       // the version of the first Momentums that set prices for plasma
 )
 
 // later is an error that waiting can cure.
@@ -124,10 +126,14 @@ func (n *node) read(result any, method string, params ...any) error {
 }
 
 type momentum struct {
+	Version   uint64     `json:"version"`
 	Chain     uint64     `json:"chainIdentifier"`
 	Hash      types.Hash `json:"hash"`
 	Height    uint64     `json:"height"`
 	Timestamp int64      `json:"timestamp"`
+	// What the next Momentum asks for a thousand units of base plasma, in fused plasma or in work.
+	FusionPrice uint64 `json:"nextFusionPrice"`
+	WorkPrice   uint64 `json:"nextWorkPrice"`
 }
 
 // remote is what the node knows about an account's block. Without a
@@ -140,6 +146,7 @@ type remote struct {
 	Acknowledged types.HashHeight `json:"momentumAcknowledged"`
 	BasePlasma   uint64           `json:"basePlasma"`
 	Plasma       uint64           `json:"usedPlasma"`
+	Fused        uint64           `json:"fusedPlasma"`
 	To           types.Address    `json:"toAddress"`
 	Data         []byte           `json:"data"`
 	Confirmation *struct {
@@ -468,6 +475,71 @@ func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
 	return asked, err
 }
 
+// bid is what a block offers for its place, in fused plasma and in work. A full Momentum takes the blocks that offer the
+// most for each unit of their base plasma, and after it the lowest price is higher, so a block that offers no more than
+// that price can wait for ever. What a block uses of the account's plasma is free again once a Momentum holds the block.
+// So each one offers all that this party has fused for the account. What others have fused counts only up to the lowest
+// price, since they can take it back.
+func (p *account) bid(asked price, at place, now momentum) (fused, difficulty uint64, err error) {
+	sum, err := p.fused()
+	if err != nil {
+		return 0, 0, err
+	}
+	var held uint64
+	for _, block := range at.before {
+		if block.Confirmation == nil {
+			held += block.Fused
+		}
+	}
+	own := pow.FusionPlasmaForQsr(sum, now.Version >= dynamic)
+	own -= min(own, held)
+	if at.stuck == nil {
+		return max(min(asked.Fused, asked.Available), min(own, asked.Available)), asked.Difficulty, nil
+	}
+
+	// The new block sets free what the stuck one and those after it hold, which the node does not count as available.
+	var account struct {
+		Plasma uint64 `json:"maxPlasma"`
+	}
+	if err := p.node.read(&account, "embedded.plasma.get", p.key.Address); err != nil {
+		return 0, 0, err
+	}
+	available := account.Plasma - min(account.Plasma, held)
+	fused = max(min(asked.Fused, available), min(own, available))
+	perFused, perWork := now.FusionPrice, now.WorkPrice
+	if now.Version < dynamic {
+		perFused, perWork = pow.PriceScaleFactor, pow.PriceScaleFactor
+	}
+	// The network has left the stuck block out, so the new one adds twice the work, and an eighth of the lowest price.
+	work := 2*(at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused)) + asked.Base*perWork/pow.PriceScaleFactor/8 + 1
+	// Both kinds of plasma count by the other one's price. The offer has to reach the lowest price, and beat the stuck one.
+	worth := func(fused, work uint64) *big.Int {
+		return new(big.Int).Add(product(fused, perWork), product(work, perFused))
+	}
+	lowest := new(big.Int).Div(product(asked.Base, perFused, perWork), product(pow.PriceScaleFactor))
+	stuck := worth(at.stuck.Fused, at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused))
+	stuck.Mul(stuck, product(asked.Base)).Div(stuck, product(max(1, at.stuck.BasePlasma)))
+	for _, least := range []*big.Int{lowest, stuck} {
+		if lacks := least.Sub(least, worth(fused, 0)); lacks.Sign() >= 0 {
+			if lacks.Div(lacks, product(max(1, perFused))); !lacks.IsUint64() {
+				return 0, 0, later{"a place in a Momentum costs too much"}
+			}
+			work = max(work, lacks.Uint64()+1)
+		}
+	}
+	work = min(work, pow.MaxPoWPlasmaForAccountBlock(now.Version >= dynamic))
+	fused = min(fused, pow.MaxPlasmaForAccountBlock(now.Version >= dynamic)-work)
+	return fused, work * pow.PoWDifficultyPerPlasma, nil
+}
+
+func product(factors ...uint64) *big.Int {
+	result := big.NewInt(1)
+	for _, factor := range factors {
+		result.Mul(result, new(big.Int).SetUint64(factor))
+	}
+	return result
+}
+
 // work finds the nonce for a block that the account lacks plasma for, on all
 // processors but one. It takes no longer than p.patience, so that the program
 // can do something else in between, and the next request goes on from there.
@@ -530,12 +602,8 @@ func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*n
 	if err != nil {
 		return nil, err
 	}
-	block.FusedPlasma, block.Difficulty = min(asked.Fused, asked.Available), asked.Difficulty
-	if at.stuck != nil {
-		// The node compares what two blocks for one place pay for each unit of their base plasma.
-		if more := at.stuck.Plasma*asked.Base/max(1, at.stuck.BasePlasma) + 1; more > asked.Fused {
-			block.Difficulty += (more - asked.Fused) * pow.PoWDifficultyPerPlasma
-		}
+	if block.FusedPlasma, block.Difficulty, err = p.bid(asked, at, frontier); err != nil {
+		return nil, err
 	}
 	block.Nonce = nom.Nonce{}
 	if block.Difficulty > 0 {
