@@ -752,14 +752,16 @@ export class VaultClient {
     return hash
   }
 
-  // Whether Settlement has accepted a send, once it has received it.
+  // Whether Settlement has accepted a send that a Momentum holds, once it has
+  // received it. A longer chain can take the Momentum of either away. Then the
+  // send may have gone for good, and Settlement receives it with another block.
   private async took(hash: Hash): Promise<boolean> {
     const { ledger } = this.zenon
-    const receive = await awaited(`the receive of ${hash}`, async () =>
-      (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined, { silentMs: SILENT_MS })
-    const confirmed = await awaited(`the confirmation of ${receive.hash}`, async () => {
-      const block = await ledger.getAccountBlockByHash(receive.hash)
-      return block?.confirmationDetail ? block : undefined
+    const confirmed = await awaited(`Settlement to receive ${hash}`, async () => {
+      const send = await ledger.getAccountBlockByHash(hash)
+      if (!send) throw new Error("The chain no longer holds it")
+      const receive = send.pairedAccountBlock && await ledger.getAccountBlockByHash(send.pairedAccountBlock.hash)
+      return receive?.confirmationDetail ? receive : undefined
     }, { silentMs: SILENT_MS })
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const answer = Buffer.from(confirmed.data)
