@@ -361,6 +361,7 @@ Python is 3.12, and with the second one also on Ubuntu 26.04, whose Python is
 3.14. The services look for Node.js at `/usr/bin/node`:
 
 ```sh
+umask 022
 sudo git clone https://github.com/edgepillar/zenon-btc-vault.git /opt/zenon-btc-vault
 bash /opt/zenon-btc-vault/research/zeno-multi-asset-vault/check-relayer.sh "$HOME/vault-programs"
 sudo cp -R "$HOME/vault-programs/devnet" /opt/spv-relayer
