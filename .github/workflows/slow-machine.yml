@@ -1,4 +1,4 @@
-name: Follow the two operators' guide in virtual machines
+name: Follow Zenon's public testnet with the official release candidate
 
 on:
   push:
@@ -8,26 +8,18 @@ permissions:
   contents: read
 
 jobs:
-  machine:
+  node:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - system: debian-13
-            images: https://cloud.debian.org/images/cloud/trixie/latest/
-            name: debian-13-genericcloud-amd64.qcow2
-            packages: apt-get update -q && apt-get install -qy git openssl python3 curl gcc libc6-dev rustup
-            rustup: 'true'
-          - system: fedora-45
-            images: https://mirrors.kernel.org/fedora/releases/45/Cloud/x86_64/images/
-            name: Fedora-Cloud-Base-Generic-[^"<>]*\.qcow2
-            packages: dnf install -qy git openssl python3 curl gcc rustup tar
-            rustup: rustup-init -qy --default-toolchain none
+        backend: ['', auto, libp2p]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: zenon-network/go-zenon
+          ref: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e # v1.0.0-rc1
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
@@ -35,42 +27,31 @@ jobs:
           cache: false
       - shell: bash
         env:
-          IMAGES: ${{ matrix.images }}
-          NAME: ${{ matrix.name }}
-          PACKAGES: ${{ matrix.packages }}
-          RUSTUP: ${{ matrix.rustup }}
+          BACKEND: ${{ matrix.backend }}
         run: |
-          cat > "$RUNNER_TEMP/guide.py" <<'PY'
-          import re, sys
-          guide = open("docs/lane-a-two-machines.md", encoding="utf-8").read()
-          build, rehearse, files = re.findall(r"```sh\n(.*?)```", guide, re.S)[:3]
-          assert "cargo +1.96.0 install" in build and "regtest_lane_a_operators" in rehearse and "openssl req" in files
-          build = build.replace("https://github.com/edgepillar/zenon-btc-vault\n", '"$HOME/work" zenon-btc-vault\n')
-          sys.stdout.write("umask 077\n" + build + "cd zenon-btc-vault\n" + files + rehearse)
-          PY
-          python3 "$RUNNER_TEMP/guide.py" > "$RUNNER_TEMP/guide.sh"; cat "$RUNNER_TEMP/guide.sh"
-          sudo apt-get update -q > apt.log 2>&1
-          sudo apt-get install -qy qemu-system-x86 qemu-utils cloud-image-utils >> apt.log 2>&1 || { tail apt.log; exit 1; }
-          cd "$RUNNER_TEMP"
-          file="$(curl -fsSL "$IMAGES" | grep -oE "$NAME" | sort -u | head -n 1)"; echo "$file"
-          curl -fsSL -o system.qcow2 "$IMAGES$file"
-          qemu-img resize -q system.qcow2 14G
-          ssh-keygen -q -t ed25519 -N '' -f key
-          printf '#cloud-config\nusers:\n  - name: runner\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    ssh_authorized_keys: [%s]\n' "$(cat key.pub)" > user-data
-          cloud-localds seed.img user-data
-          sudo qemu-system-x86_64 -enable-kvm -cpu host -m 6144 -smp 4 -nographic -drive file=system.qcow2,if=virtio \
-            -drive file=seed.img,if=virtio,format=raw -nic user,model=virtio-net-pci,hostfwd=tcp::2222-:22 > console.log 2>&1 &
-          vm() { ssh -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -i key -p 2222 runner@127.0.0.1 "$@"; }
-          for _ in $(seq 60); do vm true < /dev/null && break; sleep 5; done
-          vm "cloud-init status --wait > /dev/null; sudo sh -c '$PACKAGES'" < /dev/null > packages.log 2>&1 || { tail packages.log; tail -n 20 console.log; exit 1; }
-          vm 'head -n 2 /etc/os-release; systemctl --version | head -n 1; systemd-detect-virt; python3 --version; getenforce; mkdir work bin' < /dev/null || true
-          tar -C "$(go env GOROOT)/.." -chf - "$(basename "$(go env GOROOT)")" | vm 'mkdir go && tar -C go --strip-components 1 -xf -'
-          tar -C "$GITHUB_WORKSPACE" -cf - . | vm 'tar -C work -xf -'
-          vm 'cat > guide.sh' < guide.sh
-          status=0
-          vm "$RUSTUP && export PATH=\"\$HOME/go/bin:\$HOME/bin:\$HOME/.cargo/bin:\$PATH\" && go version && rustup --version &&
-            rustup toolchain install 1.96.0 --profile minimal && bash work/.github/scripts/install-bitcoind.sh bin &&
-            mkdir operator && cd operator && bash -euxo pipefail ../guide.sh" < /dev/null > run.log 2>&1 || status=$?
-          grep -vE '^ +(Compiling|Downloaded|Downloading)|^go: downloading' run.log | tail -n 70 | cut -c1-400
-          vm 'df -h / | tail -n 1; free -m | head -n 2; ls -l lane-a' < /dev/null || true
-          echo "STATUS $status"; exit $status
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/testnet.XXXXXX")"; mkdir "$work/data"
+          go build -mod=readonly -o "$work/znnd" ./cmd/znnd
+          "$work/znnd" version
+          for name in config genesis; do curl -fsS --max-time 60 -o "$work/$name.json" "https://testnet.zenon.info/$name.json"; done
+          jq --arg data "$work/data" --arg genesis "$work/genesis.json" --arg backend "$BACKEND" '
+            .DataPath = $data | .WalletPath = $data + "/wallet" | .GenesisFile = $genesis | .RPC.HTTPHost = "127.0.0.1" | .RPC.WSHost = "127.0.0.1"
+            | if $backend == "" then . else .Net.P2PBackend = $backend end' "$work/config.json" > "$work/data/config.json"
+          jq .Net "$work/data/config.json"
+          "$work/znnd" --data "$work/data" > "$work/log" 2>&1 & node=$!
+          ask() { curl -s --max-time 20 -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":$3}" "$1"; }
+          public=https://rpc.testnet.zenon.info own=http://127.0.0.1:35997
+          for at in $(seq 1 60); do
+            sleep 5
+            here="$(ask $own ledger.getFrontierMomentum '[]' | jq -r '.result.height // 0' || echo 0)"
+            peers="$(ask $own stats.networkInfo '[]' | jq -r '.result.numPeers // 0' || echo 0)"
+            (( at % 6 )) || there="$(ask $public ledger.getFrontierMomentum '[]' | jq -r '.result.height // 0')"
+            (( at % 6 )) || echo "after $((at * 5)) s: height $here of $there, $peers peers"
+            if (( at % 6 == 0 && here > 1000 && here + 3 >= there )); then break; fi
+          done
+          low=$((here > 10 ? here - 10 : 1))
+          for url in $own $public; do ask $url ledger.getMomentumsByHeight "[$low,1]" | jq -c '.result.list[0] | {height, hash}'; done
+          ask $own embedded.spork.getAll '[0,50]' | jq -c '[.result.list[] | {name, activated}]'
+          kill "$node"; wait "$node" || true
+          grep -iE "warn|error|peer|libp2p" "$work/log" | tail -n 15 | cut -c1-300
+          (( here > 1000 && here + 10 >= there ))
