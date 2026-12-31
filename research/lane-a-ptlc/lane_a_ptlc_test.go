@@ -131,7 +131,7 @@ func TestVaultLaneABIP340(t *testing.T) {
 		ctx := newLock(t)
 		data := pack(t, "Reclaim", id)
 		ctx.frontier.TimestampUnix = expiration - 1
-		requireRefusal(t, reclaim, ctx, blockFor(locker, data), vmerr.ReclaimNotDue)
+		requireRefusal(t, reclaim, ctx, blockFor(locker, data), vmerr.ErrReclaimNotDue)
 
 		ctx.frontier.TimestampUnix = expiration
 		requireRefusal(t, unlock, ctx, blockFor(recipient, unlockData(t, chainID)), vmerr.ErrExpired)
