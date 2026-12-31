@@ -955,19 +955,22 @@ between the two rounds of a signature.
    the program [runs on](#a-deposit-and-its-refund) until the vault has the
    deposit. The other signers need it for their `release.json`.
 
-   With a higher rate the last command replaces the payment while no block has
-   it, and the new `txid` takes the place of the old one everywhere. If the
-   payment loses its coins to another transaction, the command pays again only
-   after that one has six blocks, since both payments could count otherwise.
-   Another wallet can pay as well, since Core's `send` takes the `outputs` and
-   `options` as they are. Then first compare the address in it with the one from
-   step 2, as `pay` does by itself. With a typing error in a key of the
-   configuration it is another one, and none of the wallets could take the
-   bitcoin back from there. A wallet that has joined counts the deposits'
-   outputs among its own coins, although it cannot sign for them alone. `pay`
-   and `send` lock them in the wallet, so that it pays for nothing with them.
-   Until then a payment from the same wallet can fail, so give the vault a
-   wallet of its own.
+   The command takes only coins that a block has, so a second deposit from the
+   same coins waits for the block with the first one's payment. With a higher
+   rate it replaces the payment while no block has it, and the new `txid` takes
+   the place of the old one everywhere. If the wallet has paid for something
+   else with the change meanwhile, that would be gone, and the command says so
+   and does nothing. If the payment loses its coins to another transaction, it
+   pays again only after that one has six blocks, since both payments could
+   count otherwise. Another wallet can pay as well, since Core's `send` takes
+   the `outputs` and `options` as they are. Then first compare the address in it
+   with the one from step 2, as `pay` does by itself. With a typing error in a
+   key of the configuration it is another one, and none of the wallets could
+   take the bitcoin back from there. A wallet that has joined counts the
+   deposits' outputs among its own coins, although it cannot sign for them
+   alone. `pay` and `send` lock them in the wallet, so that it pays for nothing
+   with them. Until then a payment from the same wallet can fail, so give the
+   vault a wallet of its own.
 4. Every signer runs `light-release.ts` against a node of their own and keeps
    the payout that it prints. Its `address` has to be the recipient's. Then the
    first one signs, and the PSBT goes round until it is `complete`, which takes

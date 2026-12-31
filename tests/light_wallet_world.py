@@ -37,7 +37,7 @@ DELAY = 20
 # Why a step may leave everything as it is. The numbers are Core's, for a fee that it finds too high or too low.
 KNOWN = {
     "pay": ("The node refuses the payment", "A block already has the payment", "has lost its coins to something else",
-            "The wallet cannot pay"),
+            "The wallet cannot pay", "spends the change of"),
     "send": ("The node refuses this fee", "The node refuses the payout", "The wallet has no confirmed coin",
              "The coin of"),
     "back": ("The node refuses the refund", "The chain holds no output of this payment",

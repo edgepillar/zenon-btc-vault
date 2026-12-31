@@ -199,17 +199,20 @@ class PayoutTests(unittest.TestCase):
         labels = {"savings": ["savings"], "deposit": ["vault 3"]}
         found = [{}, {"address": "savings"}, {"address": "deposit"}]
 
-        def back(sats):
+        def back(sats, before=None, later=()):
             held = [{"scriptPubKey": script, "value": Decimal(sats) / 10**8, "confirmations": 6} for script in found]
             return light_wallet.back(wallet(
                 **shared, gettxout=lambda txid, vout, mempool: held[vout] if vout < 3 and not mempool else None,
                 getaddressinfo=lambda address: {"labels": labels[address]}, getnewaddress="own", utxoupdatepsbt="psbt",
                 walletprocesspsbt={"complete": True, "hex": "child"}, getblockcount=105, sendrawtransaction="02",
-                testmempoolaccept=[{"allowed": True, "txid": "02"}]), "aa" * 32, 6, 1.5)
+                testmempoolaccept=[{"allowed": True, "txid": "02"}], getmempooldescendants=lambda txid: list(later),
+                gettxspendingprevout=[{} if before is None else {"spendingtxid": before}]), "aa" * 32, 6, 1.5)
 
         self.assertEqual(back(330 + 227), {"txid": "02", "sent": True, "sats": 330})
         self.assertEqual(made[-1], ([{"txid": "aa" * 32, "vout": 2, "sequence": 6}], [{"own": "0.00000330"}],
                                     (0, True, 2)))
+        self.assertEqual(back(330 + 227, "03"), {"txid": "02", "sent": True, "sats": 330})
+        self.assertEqual(back(330 + 227, "03", ["04"])["dropped"], ["04"])
         with self.assertRaisesRegex(RegtestError, "The output of 556 sats cannot pay 227 sats"):
             back(329 + 227)
 
@@ -276,7 +279,7 @@ class PayoutTests(unittest.TestCase):
         more = {**own, "fee": Decimal("-0.2")}
         lost = {"confirmations": -6, "fee": Decimal("-0.1")}
 
-        def pays(mempool, refused=None, **known):
+        def pays(mempool, refused=None, later=(), **known):
             asked = []
 
             def send(*given):
@@ -295,12 +298,13 @@ class PayoutTests(unittest.TestCase):
                        listreceivedbyaddress=received, sendrawtransaction=broadcast,
                        testmempoolaccept=[{"allowed": refused is None, "reject-details": refused}],
                        gettransaction=lambda txid: {**known[txid], "hex": txid},
+                       getmempooldescendants=lambda txid: later,
                        decoderawtransaction=lambda raw: {"vin": [{"txid": f"coin of {raw}", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.01"}, {"data": "00"}], "options": {"change_position": 2}}, 5)
             coins = asked[0].get("inputs")
             before = {"inputs": coins, "add_inputs": True} if coins else {}
             # Core's own command would keep a payment that the node refuses.
-            self.assertEqual(asked[0], {"change_position": 2, "add_to_wallet": False, **before})
+            self.assertEqual(asked[0], {"change_position": 2, "add_to_wallet": False, "minconf": 1, **before})
             return found["replaced"], coins and [coin["txid"] for coin in coins]
 
         self.assertEqual(pays([]), (None, None))
@@ -320,6 +324,10 @@ class PayoutTests(unittest.TestCase):
                 pays([], a={**lost, "confirmations": -deep}, b={**own, "confirmations": deep})
         with self.assertRaisesRegex(RegtestError, "Another wallet has made the payment b"):
             pays(["b"], a=own, b=others)
+        # Something else that the wallet has paid with the change would be gone without a word.
+        with self.assertRaisesRegex(RegtestError, "The payment x spends the change of a, .* Raise the fee of that one"):
+            pays(["a", "x"], later=["x"], a=own)
+        self.assertEqual(pays(["x"], later=["x"], a=own), ("a", ["coin of a"]))
         with self.assertRaisesRegex(RegtestError, "refuses the payment: too little. The one before, a, still counts$"):
             pays(["a"], "too little", a=own)
         with self.assertRaisesRegex(RegtestError, "refuses the payment: too little$"):
@@ -328,8 +336,9 @@ class PayoutTests(unittest.TestCase):
             pays([], a={**own, "confirmations": 1})
 
     def test_says_what_the_wallet_has_if_it_cannot_pay(self):
-        coins = [{"txid": f"c{at}", "vout": 0, "amount": Decimal(amount), "spendable": at != 1, "safe": at != 2}
-                 for at, amount in enumerate(("0.004", "0.5", "0.6", "0.0001"))]
+        coins = [{"txid": f"c{at}", "vout": 0, "amount": Decimal(amount), "spendable": at != 1}
+                 for at, amount in enumerate(("0.004", "0.5", "0.0001"))]
+        confirmed = {0: [], 1: coins}
 
         def pays(code, *before):
             def send(*_):
@@ -337,14 +346,15 @@ class PayoutTests(unittest.TestCase):
 
             waits = {"confirmations": 0, "fee": Decimal("-0.1"), "hex": "a"}
             light_wallet.pay(
-                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=coins, send=send,
+                wallet(getaddressinfo={"ismine": True}, getmempoolentry=holding(["a"]), listunspent=confirmed.get,
+                       send=send,
                        listreceivedbyaddress=[{"txids": before}], gettransaction=waits,
-                       decoderawtransaction={"vin": [{"txid": "c9", "vout": 1}]}),
+                       getmempooldescendants=[], decoderawtransaction={"vin": [{"txid": "c9", "vout": 1}]}),
                 {"outputs": [{"bc1p": "0.0125"}, {"data": "00"}], "options": {}}, 2.5)
 
         for code in (-4, -6):
             with self.assertRaisesRegex(RegtestError, r"^The wallet cannot pay 0\.0125 BTC at 2\.5 sats for a virtual "
-                                        r"byte\. It has 0\.00410000 BTC, without the deposits$"):
+                                        r"byte\. It has 0\.00410000 BTC in blocks, without the deposits$"):
                 pays(code)
         with self.assertRaisesRegex(RegtestError, r"without the deposits and that payment\. The one before, a, still "
                                     r"counts$"):

@@ -62,8 +62,11 @@ class Deposit:
         require(found[0]["address"] in asked["outputs"][0], "The vault expects another output than the wallets")
         payment_file = files / f"payment-{index}.json"
         payment_file.write_text(json.dumps(asked))
+        self.payment = payment_file
         if payer is not None:
-            others[-1].call("pay", payment_file, "--feerate", 5, fails="It has 0.00000000 BTC, without the deposits\n")
+            if payer == "miner":
+                empty = "It has 0.00000000 BTC in blocks, without the deposits\n"
+                others[-1].call("pay", payment_file, "--feerate", 5, fails=empty)
             self.txid = rpc.call("send", asked["outputs"], None, "unset", 5, asked["options"], wallet=payer)["txid"]
             return
         # As the program prints it. The first fee is too low.
@@ -78,7 +81,7 @@ class Deposit:
         require(second["txid"] in waiting and first["txid"] not in waiting, "Expected one payment only")
         outputs = rpc.call("getrawtransaction", second["txid"], 1)["vout"]
         require(outputs[0]["scriptPubKey"]["address"] == found[0]["address"], "Expected the deposit's output first")
-        self.txid, self.payment = second["txid"], payment_file
+        self.txid = second["txid"]
         # Core labels the wallet's other coins as well, if with nothing.
         coins = rpc.call("listunspent", 0, wallet=depositor.name)
         require(not any(coin.get("label", "").startswith(LABEL) for coin in coins),
@@ -251,6 +254,26 @@ def lost(rpc, miner, depositor, pays):
     print("PASS: a payment that had lost its coins was made again only after six blocks", flush=True)
 
 
+def beside(rpc, miner, depositor, pays):
+    """The wallet pays for something else with the change of a deposit's payment."""
+    def own(method, *params):
+        return rpc.call(method, *params, wallet=depositor.name)
+
+    rpc.call("sendtoaddress", own("getnewaddress"), "0.02", wallet="miner")
+    miner(1)
+    own("sendall", [own("getnewaddress")])
+    miner(1)
+    deposit = pays()
+    other = own("sendtoaddress", rpc.call("getnewaddress", wallet="miner"), "0.001")
+    waiting = set(rpc.call("getrawmempool"))
+    depositor.call("pay", deposit.payment, "--feerate", 40,
+                   fails=f"The payment {other} spends the change of {deposit.txid}, and a higher fee here would drop")
+    require(set(rpc.call("getrawmempool")) == waiting == {other, deposit.txid}, "Expected both to wait")
+    miner(1)
+    require(rpc.call("getrawmempool") == [], "Expected a block to take both")
+    print("PASS: a payment did not drop another one that spends its change", flush=True)
+
+
 def second(rpc, miner, deposit):
     """One of three never signs, and the depositor takes the bitcoin back."""
     miner(1)
@@ -281,7 +304,12 @@ def second(rpc, miner, deposit):
     rpc.call("restorewallet", depositor.name, str(deposit.backup), timeout=60)
     depositor.call(*options, fails="the wallet has not joined it")
     require(deposit.join(depositor, deposit.keys)["refundKey"] == deposit.terms["refundKey"], "Expected the same keys")
-    slow, refund = depositor.call(*options), depositor.call(*options[:-1], 30)
+    slow = depositor.call(*options)
+    spent = {"inputs": [{"txid": slow["txid"], "vout": 0}]}
+    other = rpc.call("send", [{rpc.call("getnewaddress", wallet="miner"): "0.001"}], None, "unset", 3, spent,
+                     wallet=depositor.name)["txid"]
+    refund = depositor.call(*options[:-1], 30)
+    require(refund["dropped"] == [other], "Expected to hear what the higher fee drops")
     require(slow["sent"] and refund["sent"] and slow["sats"] > refund["sats"], "Expected the refund to go out twice")
     require(rpc.call("getrawmempool") == [refund["txid"]], "Expected the higher fee to replace the first refund")
     require([Node(rpc).waiting(bytes.fromhex(each["txid"])[::-1]) is None for each in (slow, refund)] == [True, False],
@@ -392,7 +420,9 @@ def run(bitcoind, datadir, files):
         rpc = dropped(mine, Deposit(rpc, 3, depositor, [operator], recipient, files), restart)
         unlock(rpc, operator)
         moved(rpc, mine, Deposit(rpc, 2, depositor, [operator], recipient, files))
-        lost(rpc, mine, depositor, lambda: Deposit(rpc, 4, depositor, [operator], recipient, files))
+        # The wallet's own command pays with change that no block has yet.
+        lost(rpc, mine, depositor, lambda: Deposit(rpc, 4, depositor, [operator], recipient, files, depositor.name))
+        beside(rpc, mine, depositor, lambda: Deposit(rpc, 5, depositor, [operator], recipient, files))
 
         deposit = Deposit(rpc, 1, depositor, [operator, auditor], recipient, files, "miner", CSV_DELAY)
         mine(1)
