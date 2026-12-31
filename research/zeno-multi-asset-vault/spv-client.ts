@@ -11,7 +11,7 @@ import {
   StaleAnswerError, zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import {
-  Hash, KeyFile, settlement, SETTLEMENT_ADDRESS, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  EMPTY_HASH, Hash, KeyFile, settlement, SETTLEMENT_ADDRESS, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
   type SettlementDomainInfo, type SettlementPauseState, type SettlementTimeChallenge, type TokenStandard,
 } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher, type AccountNode } from "./spv-account.js"
@@ -450,6 +450,9 @@ export class VaultClient {
   private readonly contractId: Hash
   private readonly open = new Map<Source["tag"], Source>()
   private readonly sources: Record<Source["tag"], () => Promise<Source>>
+  // The account's last block as `newest` or `handedOver` has seen it. The next
+  // block that this client publishes goes right after it or not at all.
+  private last?: Hash
   private readonly signer?: { key: KeyPair; plasmaLimit: bigint; account: AccountNode; publisher: AccountPublisher }
 
   private constructor(options: ClientOptions) {
@@ -610,6 +613,7 @@ export class VaultClient {
     await publisher.finish()
     // The node lists the newest block first.
     const { list } = await ledger.getAccountBlocksByPage(key.address, 0, RECENT_BLOCKS)
+    this.last = list[0]?.hash ?? EMPTY_HASH
     const call = list.find(({ toAddress }) => toAddress.toString() === SETTLEMENT_ADDRESS.toString())
     if (call === undefined) return undefined
     const receive = call.pairedAccountBlock && await ledger.getAccountBlockByHash(call.pairedAccountBlock.hash)
@@ -633,7 +637,9 @@ export class VaultClient {
   // Publishes a block of the program's account and returns its hash once a
   // Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
-    return await this.caller.publisher.publish(tx)
+    const { last } = this
+    this.last = undefined
+    return await this.caller.publisher.publish(tx, last)
   }
 
   // What the node asks for plasma at the moment, as a multiple of the lowest
@@ -743,10 +749,12 @@ export class VaultClient {
     const { payloadHash, fee } = settlement.planChunkedInput(payload, { znnPerByteOfPayload: 1n }, 0)
     const { data } = api.chunkedInputFinalize(this.options.zenon.domainId, payloadHash, fee)
     // The node lists the newest block first, up to a thousand.
-    for (const block of (await ledger.getAccountBlocksByPage(key.address)).list) {
+    const { list } = await ledger.getAccountBlocksByPage(key.address)
+    for (const block of list) {
       const same = block.toAddress.toString() === SETTLEMENT_ADDRESS.toString() && data.equals(block.data)
       if (same && await this.took(block.hash)) return block.hash
     }
+    this.last = list[0]?.hash ?? EMPTY_HASH
     return undefined
   }
 

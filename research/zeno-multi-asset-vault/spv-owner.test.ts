@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { DomainInconsistentError, GatewayClient, GatewayVerificationError, NotFoundError, StaleAnswerError } from "zeno-client"
-import { Hash, settlement, SETTLEMENT_ADDRESS, Zenon, ZNN_ZTS } from "znn-typescript-sdk"
+import { EMPTY_HASH, Hash, settlement, SETTLEMENT_ADDRESS, Zenon, ZNN_ZTS, type AccountBlockTemplate } from "znn-typescript-sdk"
 import {
   awaited, ConfigError, current, frontier, POLL_MS, READ_ATTEMPTS, renewed, retried, VaultClient, type CallRecord, type Chain,
   type ClientOptions,
@@ -331,6 +331,34 @@ test("a call counts as received once its receive lies six Momentums deep", async
   for (const [confirmations, received] of [[undefined, false], [1, false], [5, false], [6, true], [600, true]] as const) {
     assert.deepEqual(await newest(confirmations), { hash: call.toString(), received })
   }
+})
+
+test("publishes right after the block that the look for the account's last call has seen", async () => {
+  const given: [string, string | undefined][] = []
+  let list: { hash: Hash; toAddress: string; data: Buffer }[] = []
+  const client = clientOf({
+    options: { zenon: { domainId: 1 } }, zenon: { ledger: { getAccountBlocksByPage: async () => ({ list }) }, embedded: { settlement: {
+      chunkedInputFinalize: () => ({ data: Buffer.from("finalize") }),
+    } } },
+    signer: { key: { address: "z1me" }, publisher: {
+      finish: async () => {}, publish: async (block: string, after?: Hash) => { given.push([block, after?.toString()]) },
+    } },
+  })
+  const publish = async (block: string) => await client.publish(block as unknown as AccountBlockTemplate)
+  await publish("without a look")
+  await client.newest()
+  await publish("the first of an account")
+  list = [{ hash: Hash.parse("0a".repeat(32)), toAddress: "z1other", data: Buffer.alloc(0) }]
+  await client.newest()
+  await publish("after a payment")
+  // One look is good for one block.
+  await publish("the next one")
+  assert.equal(await client.handedOver(new Uint8Array(20_000)), undefined)
+  await publish("the start of a payload")
+  assert.deepEqual(given, [
+    ["without a look", undefined], ["the first of an account", EMPTY_HASH.toString()], ["after a payment", "0a".repeat(32)],
+    ["the next one", undefined], ["the start of a payload", "0a".repeat(32)],
+  ])
 })
 
 test("waits for Settlement's receive on whichever chain leads, and not for a send that this one has lost", async (t) => {
