@@ -15,7 +15,7 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `781603f`, passed on 31 December 2026 in 105 minutes once the
+The latest run, at `68cf3f4`, passed on 31 December 2026 in 106 minutes once the
 devnet was up. Two wallets of Bitcoin Core 32.1, the depositor's and an
 operator's,
 [share the release's key](contract-light-client/README.md#sharing-the-releases-key)
@@ -36,7 +36,7 @@ that can break the connection.
    time it found both and sent nothing. Another account bought the other half.
    The relayer, [`light-relayer-service.ts`](light-relayer-service.ts), told its
    operator that no QSR was fused for its account. It put the client into the
-   contract with a call that took 11 seconds of proof of work, and by then
+   contract with a call that took 99 seconds of proof of work, and by then
    somebody had fused some. It brought the client to block 102. The first of its
    two Bitcoin nodes did not answer, so it followed the second one and told its
    operator. Then it made room for blocks to come with six calls of `fill`.
@@ -128,14 +128,14 @@ To them the node looked like one that has lost its network or still catches up
 with it. Each said so and stopped before it did anything.
 
 The relayer has the receipts of 79 calls, all of them successful, with
-52,173,420 gas and 1,084,341 for the dearest, of the 2 million that the flow
+52,173,520 gas and 1,084,341 for the dearest, of the 2 million that the flow
 gives each call. Its alerts went to a webhook, and it raised no others than
 those of its plasma, of the first Bitcoin node, which every start repeats, of
 its Zenon node, of the pause, of the announced change, of the gateway and of its
-own executor. It gave 87 signs of life to a monitor.
+own executor. It gave 89 signs of life to a monitor.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call with a
 receipt.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52975879011/job/164022903644)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53004174267/job/164117618462)
 
 It came to that in steps, and each of these runs passed. The minutes count once
 the devnet is up:
@@ -191,6 +191,7 @@ the devnet is up:
 | [`d80e896`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52825092033/job/163520321950) | 30 | 104 | Nothing in the flow. The storage quota is read from the same batch as everything else, and the depositor's wallet pays again only six blocks after a payment has lost its coins. One run before it passed with that, at [`2b51232`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52820834643/job/163505895819) |
 | [`43c54d7`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52915940844/job/163824359908) | 31 | 106 | Nothing in the flow. A program makes its next call only once the last one lies six Momentums deep, and right after the account's last block. A block whose Momentum a longer chain has replaced goes out again. The payout also needs an authorization that lies twelve Momentums deep, where the program asks for an hour by default. Three runs before it passed with some of that: at [`67691eb`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52882182634/job/163713357017), [`123648d`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52901420637/job/163776877142) and [`c0ed2a2`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52906974715/job/163795019071) |
 | [`781603f`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52975879011/job/164022903644) | 31 | 105 | Nothing in the flow. `light-deploy.ts` names the contract only once Settlement's receive of the deployment lies six Momentums deep, and reads the quota again before it buys. The run before it, at [`4832687`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52964140570/job/163983980754), passed too. Since that one the programs find their account's last call behind any number of payments, and the wallet its deposit in any output |
+| [`68cf3f4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53004174267/job/164117618462) | 31 | 106 | Nothing in the flow. The programs say why a Bitcoin node turned them away |
 
 From `4403570` to `4a073f8` the depositor's calls took the same gas in every
 run, but for three units in a registration. In the latest run the authorization
