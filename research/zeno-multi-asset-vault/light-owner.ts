@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto"
 import { chainId } from "zeno-client"
 import { QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
-import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
+import { LIGHT_PLASMA_LIMIT, python, SEARCH_TIMEOUT_MS } from "./light-relayer-service.js"
 import type { ModuleRules } from "./light-rules.js"
 import {
   checkCommon, checkNode, ConfigError, isInteger, isText, retried, type CallRecord, type KeyConfig, type NodeConfig, type Snapshot,
@@ -180,7 +180,7 @@ export function lightIO(
           kept: rules.client.kept, settled: way === "deposit" ? rules.funding : rules.refund, csvDelay: rules.csvDelay, room: rules.room,
         },
         ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
-      })), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
+      }), SEARCH_TIMEOUT_MS), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
     },
     wait: waiter(client),
   }

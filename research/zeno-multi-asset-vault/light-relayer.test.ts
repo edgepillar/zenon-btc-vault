@@ -465,13 +465,15 @@ test("a decision that fails says why", async () => {
   try {
     await writeFile(join(directory, "regtest.py"), "class RegtestError(RuntimeError): pass\n")
     await writeFile(join(directory, "decision.py"), [
-      "import json, sys", "from regtest import RegtestError", "asked = json.load(sys.stdin)", "print('first')",
-      "if asked == 'node': raise RegtestError('The node is down')", "if asked == 'key': {}['tx']", "print(json.dumps([asked]))",
+      "import json, sys, time", "from regtest import RegtestError", "asked = json.load(sys.stdin)", "print('first')",
+      "if asked == 'node': raise RegtestError('The node is down')", "if asked == 'key': {}['tx']",
+      "if asked == 'long': time.sleep(60)", "print(json.dumps([asked]))",
     ].join("\n"))
-    const ask = async (input: string) => await python(directory, ["decision"], JSON.stringify(input))
+    const ask = async (input: string, timeout?: number) => await python(directory, ["decision"], JSON.stringify(input), timeout)
     assert.deepEqual(await ask("all"), ["all"])
     await assert.rejects(ask("node"), { message: "The decision ended with 1: The node is down" })
     await assert.rejects(ask("key"), { message: "The decision ended with 1: KeyError: 'tx'" })
+    await assert.rejects(ask("long", 2_000), { message: "The decision took too long" })
   } finally {
     await rm(directory, { recursive: true })
   }
