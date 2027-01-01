@@ -151,10 +151,11 @@ class ZenonWalletTests(unittest.TestCase):
     def test_one_line_each_way(self):
         wallet = self.wallet('{"timestamp": 7}\n', '{"block": "ab"}\n', '{"ptlc_id": null}\n', '{"amount": "9"}\n',
                              '{"available": 5, "unlock": 2}\n')
-        self.assertEqual((wallet.address, wallet.timestamp(), wallet.unlock(PTLC_ID, "5e"), wallet.find_lock("7a"),
+        self.assertEqual((wallet.address, wallet.timestamp(), wallet.unlock(PTLC_ID, "5e"), wallet.find_lock("7a", 31),
                           wallet.balance("zts1"), wallet.plasma()), ("z1", 7, "ab", None, 9, (5, 2)))
-        self.assertEqual([json.loads(line)["op"] for line in self.requests],
-                         ["frontier", "unlock", "find_lock", "balance", "plasma"])
+        asked = [json.loads(line) for line in self.requests]
+        self.assertEqual([request["op"] for request in asked], ["frontier", "unlock", "find_lock", "balance", "plasma"])
+        self.assertEqual(asked[2], {"op": "find_lock", "point": "7a", "confirmations": 31})
 
     def test_a_refusal_or_an_outage_is_not_the_end_but_a_cut_line_is(self):
         with self.assertRaisesRegex(ZenonRefusal, "refused reclaim: too early"):

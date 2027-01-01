@@ -41,4 +41,4 @@ jobs:
           done
           go vet -mod=readonly ./internal/node
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          WORLDS=500:15 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
+          WORLDS=500:20 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12

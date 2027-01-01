@@ -33,8 +33,8 @@ import (
 const (
 	// How many Momentums a program waits for until it counts a lock as made or as closed, as the swap's terms say.
 	worldsDepth = 6
-	// How often a program asks for one thing in a rough world, and in a calm one.
-	roughAsks, calmAsks = 300, 20
+	// How often the programs may ask in the rough part of a world, and how often for one thing in the calm part.
+	roughAsks, calmAsks = 1_500, 40
 	// A wallet has enough plasma for all blocks that can be pending at once, so none has to work for long.
 	worldsQSR = 4_000
 )
@@ -56,6 +56,7 @@ type laneAWorlds struct {
 	mutex  sync.Mutex
 	random *rand.Rand
 	rough  bool
+	asks   int // how often the programs have asked since the swap began
 	away   int // how many more requests the node does not answer
 	course []string
 	counts map[string]int      // how often each thing has happened on this chain
@@ -63,7 +64,9 @@ type laneAWorlds struct {
 
 	// Only acts use these.
 	floor, calls uint64 // the heights of the chain and of the contract at which the swap began
-	deep         bool   // whether a longer chain has taken the place of more Momentums than a program waits for
+	peak         uint64 // the highest that the chain has been
+	deep         bool   // whether the chain has lost as many Momentums as a program waits for
+	shorter      int    // how often the chain has lost Momentums without getting others at once
 	// The crowd fills a Momentum while a place costs no more than `most` times the least price, and bids so many
 	// percent of the lowest price then.
 	most, bid uint64
@@ -72,9 +75,10 @@ type laneAWorlds struct {
 // laneASwap is one lock, and what its two parties make of it.
 type laneASwap struct {
 	laneALock
-	expiry uint64
-	opens  bool        // whether the recipient learns the secret
-	made   chan string // the lock, or nothing if the locker has none
+	point          []byte
+	amount, expiry uint64
+	opens          bool        // whether the recipient learns the secret
+	made           chan string // the lock, or nothing if the locker has none
 	// none is whether the locker's wallet has said that there is no lock for the point, and closed whether the
 	// recipient's has said that the lock has paid it, for as long as a program waits.
 	none, closed bool
@@ -186,13 +190,15 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 		return
 	}
 	depth = min(depth, int(height-c.floor))
-	c.deep = c.deep || depth >= worldsDepth
+	c.peak = max(c.peak, height)
+	c.deep = c.deep || c.peak-(height-uint64(depth)) >= worldsDepth
 	c.note("  the chain loses %d of %d Momentums, longer %v", depth, height, longer)
 	c.count("forks")
 	if err := c.chain.MomentumPool().RollbackTo(height - uint64(depth)); err != nil {
 		c.t.Fatal(err)
 	}
 	if !longer {
+		c.shorter++
 		return
 	}
 	c.mutex.Lock()
@@ -300,9 +306,9 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *laneAWorlds) disturb() {
 	switch c.number(200) {
 	case 0, 1, 2, 3:
-		depth := 1 + c.number(3)
-		if c.chance(0.2) {
-			depth = 1 + c.number(12)
+		depth := 1 + c.number(worldsDepth-1)
+		if c.chance(0.05) {
+			depth = 1 + c.number(2*worldsDepth)
 		}
 		longer := c.chance(0.8)
 		c.act(func() { c.fork(depth, longer) })
@@ -330,13 +336,20 @@ func (c *laneAWorlds) disturb() {
 // ask has a program ask its wallet until the answer is more than that only time can tell. If the wallet has been
 // killed, it starts again, and the answer is nil.
 func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) laneAFields {
-	limit := calmAsks
-	if c.mutex.Lock(); c.rough {
-		limit = roughAsks
-	}
-	c.mutex.Unlock()
 	var answer laneAFields
-	for range limit {
+	var shorter int
+	for asked := 1; ; asked++ {
+		c.mutex.Lock()
+		c.asks++
+		stuck := c.rough && c.asks > roughAsks || !c.rough && asked > calmAsks
+		c.mutex.Unlock()
+		if stuck {
+			c.t.Errorf("the wallet never answers %s: %v", op, answer)
+			return laneAFields{"error": "never"}
+		}
+		if op == "observe" {
+			c.act(func() { shorter = c.shorter })
+		}
 		answer = <-wallet.send(op, fields)
 		if answer == nil && wallet.killed.Load() {
 			_ = wallet.process.Wait()
@@ -346,14 +359,12 @@ func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) la
 		if answer == nil || answer["unavailable"] == nil {
 			c.note("%s: %v", op, answer)
 			if op == "observe" && answer["momentum_hash"] != nil {
-				c.act(func() { c.check(answer) })
+				c.act(func() { c.check(answer, shorter) })
 			}
 			return answer
 		}
 		c.note("%s: %v", op, answer)
 	}
-	c.t.Errorf("the wallet never answers %s: %v", op, answer)
-	return laneAFields{"error": "never"}
 }
 
 // insist asks again after each time that the wallet was killed.
@@ -411,8 +422,9 @@ func (c *laneAWorlds) outcome(id types.Hash) (made, gone uint64, closed *operato
 	return made, gone, closed
 }
 
-// check compares what a wallet says about a lock with the chain, unless that has changed since.
-func (c *laneAWorlds) check(view laneAFields) {
+// check compares what a wallet says about a lock with the chain, unless that has changed since. A wallet can see that
+// the contract has closed the lock in a Momentum that the chain loses right after, and it cannot know that.
+func (c *laneAWorlds) check(view laneAFields, shorter int) {
 	momentum, err := types.ParseHash(view["momentum_hash"].(string))
 	if err != nil {
 		c.t.Error(err)
@@ -428,6 +440,9 @@ func (c *laneAWorlds) check(view laneAFields) {
 	}
 	height := uint64(view["height"].(float64))
 	made, gone, _ := c.outcome(id)
+	if view["expiry"] == nil && c.shorter > shorter {
+		return
+	}
 	if open := made > 0 && made <= height && (gone == 0 || gone > height); open != (view["expiry"] != nil) {
 		c.t.Errorf("the lock was there from %d to %d, and the wallet said: %v", made, gone, view)
 	} else if open && view["lock_height"] != float64(made) {
@@ -435,9 +450,36 @@ func (c *laneAWorlds) check(view laneAFields) {
 	}
 }
 
-// counterparty is the program of the party that locks the ZNN.
-func (c *laneAWorlds) counterparty(s *laneASwap) {
+// try asks once. The answer is nil if the wallet has been killed or cannot tell.
+func (c *laneAWorlds) try(wallet *laneAWallet, op string, fields laneAFields) laneAFields {
+	answer := <-wallet.send(op, fields)
+	c.note("%s once: %v", op, answer)
+	if answer == nil && wallet.killed.Load() {
+		_ = wallet.process.Wait()
+		wallet.start(operatorsChainID)
+	}
+	if answer["unavailable"] != nil {
+		return nil
+	}
+	return answer
+}
+
+// counterparty is the program of the party that locks the ZNN. Its operator can have left another swap half done, and
+// then the same wallet still has that one's lock to look after.
+func (c *laneAWorlds) counterparty(s, other *laneASwap) {
 	defer close(s.made)
+	if other != nil {
+		for range 1 + c.number(3) {
+			if c.try(c.locker, "lock", other.fields) != nil {
+				break
+			}
+		}
+		defer func() {
+			if c.chance(0.7) {
+				other.none = c.insist(c.locker, "find_lock", other.fields)["ptlc_id"] == nil
+			}
+		}()
+	}
 	op := "lock"
 	answer := c.ask(c.locker, op, s.fields)
 	for answer == nil {
@@ -555,88 +597,111 @@ func (c *laneAWorlds) close(wallet *laneAWallet, op string, fields laneAFields) 
 	}
 }
 
+// plan draws a lock. It can expire before it is there, or while the swap goes on.
+func (c *laneAWorlds) plan(name string) *laneASwap {
+	c.t.Helper()
+	s := &laneASwap{laneALock: newLaneALock(c.chain, name, c.recipient), made: make(chan string, 1),
+		opens: c.chance(0.8), amount: uint64(1 + c.number(int(operatorsAmount))), expiry: c.chain.slot + 86_400}
+	switch kind := c.number(10); {
+	case kind == 0:
+		s.expiry = c.chain.slot + 10*uint64(c.number(6))
+	case kind < 5:
+		s.expiry = c.chain.slot + 10*uint64(20+c.number(60))
+	}
+	s.fields["amount"], s.fields["expiry"] = strconv.FormatUint(s.amount, 10), s.expiry
+	s.fields["confirmations"] = worldsDepth
+	point, err := hex.DecodeString(s.fields["point"].(string))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	s.point = point
+	c.note("%s: %d ZNN until %d, opens %v", name, s.amount, s.expiry, s.opens)
+	return s
+}
+
+// locks lists the locks that the contract has made for the locker and the swap's point.
+func (c *laneAWorlds) locks(s *laneASwap) (made []types.Hash) {
+	c.t.Helper()
+	for _, call := range c.about(s.point) {
+		if call.is(c.locker.address, ptlc.SelectorCreate, 0) {
+			made = append(made, call.send.Hash)
+		}
+	}
+	if len(made) > 1 || s.none && !c.deep && len(made) > 0 {
+		c.t.Errorf("the locker's wallet has made the locks %v, and has said that there is none: %v", made, s.none)
+	}
+	return made
+}
+
 // swap plays one swap in a rough world, and compares its end with the chain in a calm one.
 func (c *laneAWorlds) swap(seed uint64) {
 	c.t.Helper()
 	chain := c.chain
 	c.random = rand.New(rand.NewPCG(seed, 0))
 	c.momentums(3, 0)
-	c.floor, c.deep, c.given, c.course, c.away = chain.MomentumPool().Height(), false, nil, nil, 0
+	c.floor, c.deep, c.given, c.course = chain.MomentumPool().Height(), false, nil, nil
+	c.peak, c.asks, c.away = c.floor, 0, 0
 	c.calls = c.height(types.PtlcContract)
 	before := [2]common.Uint256{chain.balance(c.locker.address), chain.balance(c.recipient.address)}
 
-	s := &laneASwap{laneALock: newLaneALock(chain, fmt.Sprint("world ", seed), c.recipient),
-		opens: c.chance(0.8), made: make(chan string, 1)}
-	amount := uint64(1 + c.number(int(operatorsAmount)))
-	s.expiry = chain.slot + 86_400
-	switch kind := c.number(10); {
-	case kind == 0:
-		s.expiry = chain.slot + 10*uint64(c.number(6))
-	case kind < 5:
-		s.expiry = chain.slot + 10*uint64(20+c.number(60))
+	swaps := []*laneASwap{c.plan(fmt.Sprint("world ", seed)), nil}
+	if c.chance(0.5) {
+		swaps[1] = c.plan(fmt.Sprint("world ", seed, ", left half done"))
 	}
-	s.fields["amount"], s.fields["expiry"] = strconv.FormatUint(amount, 10), s.expiry
 	if len(chain.crowd) > 0 {
 		c.most, c.bid = uint64(c.number(6)), uint64(100+c.number(150))
+		c.note("the crowd pays up to %d times the least price, and bids %d%% of the lowest", c.most, c.bid)
 	}
-	c.note("seed %d: %d ZNN until %d, opens %v, crowd up to %d with %d%%", seed, amount, s.expiry, s.opens, c.most, c.bid)
 	c.rough = true
-	c.run(func() { c.counterparty(s) }, func() { c.depositor(s) })
+	c.run(func() { c.counterparty(swaps[0], swaps[1]) }, func() { c.depositor(swaps[0]) })
 	c.rough, c.most = false, 0
+	if swaps[1] == nil {
+		swaps = swaps[:1]
+	}
 
 	// Whatever the network still has of the wallets' blocks, and of the contract's answers, comes now.
 	for _, block := range c.given {
 		c.send(block)
 	}
 	c.momentums(4, 0)
-	point, err := hex.DecodeString(s.fields["point"].(string))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	locks := func() (made []types.Hash) {
-		for _, call := range c.about(point) {
-			if call.is(c.locker.address, ptlc.SelectorCreate, 0) {
-				made = append(made, call.send.Hash)
-			}
+	for _, s := range swaps {
+		c.locks(s)
+		if signed := c.signed(s.point); len(signed) > 1 {
+			c.count("locks signed more than once")
 		}
-		return made
-	}
-	if signed := len(c.signed(point)); signed > 1 {
-		c.count("locks signed more than once")
-	}
-	if made := locks(); len(made) > 1 || s.none && len(made) > 0 {
-		c.t.Errorf("the locker's wallet has made the locks %v, and had said that there is none: %v", made, s.none)
-		return
 	}
 	c.run(func() {
-		found := c.ask(c.locker, "find_lock", s.fields)["ptlc_id"]
-		var made []types.Hash
-		c.act(func() { made = locks() })
-		if len(made) > 1 || (found != nil) != (len(made) == 1) || found != nil && found != made[0].String() {
-			c.t.Errorf("the wallet has found lock %v, and made %v", found, made)
-			return
-		}
-		if found != nil {
-			c.end(s, made[0])
+		for _, s := range swaps {
+			found := c.ask(c.locker, "find_lock", s.fields)["ptlc_id"]
+			var made []types.Hash
+			c.act(func() { made = c.locks(s) })
+			if (found != nil) != (len(made) == 1) || found != nil && found != made[0].String() {
+				c.t.Errorf("the wallet has found lock %v, and made %v", found, made)
+			} else if found != nil {
+				c.end(s, made[0])
+			}
+			s.none = found == nil
 		}
 	})
-	paid, outcome := common.ZeroUint256(), "no lock"
-	if made := locks(); len(made) == 1 {
-		outcome = "reclaimed"
-		_, _, closed := c.outcome(made[0])
-		if closed != nil && closed.answer.DescendantBlocks[0].ToAddress == c.recipient.address {
-			paid, outcome = common.FromUint64(amount), "paid"
+	for _, s := range swaps {
+		outcome := "no lock"
+		if made := c.locks(s); len(made) == 1 {
+			outcome = "reclaimed"
+			_, _, closed := c.outcome(made[0])
+			if closed != nil && closed.answer.DescendantBlocks[0].ToAddress == c.recipient.address {
+				outcome = "paid"
+				before[0], _ = before[0].Sub(common.FromUint64(s.amount))
+				before[1], _ = before[1].Add(common.FromUint64(s.amount))
+			}
 		}
+		c.count("swaps: " + outcome)
 	}
-	c.count("swaps: " + outcome)
 	if c.deep {
-		c.count("swaps with a deep fork")
+		c.count("worlds with a deep fork")
 	}
-	left, _ := before[0].Sub(paid)
-	more, _ := before[1].Add(paid)
 	now := [2]common.Uint256{chain.balance(c.locker.address), chain.balance(c.recipient.address)}
-	if now != [2]common.Uint256{left, more} {
-		c.t.Errorf("the parties had %v ZNN and have %v, and the lock has paid %v", before, now, paid)
+	if now != before {
+		c.t.Errorf("the parties have %v ZNN and not %v", now, before)
 	}
 }
 
@@ -697,6 +762,11 @@ func (c *laneAWorlds) end(s *laneASwap, id types.Hash) {
 	}
 }
 
+// story is the course of the swap, or its end.
+func (c *laneAWorlds) story() string {
+	return strings.Join(c.course[max(0, len(c.course)-300):], "\n")
+}
+
 func (c *laneAWorlds) height(address types.Address) uint64 {
 	c.t.Helper()
 	store, release := c.chain.MomentumPool().GetFrontierMomentumStore()
@@ -729,7 +799,7 @@ func TestVaultLaneAWalletWorlds(t *testing.T) {
 			}
 			chain := newOperatorsChain(t.Context(), t, 0, crowd...)
 			c := &laneAWorlds{t: t, chain: chain, acts: make(chan laneAAct), counts: map[string]int{}}
-			c.locker = newLaneAWallet(chain, operatorsAmount*count, worldsQSR)
+			c.locker = newLaneAWallet(chain, 2*operatorsAmount*count, worldsQSR)
 			c.recipient = newLaneAWallet(chain, 0, worldsQSR)
 			for name, wallet := range map[string]*laneAWallet{"the locker": c.locker, "the recipient": c.recipient} {
 				server := httptest.NewServer(&laneAGate{c, wallet, name})
@@ -740,10 +810,10 @@ func TestVaultLaneAWalletWorlds(t *testing.T) {
 				began := time.Now()
 				c.swap(seed)
 				if t.Failed() {
-					t.Fatalf("world %d:\n%s", seed, strings.Join(c.course, "\n"))
+					t.Fatalf("world %d:\n%s", seed, c.story())
 				}
 				if took := time.Since(began); took > 20*time.Second {
-					t.Logf("world %d took %v:\n%s", seed, took, strings.Join(c.course, "\n"))
+					t.Logf("world %d took %v:\n%s", seed, took, c.story())
 				}
 			}
 			t.Logf("%d worlds: %v", count, c.counts)

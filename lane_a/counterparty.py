@@ -361,7 +361,7 @@ class Counterparty:
                 if self.zenon.observe(ptlc_id).expiry is not None:
                     raise
                 # The wallet can have signed the lock twice, and a reorganization can put one in the other's place.
-                found = self.zenon.find_lock(self.record["point"])
+                found = self.find_lock()
                 if found not in (None, ptlc_id):
                     self.record.update(ptlc_id=found)
                     raise
@@ -373,6 +373,10 @@ class Counterparty:
             outcome.update(self.sent_payout())
         log("counterparty", outcome["status"].upper(), **outcome)
         return outcome
+
+    def find_lock(self):
+        """The lock on this swap's point, or None once it is as sure that there is none as a lock has to be."""
+        return self.zenon.find_lock(self.record["point"], self.terms.refund.lock_confirmations)
 
     def sent_payout(self):
         """The payout, unless something else has spent the vault. Nodes can still have it, and then this party gets the
@@ -403,7 +407,7 @@ class Counterparty:
         if "ptlc_id" not in self.record:
             ptlc_id = None
             if "expiry" in self.record:
-                ptlc_id, = self.patience.until(lambda: (self.zenon.find_lock(self.record["point"]),), OSError)
+                ptlc_id, = self.patience.until(lambda: (self.find_lock(),), OSError)
             if ptlc_id is None:
                 return {"status": "nothing_locked"}
             self.record.update(ptlc_id=ptlc_id)

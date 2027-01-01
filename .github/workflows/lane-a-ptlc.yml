@@ -44,6 +44,9 @@ on:
       first_swap:
         description: Play only random swaps, 40,000 of each kind from this seed on
         default: ''
+      first_world:
+        description: Play only random worlds of the Zenon wallets, 8,000 on each of two chains from this seed on
+        default: ''
 
 permissions:
   contents: read
@@ -55,7 +58,7 @@ env:
 
 jobs:
   lane-a:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && !inputs.first_world && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -181,13 +184,13 @@ jobs:
           ' "$work/adaptor-tests.jsonl"
           # A party's Zenon wallet, killed at the worst moments, cut off from its
           # node, and with a node that drops its blocks or has no peers.
-          for name in operators wallet; do
+          for name in operators wallet worlds; do
             fixture="internal/node/lane_a_vault_${name}_test.go"
             test ! -e "$fixture"
             cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "$fixture"
           done
           timeout --kill-after=10s 6m go test -mod=readonly -count=1 -json -timeout=5m -parallel=4 \
-            -run '^TestVaultLaneAWallet' ./internal/node | tee "$work/wallet-tests.jsonl"
+            -run '^TestVaultLaneAWallet' -skip 'Worlds$' ./internal/node | tee "$work/wallet-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
               ["TestVaultLaneAWallet", "TestVaultLaneAWallet/answer_lost",
@@ -198,6 +201,14 @@ jobs:
                "TestVaultLaneAWalletPeers", "TestVaultLaneAWalletProxy", "TestVaultLaneAWalletRefusal",
                "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
           ' "$work/wallet-tests.jsonl"
+          # Both parties' wallets at once, in worlds where all of that can come at any time.
+          LANE_A_WORLDS=1:40 timeout --kill-after=10s 4m go test -mod=readonly -count=1 -json -timeout=3m \
+            -run '^TestVaultLaneAWalletWorlds$' ./internal/node | tee "$work/worlds-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAWalletWorlds", "TestVaultLaneAWalletWorlds/alone",
+               "TestVaultLaneAWalletWorlds/in_a_crowd"]
+          ' "$work/worlds-tests.jsonl"
           # Each party's own program with its own Bitcoin node, Zenon node and
           # Zenon wallet, killed at the worst moments. The four swaps run side by
           # side, with the amounts of the Signet pilot.
@@ -214,7 +225,7 @@ jobs:
   # each party runs another as its own user. Nobody can skip the time until a
   # lock expires, so the swap without a payout has one of ten minutes.
   daemons:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && !inputs.first_world && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -294,3 +305,51 @@ jobs:
           export LANE_A_SWAPS=4000 LANE_A_FIRST_SWAP=$((FIRST_SWAP + 4000 * PART))
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
             xargs -P 4 -I KIND timeout --kill-after=10s 20m python3 -B -m unittest tests.test_lane_a_world.KIND
+
+  wallets:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zenon-network/go-zenon
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Build the parties' Zenon wallet
+        working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh
+      - name: Play random worlds that the other jobs do not play
+        working-directory: zenon-source
+        shell: bash
+        env:
+          FIRST_WORLD: ${{ inputs.first_world }}
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$FIRST_WORLD" =~ ^[1-9][0-9]{2,11}$ ]]
+          for name in node operators wallet worlds; do
+            cp "../research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
+          done
+          go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
+          cd internal/node
+          failed=0
+          # Each chain has only a few worlds, since it gets slower as it grows.
+          for round in {0..19}; do
+            export LANE_A_WORLDS="$((FIRST_WORLD + 800 * PART + 40 * round)):40"
+            timeout --kill-after=10s 11m "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWalletWorlds$' \
+              -test.timeout=10m -test.v > "$RUNNER_TEMP/worlds.log" 2>&1 || failed=1
+            grep '^ ' "$RUNNER_TEMP/worlds.log"
+          done
+          exit "$failed"
