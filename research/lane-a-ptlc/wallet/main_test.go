@@ -671,6 +671,15 @@ func TestALockAndWhatClosedIt(t *testing.T) {
 	if entry, err := p.entry(id); err != nil || entry["lock_height"] != uint64(42) || entry["amount"] != "7" {
 		t.Errorf("%v, %v", entry, err)
 	}
+	// The chain can go on and come back while the wallet looks. Then the lock is from a Momentum that is no more.
+	p.patience = 50 * time.Millisecond
+	for height, fits := range map[uint64]bool{99: true, 100: true, 101: false} {
+		confirm(made, height)
+		view, err := p.observe(request{PtlcID: id})
+		if errors.As(err, new(later)) == fits || fits && view["lock_height"] != height {
+			t.Errorf("a lock from Momentum %d, and the last one is 100: %v, %v", height, view, err)
+		}
+	}
 	data := func(id types.Hash) []byte { return append([]byte("name"), id[:]...) }
 	// The node shows the contract with its pending blocks, and the wallet what the Momentums hold.
 	another := remote{Counterpart: &remote{Data: data(name("lock", 1))}}

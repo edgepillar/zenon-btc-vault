@@ -800,7 +800,8 @@ func (p *account) now(request) (answer, error) {
 
 // observe gives a lock and the frontier from one view of the chain. The node
 // answers one question at a time, so the frontier has to be the same before
-// and after the others.
+// and after the others. If the chain has gone on and come back meanwhile, the
+// lock can come from a Momentum that is no more.
 func (p *account) observe(asked request) (answer, error) {
 	for end := time.Now().Add(p.patience); time.Now().Before(end); {
 		before, err := p.now(asked)
@@ -816,6 +817,9 @@ func (p *account) observe(asked request) (answer, error) {
 			return nil, err
 		}
 		if before["momentum_hash"] != after["momentum_hash"] {
+			continue
+		}
+		if made, open := lock["lock_height"]; open && made.(uint64) > after["height"].(uint64) {
 			continue
 		}
 		after["ptlc_id"] = asked.PtlcID
