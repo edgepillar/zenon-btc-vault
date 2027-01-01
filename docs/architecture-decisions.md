@@ -634,10 +634,11 @@ one gets the
 now and then only once the program runs again. At the end the wallet of the
 party that has the BTC must be able to spend it. CI plays 60 of these swaps with
 each change and 9,000 others on request. Of the first
-[57,607](evidence-history.md) all but 108 ended as the rules say, and those 108
+[74,707](evidence-history.md) all but 109 ended as the rules say, and those 109
 stopped over faults of the test itself. They also showed that a node which gave
-no answer for a moment could end a program, and that a depositor which died
-after its first request could not begin again. Both are fixed.
+no answer for a moment could end a program, that a depositor which died after
+its first request could not begin again, and that a signer which died while it
+wrote its key could not start again. All three are fixed.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
@@ -796,16 +797,19 @@ the last one the depositor takes its refund and the counterparty its ZNN. Its
 lock takes ten minutes to expire and not twelve hours as on the tests' nodes,
 because here nobody can skip that time.
 
-CI runs all of this with the release candidate v1.0.0-rc1 of 31 December 2026,
-the first of go-zenon-v1 in Zenon's own repository, `zenon-network/go-zenon`.
-Until then it ran v0.1.0-rc2 from the repository in which go-zenon-v1 began, and
-the Signet pilots ran the older `124b4ced`. With the new one all of these swaps
-[passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53022737538)
-that day, and so did one
-[between two machines](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056),
-which passed
-[again](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53119214830)
-with the wallet of 1 January 2027.
+CI runs all of this with the release candidate v1.0.0-rc2 of 1 January 2027. The
+one before it, v1.0.0-rc1 of the day before, was the first of go-zenon-v1 in
+Zenon's own repository, `zenon-network/go-zenon`. Until then CI ran v0.1.0-rc2
+from the repository in which go-zenon-v1 began, and the Signet pilots ran the
+older `124b4ced`. With each candidate all of these swaps passed on the day it
+came out,
+[the first](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53022737538)
+and
+[the second](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53185595819),
+and so did one between two machines, with
+[the first](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056)
+and
+[the second](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53186179241).
 
 ## Lane A adaptor backend
 
