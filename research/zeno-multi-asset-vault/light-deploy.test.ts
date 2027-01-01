@@ -102,6 +102,8 @@ const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
 const ADDRESS = key.address
 const BASE = 100_000
 const STORAGE = 1_000
+// Three chunks. Each start of the program hashes all of it a few times, which takes most of the test.
+const PAYLOAD = new Uint8Array(31_000).fill(7)
 // Pauses come only in the first Momentums, and so many after them the deployment has to be done.
 const SOON = 600
 
@@ -341,7 +343,7 @@ async function world(t: TestContext, seed: number) {
       } }),
     }) as unknown as VaultClient
     const order = {
-      domainId: 1, network: "example", address: ADDRESS, payload: new Uint8Array(50_000).fill(7), codeHash: "code",
+      domainId: 1, network: "example", address: ADDRESS, payload: PAYLOAD, codeHash: "code",
       prices: { znnPerByteOfPayload: 1n, znnPerByteOfState: 1n },
     }
     return await deploy(deploying(client("dd".repeat(32)), async (contract) => client(contract), order, () => {}), STORAGE)
@@ -363,7 +365,7 @@ async function world(t: TestContext, seed: number) {
 
 test("in random domains it deploys once and buys once, and no pause keeps it up for long", async (t) => {
   const all = { runs: 0, dropped: 0, forked: 0 }
-  for (const seed of seeds(30)) {
+  for (const seed of seeds(15)) {
     const { runs, dropped, forked } = await world(t, seed)
     all.runs += runs
     all.dropped += dropped

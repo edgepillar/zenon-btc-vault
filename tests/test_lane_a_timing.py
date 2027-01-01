@@ -4,8 +4,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.timing import (
-    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds,
-    late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window,
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, NotYet, RefundBudget, ZenonLockObservation,
+    block_wait_seconds, late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window,
     require_refund_first,
 )
 from mock_release import Withdrawal
@@ -129,20 +129,51 @@ class RefundFirstTests(unittest.TestCase):
                 replace(self.BUDGET, tolerance=tolerance)
 
 
-class DisclosureDepthTests(unittest.TestCase):
-    def test_the_secret_waits_for_a_buried_funding(self):
-        funding = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
-        withdrawal = Withdrawal("zenon:1777", "lane-a", LOCK.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
-        budget = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
-                                  bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
+class DisclosureWindowTests(unittest.TestCase):
+    FUNDING = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
+    WITHDRAWAL = Withdrawal("zenon:1777", "lane-a", LOCK.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
+    BUDGET = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
+                              bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
 
-        def check(tip):
-            with patch("lane_a.timing.current_funding_tip", return_value=tip):
-                return require_disclosure_window(Mock(), withdrawal, funding, approved_lock=LOCK,
-                                                 observe_lock=lambda _: LOCK, budget=budget)
+    def check(self, tip=101, *, lock=LOCK, seen=None, best=("best", "best"), **changes):
+        """`seen` is what the Zenon node shows before and after the look at Bitcoin, and `best` its tip then."""
+        with patch("lane_a.timing.current_funding_tip", side_effect=[tip]):
+            return require_disclosure_window(
+                Mock(**{"call.side_effect": best}), replace(self.WITHDRAWAL, **changes), self.FUNDING,
+                approved_lock=lock, observe_lock=Mock(side_effect=seen or (lock, lock)), budget=self.BUDGET)
+
+    def test_the_secret_waits_for_a_buried_funding(self):
         with self.assertRaisesRegex(RegtestError, "not buried deeply enough"):
-            check(100)
+            self.check(100)
         # Between the second confirmation and the last height at which three blocks still end before the refund.
-        self.assertEqual([check(101), check(102)], [101, 102])
+        self.assertEqual([self.check(101), self.check(102)], [101, 102])
         with self.assertRaisesRegex(RegtestError, "reaches CSV maturity"):
-            check(103)
+            self.check(103)
+
+    def test_the_depositor_keeps_the_time_for_its_claim(self):
+        """A payout that comes later could reveal the secret when the lock is about to expire."""
+        needed = self.BUDGET.bitcoin_wait_seconds + self.BUDGET.zenon_claim_seconds
+        self.assertEqual(self.check(lock=replace(LOCK, expiry=LOCK.timestamp + needed + 1)), 101)
+        with self.assertRaisesRegex(RegtestError, "claim budget reaches PTLC expiration"):
+            self.check(lock=replace(LOCK, expiry=LOCK.timestamp + needed))
+
+    def test_the_lock_stays_in_place_during_the_look_at_bitcoin(self):
+        absent = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, LOCK.ptlc_id)
+        moved = replace(LOCK, height=10)
+        for other, reason in ((absent, "absent from the current frontier"), (moved, "observation changed")):
+            for seen in ((other, LOCK), (LOCK, other)):
+                with self.subTest(reason=reason, first=seen[0] is other), self.assertRaisesRegex(RegtestError, reason):
+                    self.check(seen=seen)
+
+    def test_the_payout_belongs_to_the_approved_lock(self):
+        for changes in ({"source_network": "zenon:1778"}, {"outbox_id": "ce" * 32}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, "differs from the approved"):
+                self.check(**changes)
+
+    def test_a_block_during_the_look_at_bitcoin_only_delays_it(self):
+        moved = RegtestError("The confirmed vault block changed")
+        with self.assertRaises(NotYet):
+            self.check(moved, best=("best", "another"))
+        with self.assertRaisesRegex(RegtestError, "vault block changed") as caught:
+            self.check(moved)
+        self.assertNotIsInstance(caught.exception, NotYet)

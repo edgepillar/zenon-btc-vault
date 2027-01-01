@@ -674,16 +674,38 @@ to its account, before it makes a call and after a refusal, and receives that
 payment. The program asks it once more when the lock has been gone for 31
 Momentums.
 
-A Zenon node can keep a pending block even when the chain drops the Momentum
-that the block builds on. It can then never include that block, nor any later
-one of the account. The wallet recognizes this and signs a block for the same
-place that pays more plasma, which the node prefers.
+When the chain drops the Momentum that a pending block builds on, the block can
+never be included. go-zenon-v1 lets go of it since v1.0.0-rc1, and the wallet
+makes the block anew. An older node keeps it and includes no later one of the
+account. The wallet recognizes this too, and signs a block for the same place
+that pays more plasma, which the node prefers.
 
 Where the account lacks plasma, the wallet works for it. A request takes that no
 longer than a minute, and the next one goes on with the search, so that the
 program can look after its refund in between. If the price has risen when the
 work is done, the node refuses the block. The wallet then tries the best nonce
-that it has found so far, which is often still good enough.
+that it has found so far, which is often still good enough. Others can raise the
+price again and again, so a refusal for the price alone is never final, and a
+block that was too cheap after a crash can still appear.
+
+A Momentum has room for a certain amount of plasma. A full one takes the blocks
+first that offer the most for what they cost, and with Dynamic Plasma the lowest
+price rises after it. So a block that offers no more than the lowest price can
+wait for ever: each time the price has come back down to it, others fill the
+next Momentum. A counterparty could do that on purpose until the lock has
+expired, with QSR that it only fuses and later takes back. What a block uses of
+the account's fused plasma is free again as soon as a Momentum holds it, so the
+wallet saves none. It offers what its party has fused, but for as much as one
+more block needs, if that leaves twice the lowest price. Where others keep out a
+block and the next one in its place too, each later one does more than twice the
+work of the last. Each test run compares such offers with the node's own price
+rules in 4,000 random cases. In a test other accounts fill every Momentum in
+which a place is cheap. While the wallet offered the lowest price, a call took
+12 to 135 Momentums there. Now it takes two or three
+([run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53041595763)).
+Where the account's own plasma is not enough, it is a matter of luck: the call
+took 27 Momentums in the median of 180 runs, and 302 at most
+([runs](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53064668353)).
 
 But a depositor cannot rely on work for its claim, which has to be on the chain
 before the lock expires. With Dynamic Plasma whoever buys much work raises its
@@ -692,9 +714,11 @@ work for one claim take half a day on a processor core. So the depositor pays
 for the vault and signs only while its account has twice the plasma that a claim
 costs at the time. Only the QSR that the party itself has fused counts for that.
 Anyone can fuse some for an account and take it back later, just when the claim
-needs it. Anyone with enough fused QSR can also raise the price of plasma. On a
-public network an operator would fuse much more, and ask for a larger margin in
-the [configuration](lane-a-two-machines.md).
+needs it. Anyone with enough fused QSR can also raise the price of plasma, or
+fill the Momentums. With the node's default limits it takes some 2,000 fused QSR
+to fill one at the lowest price, and as many times that as the claim offers. On
+a public network an operator would fuse much more, and ask for a larger margin
+in the [configuration](lane-a-two-machines.md).
 
 A node sends a block to its peers when it gets the block. Before go-zenon-v1's
 v0.1.0-rc2 that was the only time. If the node had no peers at that moment, the
@@ -737,14 +761,13 @@ the last one the depositor takes its refund and the counterparty its ZNN. Its
 lock takes ten minutes to expire and not twelve hours as on the tests' nodes,
 because here nobody can skip that time.
 
-go-zenon-v1 has moved to `zenon-network/go-zenon` since, where nobody has
-released it yet, so CI stays with v0.1.0-rc2. On 31 December 2026 all of these
-tests [passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/52882840198)
-with the newest commit there, `2e61a41`. The wallet and the tests had to follow
-the module's new path and one renamed error. One test had expected that a node
-goes on holding a block after a longer chain has replaced the Momentum that it
-names. The newer node drops it, and the wallet makes the block anew in the same
-way.
+CI runs all of this with the release candidate v1.0.0-rc1 of 31 December 2026,
+the first of go-zenon-v1 in Zenon's own repository, `zenon-network/go-zenon`.
+Until then it ran v0.1.0-rc2 from the repository in which go-zenon-v1 began, and
+the Signet pilots ran the older `124b4ced`. With the new one all of these swaps
+[passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53022737538)
+that day, and so did one
+[between two machines](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056).
 
 ## Lane A adaptor backend
 

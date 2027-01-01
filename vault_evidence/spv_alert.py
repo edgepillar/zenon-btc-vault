@@ -29,6 +29,7 @@ this one says that the service failed and systemd will not restart it.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -55,6 +56,11 @@ class DeliveryError(Exception):
     """An alert that the webhook did not accept."""
 
 
+def printable(text):
+    """Whether the text is ASCII without blanks and control characters."""
+    return all(0x21 <= ord(c) <= 0x7e for c in text)
+
+
 def load_config(text):
     try:
         config = json.loads(text)
@@ -68,8 +74,13 @@ def load_config(text):
     url, source = config.get("url"), config.get("source")
     if not isinstance(url, str) or not isinstance(source, str) or not source:
         raise ConfigError("The webhook configuration needs a URL and a source")
-    parts = urlsplit(url)
-    if parts.scheme not in ("https", "http") or not parts.hostname:
+    try:
+        parts = urlsplit(url)
+        # Python looks at the port only when asked, and at blanks and other letters only when it sends the request.
+        usable = parts.scheme in ("https", "http") and parts.hostname and parts.port != 0 and printable(url)
+    except ValueError:
+        usable = False
+    if not usable:
         raise ConfigError(f"The webhook URL {url} is not an HTTP URL")
     if parts.scheme == "http" and parts.hostname not in LOOPBACK:
         raise ConfigError(f"The webhook URL {url} must use HTTPS off the loopback interface")
@@ -103,12 +114,13 @@ def read_token(config, env):
         return None
     try:
         mode = path.stat().st_mode
-        token = path.read_text().removesuffix("\n").removesuffix("\r")
+        # A byte outside ASCII becomes a character that no token may have.
+        token = path.read_text(encoding="ascii", errors="replace").removesuffix("\n").removesuffix("\r")
     except OSError as error:
         raise ConfigError(f"The token file {path} cannot be read: {error.strerror}") from None
     if mode & shared:
         raise ConfigError(f"The token file {path} is readable by others")
-    if not token or any(ord(c) < 0x21 or ord(c) > 0x7e for c in token):
+    if not token or not printable(token):
         raise ConfigError(f"The token in {path} must be one line of printable ASCII")
     return token
 
@@ -169,8 +181,8 @@ def post(url, data, token, *, attempts=ATTEMPTS, timeout=TIMEOUT_SECONDS, open_=
             last = f"answered {error.code}"
             if error.code != 429 and error.code < 500:
                 raise DeliveryError(f"The webhook {last}") from None
-        except (urllib.error.URLError, OSError) as error:
-            last = str(getattr(error, "reason", error))
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+            last = str(getattr(error, "reason", error)) or type(error).__name__
         if attempt < attempts:
             sleep(attempt)
     raise DeliveryError(f"The webhook did not accept the alert in {attempts} attempts; the last {last}"
@@ -187,12 +199,16 @@ def main(argv=None, stdin=None, env=None, post_=post):
     env = os.environ if env is None else env
     try:
         try:
-            text = Path(args.config).read_text()
+            text = Path(args.config).read_text(encoding="utf-8")
         except OSError as error:
             raise ConfigError(f"The webhook configuration {args.config} cannot be read: {error.strerror}") from None
+        except UnicodeDecodeError:
+            raise ConfigError(f"The webhook configuration {args.config} is not UTF-8") from None
         config = load_config(text)
         token = read_token(config, env)
-        alert = unit_failed_alert(env) if args.unit_failed else parse_alert((stdin or sys.stdin).read())
+        # The relayer writes UTF-8, whatever language the machine speaks. A part of it that is not still says something.
+        alert = unit_failed_alert(env) if args.unit_failed else \
+            parse_alert((stdin or sys.stdin.buffer).read().decode(errors="replace"))
     except ConfigError as error:
         print(f"SPV_ALERT_FAILED {error}", file=sys.stderr)
         return EXIT_CONFIG

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,14 +38,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 const (
@@ -59,6 +60,7 @@ const (
 	maxWait             = 5       // how many Momentums may leave a block out, although the first one usually takes it
 	maxBelow            = 16      // how many blocks to look at below those of a job, as they may be pending too
 	stretch      uint64 = 1 << 12 // how many nonces a processor tries before it looks up
+	dynamic      uint64 = 2       // the version of the first Momentums that set prices for plasma
 )
 
 // later is an error that waiting can cure.
@@ -73,6 +75,15 @@ type refusal struct {
 }
 
 func (r *refusal) Error() string { return r.Message }
+
+// tooCheap tells whether the node refuses a block only for what it offers. Others have then raised the price since the
+// wallet asked for it, or taken back what they had fused for the account. That need not last, and the next block asks
+// for the price anew.
+func tooCheap(err error) bool {
+	refused := new(refusal)
+	return errors.As(err, &refused) && slices.Contains([]string{pow.ErrBlockPriceTooSmall.Error(),
+		vmerr.ErrNotEnoughPlasma.Error(), vmerr.ErrNotEnoughTotalPlasma.Error()}, refused.Message)
+}
 
 var errRefused = errors.New("the contract refused the call")
 
@@ -124,10 +135,14 @@ func (n *node) read(result any, method string, params ...any) error {
 }
 
 type momentum struct {
+	Version   uint64     `json:"version"`
 	Chain     uint64     `json:"chainIdentifier"`
 	Hash      types.Hash `json:"hash"`
 	Height    uint64     `json:"height"`
 	Timestamp int64      `json:"timestamp"`
+	// What the next Momentum asks for a thousand units of base plasma, in fused plasma or in work.
+	FusionPrice uint64 `json:"nextFusionPrice"`
+	WorkPrice   uint64 `json:"nextWorkPrice"`
 }
 
 // remote is what the node knows about an account's block. Without a
@@ -140,6 +155,7 @@ type remote struct {
 	Acknowledged types.HashHeight `json:"momentumAcknowledged"`
 	BasePlasma   uint64           `json:"basePlasma"`
 	Plasma       uint64           `json:"usedPlasma"`
+	Fused        uint64           `json:"fusedPlasma"`
 	To           types.Address    `json:"toAddress"`
 	Data         []byte           `json:"data"`
 	Confirmation *struct {
@@ -279,7 +295,6 @@ func (p *account) unheard(before []remote, block *remote, height uint64) (at pla
 	if height < since+maxWait {
 		return at, false
 	}
-	delete(p.waiting, block.Hash)
 	first := firstPending(before)
 	at.before, at.stuck = before[:first], &before[first]
 	at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 1}
@@ -345,7 +360,11 @@ func (p *account) carryOut(work job) (*remote, error) {
 				awaited = block.Hash
 				if first, unheard := p.unheard(at.before, &block, frontier.Height); unheard {
 					// Whatever becomes of the new block, this one can still be the one that the chain holds.
-					if _, err := p.issue(work.name, blocks, blocks[own], first, frontier); err != nil {
+					_, err := p.issue(work.name, blocks, blocks[own], first, frontier)
+					if !errors.As(err, new(later)) && !tooCheap(err) {
+						delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once.
+					}
+					if err != nil {
 						return nil, later{"a block that the network has left out keeps its place: " + err.Error()}
 					}
 					return nil, later{"another block takes the place of one that the network has left out"}
@@ -364,20 +383,24 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case now != frontier:
 			continue
 		}
-		var refused bool
-		if awaited, refused, err = p.sendAgain(blocks, at.after); err != nil {
+		var refused, cheap bool
+		if awaited, refused, cheap, err = p.sendAgain(blocks, at.after); err != nil {
 			return nil, err
 		}
 		if awaited != types.ZeroHash || refused && !final(frontier.Height) {
 			continue
 		}
-		if work.draft == nil {
+		switch {
+		case work.draft != nil:
+		case cheap:
+			return nil, later{"a block of this wallet could still appear once the price falls"}
+		default:
 			return nil, p.surelyNone(blocks, at)
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
 		blocks, err = p.issue(work.name, blocks, work.draft, at, frontier)
-		if errors.As(err, new(*refusal)) && !final(frontier.Height) {
+		if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) {
 			continue
 		}
 		if err != nil {
@@ -405,24 +428,29 @@ func (p *account) issue(
 
 // sendAgain gives the node a block that has never reached it, or that it has
 // lost, if the block's place is still free. It returns the block's hash, or
-// zero if the node takes none, and then whether it has refused one.
+// zero if the node takes none, and then whether it has refused one for what it
+// does, and whether one for what it offers.
 func (p *account) sendAgain(
 	blocks []*nom.AccountBlock, after types.HashHeight,
-) (taken types.Hash, refused bool, err error) {
+) (taken types.Hash, refused, cheap bool, err error) {
 	for _, block := range slices.Backward(blocks) {
 		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
 			continue
 		}
 		err := p.publish(block)
 		if err == nil {
-			return block.Hash, false, nil
+			return block.Hash, false, false, nil
 		}
 		if errors.As(err, new(later)) {
-			return types.ZeroHash, false, err
+			return types.ZeroHash, false, false, err
 		}
-		refused = true
+		if tooCheap(err) {
+			cheap = true
+		} else {
+			refused = true
+		}
 	}
-	return types.ZeroHash, refused, nil
+	return types.ZeroHash, refused, cheap, nil
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the
@@ -466,6 +494,79 @@ func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
 		"address": p.key.Address, "blockType": block.BlockType, "toAddress": block.ToAddress, "data": block.Data,
 	})
 	return asked, err
+}
+
+// bid is what a block offers for its place, in fused plasma and in work. A full Momentum takes the blocks that offer
+// the most for each unit of their base plasma, and after it the lowest price is higher. So a block that offers no more
+// than that price can wait for ever. What a block uses of the account's plasma is free again once a Momentum holds the
+// block, so there is nothing to save. Each one offers what this party has fused for the account, but for as much as one
+// more block needs, if that leaves twice the lowest price. What others have fused counts only up to the lowest price,
+// since they can take it back.
+func (p *account) bid(asked price, at place, now momentum) (fused, difficulty uint64, err error) {
+	sum, err := p.fused()
+	if err != nil {
+		return 0, 0, err
+	}
+	var held uint64
+	for _, block := range at.before {
+		if block.Confirmation == nil {
+			held += block.Fused
+		}
+	}
+	own := pow.FusionPlasmaForQsr(sum, now.Version >= dynamic)
+	own -= min(own, held)
+	offer := func(available uint64) uint64 {
+		spare := min(own, available)
+		return max(min(asked.Fused, available), min(spare, 2*asked.Fused), spare-min(spare, asked.Fused))
+	}
+	if at.stuck == nil {
+		return offer(asked.Available), asked.Difficulty, nil
+	}
+
+	// The new block sets free what the stuck one and those after it hold, which the node does not count as available.
+	var account struct {
+		Plasma uint64 `json:"maxPlasma"`
+	}
+	if err := p.node.read(&account, "embedded.plasma.get", p.key.Address); err != nil {
+		return 0, 0, err
+	}
+	fused = offer(account.Plasma - min(account.Plasma, held))
+	perFused, perWork := now.FusionPrice, now.WorkPrice
+	if now.Version < dynamic {
+		perFused, perWork = pow.PriceScaleFactor, pow.PriceScaleFactor
+	}
+	// The network may only lack the stuck block, so the first one in its place adds next to nothing. If others outbid that
+	// one too, each new one does twice the work of the last, and as much as an eighth of the lowest price more.
+	worked, work := at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused), uint64(1)
+	if worked > 0 {
+		work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8
+	}
+	// Each kind of plasma counts by the other one's price. The offer has to reach the lowest price and beat the stuck one.
+	worth := func(fused, work uint64) *big.Int {
+		return new(big.Int).Add(product(fused, perWork), product(work, perFused))
+	}
+	lowest := new(big.Int).Div(product(asked.Base, perFused, perWork), product(pow.PriceScaleFactor))
+	stuck := worth(at.stuck.Fused, worked)
+	stuck.Mul(stuck, product(asked.Base)).Div(stuck, product(max(1, at.stuck.BasePlasma)))
+	for _, least := range []*big.Int{lowest, stuck} {
+		if lacks := least.Sub(least, worth(fused, 0)); lacks.Sign() >= 0 {
+			if lacks.Div(lacks, product(max(1, perFused))); !lacks.IsUint64() {
+				return 0, 0, later{"a place in a Momentum costs too much"}
+			}
+			work = max(work, lacks.Uint64()+1)
+		}
+	}
+	work = min(work, pow.MaxPoWPlasmaForAccountBlock(now.Version >= dynamic))
+	fused = min(fused, pow.MaxPlasmaForAccountBlock(now.Version >= dynamic)-work)
+	return fused, work * pow.PoWDifficultyPerPlasma, nil
+}
+
+func product(factors ...uint64) *big.Int {
+	result := big.NewInt(1)
+	for _, factor := range factors {
+		result.Mul(result, new(big.Int).SetUint64(factor))
+	}
+	return result
 }
 
 // work finds the nonce for a block that the account lacks plasma for, on all
@@ -530,12 +631,8 @@ func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*n
 	if err != nil {
 		return nil, err
 	}
-	block.FusedPlasma, block.Difficulty = min(asked.Fused, asked.Available), asked.Difficulty
-	if at.stuck != nil {
-		// The node compares what two blocks for one place pay for each unit of their base plasma.
-		if more := at.stuck.Plasma*asked.Base/max(1, at.stuck.BasePlasma) + 1; more > asked.Fused {
-			block.Difficulty += (more - asked.Fused) * pow.PoWDifficultyPerPlasma
-		}
+	if block.FusedPlasma, block.Difficulty, err = p.bid(asked, at, frontier); err != nil {
+		return nil, err
 	}
 	block.Nonce = nom.Nonce{}
 	if block.Difficulty > 0 {
@@ -731,13 +828,14 @@ func (p *account) observe(asked request) (answer, error) {
 }
 
 // entry is what the contract holds for a lock, or nil, with the Momentum whose
-// block created it.
+// block created it. The node also counts the contract's pending blocks, which
+// say nothing about the frontier yet.
 func (p *account) entry(id types.Hash) (answer, error) {
 	var raw json.RawMessage
 	err := p.node.ask(&raw, "embedded.ptlc.getById", id)
 	if refused := new(refusal); errors.As(err, &refused) {
 		if refused.Message == vmerr.ErrDataNonExistent.Error() {
-			return nil, nil
+			return nil, p.noneWaits(id)
 		}
 		return nil, later{"the Zenon node refused to show the lock: " + refused.Message}
 	}
@@ -768,6 +866,24 @@ func (p *account) entry(id types.Hash) (answer, error) {
 		"lock_sha256": hex.EncodeToString(digest[:]), "amount": entry.Amount, "token": entry.Token,
 		"recipient": entry.Destination, "point_type": entry.PointType, "point": hex.EncodeToString(entry.Point),
 	}, nil
+}
+
+// noneWaits is an error if the contract has an answer to a call about the lock
+// that no Momentum holds yet.
+func (p *account) noneWaits(id types.Hash) error {
+	var pending struct {
+		List []remote `json:"list"`
+	}
+	err := p.node.read(&pending, "ledger.getUnconfirmedBlocksByAddress", types.PtlcContract, 0, maxBlocks)
+	if err != nil {
+		return err
+	}
+	for _, block := range pending.List {
+		if block.Counterpart == nil || concerns(block.Counterpart.Data, id) {
+			return later{"no Momentum holds the block yet that closes the lock"}
+		}
+	}
+	return nil
 }
 
 // call is a call to the PTLC contract that still lacks its place on the chain.

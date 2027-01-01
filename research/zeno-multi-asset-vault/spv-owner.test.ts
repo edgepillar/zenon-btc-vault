@@ -339,6 +339,8 @@ test("tells how deep an input of the domain lies on the chain that the node foll
   // The newest batch is ten Momentums old.
   assert.deepEqual([await lies(259n, 10), await lies(259n, 11), await lies(258n, 11), await lies(257n, 11)], [true, false, false, true])
   assert.deepEqual([await lies(260n, 1), await lies(0n, 1_300), await lies(0n, 1_301)], [false, true, false])
+  // Each page has 50 batches. This one is on the second page, and has the inputs 120 and 121.
+  assert.deepEqual([await lies(121n, 700), await lies(122n, 700), await lies(120n, 701)], [true, false, false])
   momentum = 2_299n
   assert.equal(await lies(259n, 10), false)
   pages = 0

@@ -27,12 +27,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 const (
@@ -448,8 +449,8 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 		t.Fatalf("lock %v has become %v", first, second)
 	}
 
-	// The same happens to a block that still waits for its Momentum. The node goes on holding it, and would include no
-	// later block of the account.
+	// The same happens to a block that still waits for its Momentum. v1.0.0-rc1 lets go of it. An older node goes on
+	// holding it, and would include no later block of the account.
 	apart()
 	unlock := laneAFields{"ptlc_id": second, "secret": hex.EncodeToString(lock.secret[:])}
 	answers := recipient.send("unlock", unlock)
@@ -461,15 +462,16 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 	if answer := awaitMomentums(chain, answers); answer["unavailable"] == nil {
 		t.Fatalf("a block without its Momentum: %v", answer)
 	}
-	if left := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address); len(left) != 1 ||
-		left[0].Hash != stuck.Hash {
-		t.Fatalf("the node has let go of the block: %v", left)
+	left := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address)
+	if len(left) > 1 || len(left) == 1 && left[0].Hash != stuck.Hash {
+		t.Fatalf("the node holds other blocks: %v", left)
 	}
+	t.Logf("the node holds %d blocks without their Momentum", len(left))
 	block := recipient.insist("unlock", unlock)["block"]
 	if closed := only(ptlc.SelectorUnlock); closed.answer.Hash.String() != block || closed.send.Hash == stuck.Hash ||
 		!closed.is(recipient.address, ptlc.SelectorUnlock, 1) {
 		t.Fatalf("the unlock ended as %v", block)
-	} else if closed.send.TotalPlasma <= stuck.TotalPlasma {
+	} else if len(left) == 1 && closed.send.TotalPlasma <= stuck.TotalPlasma {
 		// Of two that pay the same, the node takes the one with the smaller hash. That would be luck.
 		t.Fatalf("the unlock pays %d plasma, and the one in its place %d", closed.send.TotalPlasma, stuck.TotalPlasma)
 	}
@@ -823,6 +825,62 @@ func TestVaultLaneAWalletView(t *testing.T) {
 		if open := view["expiry"] != nil; open != (view["height"].(float64) < float64(closed)) {
 			t.Fatalf("the lock was closed at %d, and the wallet said: %v", closed, view)
 		}
+	}
+}
+
+// Others fill the Momentums and offer more than they have to. A lock and the call that opens it go through as long as
+// this party's own plasma is worth more, and with work where it is not. How long the work takes is a matter of luck, and
+// the price moves meanwhile. The test has these Momentums to itself, since the wallets work on all processors.
+func TestVaultLaneAWalletCrowd(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	for name, sizes := range map[string]struct{ qsr, most, momentums uint64 }{
+		"plasma": {150, 2, 8}, "work": {operatorsQSR, 3, 500},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var crowd []*wallet.KeyPair
+			for seed := byte(0x80); len(crowd) < 25; seed++ {
+				crowd = append(crowd, NewDeterministicKeyPair(seed))
+			}
+			chain := newOperatorsChain(t.Context(), t, 200*time.Millisecond, crowd...)
+			locker, recipient := newLaneAWallet(chain, operatorsAmount, sizes.qsr), newLaneAWallet(chain, 0, sizes.qsr)
+			for _, party := range []*laneAWallet{locker, recipient} {
+				party.restart("-patience", "20s")
+			}
+			lock := newLaneALock(chain, name, recipient)
+			chain.most = sizes.most
+			for range 15 {
+				chain.produce(0)
+			}
+			within := func(party *laneAWallet, op string, fields laneAFields) laneAFields {
+				// The wallet signs when a place is cheapest, and that is when the others come.
+				for _, yes := chain.tempting(); !yes; _, yes = chain.tempting() {
+					chain.produce(0)
+				}
+				began := chain.MomentumPool().Height()
+				answer := party.insist(op, fields)
+				took := chain.MomentumPool().Height() - began
+				t.Logf("%s took %d Momentums", op, took)
+				if answer["error"] != nil || took > sizes.momentums {
+					t.Fatalf("%s after %d Momentums: %v", op, took, answer)
+				}
+				return answer
+			}
+			unlock := laneAFields{"secret": hex.EncodeToString(lock.secret[:])}
+			unlock["ptlc_id"] = within(locker, "lock", lock.fields)["ptlc_id"]
+			within(recipient, "unlock", unlock)
+			if chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
+				t.Fatal("the recipient must have the ZNN")
+			}
+			for _, call := range chain.calls() {
+				t.Logf("base plasma %d, fused %d, work %d", call.send.BasePlasma, call.send.FusedPlasma,
+					call.send.Difficulty/pow.PoWDifficultyPerPlasma)
+				if worked := call.send.Difficulty > 0; worked && name == "plasma" {
+					t.Fatal("an account with plasma of its own must not work")
+				}
+			}
+		})
 	}
 }
 
