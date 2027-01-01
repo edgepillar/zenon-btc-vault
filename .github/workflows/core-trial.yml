@@ -30,6 +30,8 @@ jobs:
       - env:
           PART: ${{ matrix.part }}
         run: |
+          # Each node writes its wallet to the disk again and again, and the disk of a runner can take long for that.
+          export TMPDIR=/dev/shm
           failed=0 pids=
           for each in 0 1 2 3; do
             timeout --kill-after=10s 75m python3 -B -m tests.regtest_lane_a_swaps "$RUNNER_TEMP/target/debug/lane-a-adaptor" \

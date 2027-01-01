@@ -45,6 +45,13 @@ def free_port():
         return probe.getsockname()[1]
 
 
+class PatientNode(OwnNode):
+    """The programs' view of a node, but for its time limit. Many nodes share a machine here."""
+
+    def call(self, method, *params, **options):
+        return super().call(method, *params, **{"timeout": 120, **options})
+
+
 class Bitcoind:
     """A node of Bitcoin Core without connections."""
 
@@ -58,7 +65,7 @@ class Bitcoind:
              "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0",
              "-persistmempool=0", f"-mocktime={int(now)}"],
             cwd=self.datadir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.rpc = OwnNode(port, self.datadir / "regtest" / ".cookie")
+        self.rpc = PatientNode(port, self.datadir / "regtest" / ".cookie")
         deadline = real_monotonic() + 60
         while True:
             try:
@@ -343,8 +350,11 @@ class CoreWorld(World):
     def template(self):
         """What a miner takes at the present price: each transaction that pays it, with those that it needs."""
         pool, chosen = self.outside.rpc.call("getrawmempool", True), []
+
+        def with_ancestors(txid):
+            return [*(each for parent in pool[txid]["depends"] for each in with_ancestors(parent)), txid]
         for txid in sorted(pool, key=lambda each: pool[each]["ancestorcount"]):
-            needs = [*(each for each in pool if each in pool[txid]["depends"]), txid]
+            needs = list(dict.fromkeys(with_ancestors(txid)))
             fee = sum(pool[each]["fees"]["base"] for each in needs) * COIN
             if fee / sum(pool[each]["vsize"] for each in needs) >= self.price:
                 chosen.extend(each for each in needs if each not in chosen)

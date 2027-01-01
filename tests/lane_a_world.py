@@ -595,6 +595,8 @@ class World:
     def funded_at(self):
         return self.find(OUTPOINT["txid"])
 
+    payout_txid = PAYOUT_TXID
+
     def btc(self):
         """Who has the vault's BTC, or None while it is unspent."""
         spender = self.spender()

@@ -42,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       first_swap:
-        description: Play only random swaps, 40,000 of each kind from this seed on
+        description: Play only random swaps, 40,000 of each kind from this seed on, and 4,000 on real Bitcoin nodes
         default: ''
       first_world:
         description: Play only random worlds of the Zenon wallets, 8,000 on each of three chains from this seed on
@@ -172,6 +172,10 @@ jobs:
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
             LANE_A_SWAPS=2000 xargs -P 4 -I KIND \
               timeout --kill-after=10s 8m python3 -B -m unittest tests.test_lane_a_world.KIND
+          # Few of them with real Bitcoin nodes and signers, since each takes some seconds.
+          for first in 1 1001 2001 3001; do echo "$first:5"; done |
+            TMPDIR=/dev/shm xargs -P 4 -I SWAPS timeout --kill-after=10s 6m python3 -B -m tests.regtest_lane_a_swaps \
+              "$LANE_A_ADAPTOR_CLI" "$LANE_A_BITCOIND" --swaps SWAPS
           export LANE_A_REPO="$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE/zenon-source"
           timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
@@ -286,7 +290,7 @@ jobs:
   swaps:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_swap
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -305,6 +309,25 @@ jobs:
           export LANE_A_SWAPS=4000 LANE_A_FIRST_SWAP=$((FIRST_SWAP + 4000 * PART))
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
             xargs -P 4 -I KIND timeout --kill-after=10s 20m python3 -B -m unittest tests.test_lane_a_world.KIND
+      - name: Build the signer and install Bitcoin Core
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
+            cargo +1.96.0 build --locked --manifest-path research/lane-a-adaptor/Cargo.toml
+          mkdir "$RUNNER_TEMP/bitcoin-core"
+          bash .github/scripts/install-bitcoind.sh "$RUNNER_TEMP/bitcoin-core"
+      - name: Play random swaps on real Bitcoin nodes and with real signers
+        shell: bash
+        env:
+          FIRST_SWAP: ${{ inputs.first_swap }}
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$FIRST_SWAP" =~ ^[1-9][0-9]{3,11}$ ]]
+          # Each node writes its wallet to the disk again and again, and the disk of a runner can take long for that.
+          export TMPDIR=/dev/shm
+          for each in 0 1 2 3; do echo "$((FIRST_SWAP + 400 * PART + 100 * each)):100"; done |
+            xargs -P 4 -I SWAPS timeout --kill-after=10s 60m python3 -B -m tests.regtest_lane_a_swaps \
+              "$RUNNER_TEMP/target/debug/lane-a-adaptor" "$RUNNER_TEMP/bitcoin-core/bitcoind" --swaps SWAPS
 
   wallets:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world
