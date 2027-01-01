@@ -1044,6 +1044,12 @@ swaps of CI and of one between two machines, at `c00ce938`.
 [2027-01-01 swap trials manifest](manifests/evidence-archive-manifest-2027-01-01-swap-trials.json) ·
 [2027-01-01 swap trials checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-swap-trials)
 
+A one-hundred-and-fifth added the log of the light vault's devnet run at
+`a3b90b6`, the first one of 2027. It passed, with 307 seconds of proof of work
+for the relayer's first call.
+[2027-01-01 light vault devnet manifest](manifests/evidence-archive-manifest-2027-01-01-light-vault-devnet.json) ·
+[2027-01-01 light vault devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-light-vault-devnet)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
