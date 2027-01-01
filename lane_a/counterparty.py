@@ -27,10 +27,10 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, open_listener, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
-    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, failure,
-    first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step,
-    require_key, transaction_id, version_to_send,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
+    WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
+    failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
+    require_in_step, require_key, transaction_id, version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -175,7 +175,11 @@ class Counterparty:
     def check_vault(self):
         """Waits for the funding on this party's node. Only the agreed vault, with the agreed amount and a script
         that the signer accepts, is worth a lock."""
-        funding = self.patience.until(lambda: confirmed_output(self.rpc, self.outpoint), OSError)
+        def held():
+            block = confirmed_output(self.rpc, self.outpoint)
+            require_by_now(block is not None, NO_BLOCK)
+            return block
+        funding = self.patience.until(held, (NotYet, OSError))
         output = self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], False)
         require(output is not None and output["value"] * COIN == self.terms.vault_sats and
                 funding.vault_script == self.vault.script, "The funded output is not the agreed vault")

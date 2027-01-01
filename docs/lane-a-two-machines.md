@@ -296,10 +296,12 @@ The logs show how far the swap has come:
 | With the next block | | `PAID` |
 | 31 Momentums after the payout appeared | `CLAIMED` | |
 
-`WAITING` gives the reason for a wait. If the depositor does not sign or the
-payout does not come, the depositor's log ends with `REFUND_SENT` and `REFUNDED`,
-and the counterparty's with `WAITING_TO_RECLAIM` and, half a day later,
-`RECLAIMED`.
+`WAITING` gives the reason for a wait. The first one is mostly for the block
+with the funding. If that takes hours, its fee has become too low. Nothing is
+lost then, since the refund counts from that block on, and the counterparty has
+locked nothing yet. If the depositor does not sign or the payout does not come,
+the depositor's log ends with `REFUND_SENT` and `REFUNDED`, and the
+counterparty's with `WAITING_TO_RECLAIM` and, half a day later, `RECLAIMED`.
 
 ## If a program or a machine stops
 

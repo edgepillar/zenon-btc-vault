@@ -35,6 +35,8 @@ MAX_WALLET_LINE = 8_192
 # How many Bitcoin peers have to confirm that the party's node has the latest block, unless its configuration says
 # otherwise. Nodes that are connected ping each other every two minutes.
 BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180
+# What both parties wait for first. With a low fee that can take hours.
+NO_BLOCK = "No block holds the funding yet"
 
 
 @dataclass(frozen=True)
