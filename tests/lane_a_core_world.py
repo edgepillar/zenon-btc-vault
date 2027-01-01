@@ -10,12 +10,13 @@ nodes' estimates follow it. The Zenon chain is the other world's too.
 from contextlib import ExitStack
 from dataclasses import replace
 from functools import partial
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException
 import json
 from random import Random
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import time
 from types import SimpleNamespace
@@ -45,6 +46,16 @@ def free_port():
         return probe.getsockname()[1]
 
 
+class FleetingConnection(HTTPConnection):
+    """Takes its port back at once. A world makes hundreds of calls in a second, and after an ordinary end a port stays
+    taken for half a minute or more, until this machine has none left."""
+
+    def close(self):
+        if self.sock is not None:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        super().close()
+
+
 class PatientNode(OwnNode):
     """The programs' view of a node, but for its time limit. Many nodes share a machine here."""
 
@@ -59,20 +70,23 @@ class Bitcoind:
         self._bitcoind, self.datadir, self.process = bitcoind, datadir, None
 
     def start(self, now):
-        port = free_port()
-        self.process = subprocess.Popen(
-            [str(self._bitcoind), "-regtest", f"-datadir={self.datadir}", "-server", "-networkactive=0", "-listen=0",
-             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0",
-             "-persistmempool=0", f"-mocktime={int(now)}"],
-            cwd=self.datadir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.rpc = PatientNode(port, self.datadir / "regtest" / ".cookie")
-        deadline = real_monotonic() + 60
-        while True:
-            try:
-                return self.rpc.call("getblockcount")
-            except (OSError, RegtestError, HTTPException):
-                require(self.process.poll() is None and real_monotonic() < deadline, "Bitcoin Core does not start")
-                real_sleep(0.05)
+        """Starts it, on another port if somebody else has taken the first one meanwhile."""
+        for _ in range(5):
+            port = free_port()
+            self.process = subprocess.Popen(
+                [str(self._bitcoind), "-regtest", f"-datadir={self.datadir}", "-server", "-networkactive=0",
+                 "-listen=0", "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0",
+                 "-persistmempool=0", f"-mocktime={int(now)}"],
+                cwd=self.datadir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.rpc = PatientNode(port, self.datadir / "regtest" / ".cookie")
+            deadline = real_monotonic() + 60
+            while self.process.poll() is None and real_monotonic() < deadline:
+                try:
+                    return self.rpc.call("getblockcount")
+                except (OSError, RegtestError, HTTPException):
+                    real_sleep(0.05)
+            self.stop(signal.SIGKILL)
+        raise RegtestError("Bitcoin Core does not start")
 
     def stop(self, how=signal.SIGTERM):
         if self.process is not None and self.process.poll() is None:
@@ -249,10 +263,11 @@ class CoreWorld(World):
         self.holds_back = lambda op: False
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         self.downtimes = [5, 60, 600, 1_800]
-        self.past_prices, self.dropped, self.waited_until = [], [], 0
+        self.past_prices, self.dropped, self.waited_until, self.made = [], [], 0, 0
         # Each block since the template's chain: its time, its name, its transactions and the whole block.
         self.blocks, self.nodes = [{"time": START, "tx": []}] * TEMPLATE_BLOCKS, {}
         self.stack = ExitStack()
+        self.stack.enter_context(patch("regtest.HTTPConnection", FleetingConnection))
         for name in ("depositor", "counterparty", "outside"):
             self.nodes[name] = CoreNode(self, name, bitcoind, template)
             self.stack.callback(self.nodes[name].core.stop, signal.SIGKILL)
@@ -383,7 +398,9 @@ class CoreWorld(World):
             if node.up:
                 node.rpc.call("setmocktime", int(self.now))
         chosen = self.template()
-        name = self.outside.rpc.call("generateblock", ANYONE, chosen)["hash"]
+        # Each pays another script: one like a block that a longer chain has replaced would be that refused block again.
+        self.made += 1
+        name = self.outside.rpc.call("generateblock", f"raw(04{self.made:08x})", chosen)["hash"]
         raw = self.outside.rpc.call("getblock", name, 0)
         self.blocks.append({"time": self.now, "hash": name, "raw": raw,
                             "tx": self.outside.rpc.call("getblock", name, 1)["tx"]})

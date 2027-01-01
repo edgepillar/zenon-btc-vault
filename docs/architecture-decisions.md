@@ -624,10 +624,10 @@ outside that makes the blocks. The world carries transactions and blocks between
 them, sets their clocks and kills them, and it still sets the price of a place,
 for which regtest has no market. At the end the wallet of the party that has the
 BTC must be able to spend it. CI plays 60 of these swaps with each change and
-9,000 others on request. The first 15,000 agreed with what both worlds expect.
-They also showed that a node which gave no answer for a moment could end a
-program, and that a depositor which died after its first request could not begin
-again. Both is closed.
+9,000 others on request. Of the first 23,407 all but 99 ended as the rules say,
+and those 99 stopped over faults of the test itself. They also showed that a
+node which gave no answer for a moment could end a program, and that a depositor
+which died after its first request could not begin again. Both are fixed.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
