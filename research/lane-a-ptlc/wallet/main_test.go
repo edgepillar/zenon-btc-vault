@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -545,24 +547,69 @@ func TestThePriceRisesAgainAndAgain(t *testing.T) {
 }
 
 // After a crash the wallet may have signed a block that the node does not have. Only a refusal of the block itself
-// means that it will never come, since the price can fall again.
-func TestABlockThatIsTooCheapNowCanStillCome(t *testing.T) {
+// means that it will never come, since the price can fall again. Until then it could take for ever, so the wallet signs
+// the same for a higher price.
+func TestABlockThatIsTooCheapNowGetsADearerOneInItsPlace(t *testing.T) {
 	refused := errors.New("no")
 	for _, each := range []struct {
 		refuses []error
-		none    bool
-	}{{[]error{refused, refused}, true}, {[]error{pow.ErrBlockPriceTooSmall}, false}, {nil, false}} {
-		node := &fake{height: 100, blocks: blocks(3, 0), refuses: each.refuses, holds: true}
+		given   int
+	}{
+		{[]error{refused, refused}, 2}, {[]error{pow.ErrBlockPriceTooSmall}, 2},
+		// It gets the old one, a new one, both again, and then another.
+		{slices.Repeat([]error{pow.ErrBlockPriceTooSmall}, 4), 5}, {nil, 1},
+	} {
+		node := &fake{height: 100, blocks: blocks(3, 0), refuses: slices.Clone(each.refuses), holds: true}
 		p := party(t, node)
-		if err := p.keep("receipt", []*nom.AccountBlock{{BlockType: nom.BlockTypeUserReceive, Hash: name("signed", 0),
-			Height: 4, PreviousHash: name("block", 3)}}); err != nil {
+		signed := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("signed", 0), Height: 4,
+			PreviousHash: name("block", 3), FromBlockHash: name("payment", 9)}
+		if err := p.keep("receipt", []*nom.AccountBlock{signed}); err != nil {
 			t.Fatal(err)
 		}
 		held, err := p.carryOut(job{name: "receipt"})
+		if err != nil || len(node.given) != each.given {
+			t.Fatalf("after %v: %v, and the node got %d blocks", each.refuses, err, len(node.given))
+		}
+		last := node.given[each.given-1]
 		switch {
-		case each.none && (held != nil || err != nil), len(each.refuses) == 1 && !errors.As(err, new(later)),
-			each.refuses == nil && (err != nil || held.Hash != name("signed", 0)):
-			t.Errorf("after %v: %v, %v", each.refuses, held, err)
+		case len(each.refuses) > 0 && each.refuses[0] == refused:
+			if held != nil {
+				t.Errorf("the node refuses the block, and the wallet waits for %v", held)
+			}
+		case held == nil || held.Hash != last.Hash || last.Height != 4 || last.PreviousHash != signed.PreviousHash ||
+			last.FromBlockHash != signed.FromBlockHash || (last.Hash == signed.Hash) != (each.refuses == nil):
+			t.Errorf("after %v: %v with the block %+v", each.refuses, held, last)
+		}
+	}
+}
+
+// The chain has lost two blocks of the wallet. A request about the upper one brings the lower one back first, though
+// that belongs to something else. If the lower one has become too cheap, another one comes in its place, and then the
+// upper one can never appear.
+func TestALostBlockComesBackWithTheOneBelowIt(t *testing.T) {
+	for _, cheap := range []bool{false, true} {
+		node := &fake{height: 100, blocks: blocks(3, 0), holds: true}
+		if cheap {
+			node.refuses = []error{pow.ErrBlockPriceTooSmall}
+		}
+		p := party(t, node)
+		seen := types.HashHeight{Hash: name("momentum", 90), Height: 90}
+		lower := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("lower", 0), Height: 4,
+			PreviousHash: name("block", 3), MomentumAcknowledged: seen}
+		upper := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("upper", 0), Height: 5,
+			PreviousHash: lower.Hash, MomentumAcknowledged: seen}
+		for file, block := range map[string]*nom.AccountBlock{"receive-1": lower, "lock-2": upper} {
+			if err := p.keep(file, []*nom.AccountBlock{block}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(p.state, "password"), []byte("no block"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		held, err := p.carryOut(job{name: "lock-2"})
+		if err != nil || (held == nil) != cheap || !cheap && held.Hash != upper.Hash || len(node.given) != 2 ||
+			node.given[0].Hash != lower.Hash || node.given[1].Height != map[bool]uint64{false: 5, true: 4}[cheap] {
+			t.Errorf("with a lower one that is too cheap %v: %v, %v, and the node got %v", cheap, held, err, node.given)
 		}
 	}
 }

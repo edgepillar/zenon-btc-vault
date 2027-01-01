@@ -649,7 +649,8 @@ before it, so the new block brings along the chain below it, which has none of
 the older blocks, and an older block cannot name a newer one. The exception is a
 call that the contract refused, such as a reclaim before the lock's expiry. The
 wallet may make that call again, since a lock can be closed only once. It does
-not repeat a lock that the contract refused.
+not repeat a lock that the contract refused. If the chain has lost several
+blocks of the account, the lowest one comes back first, whatever it was for.
 
 A node can be down, behind its chain or in the middle of a reorganization. The
 wallet then says that it cannot tell, and the program asks again. It says the
@@ -688,8 +689,10 @@ longer than a minute, and the next one goes on with the search, so that the
 program can look after its refund in between. If the price has risen when the
 work is done, the node refuses the block. The wallet then tries the best nonce
 that it has found so far, which is often still good enough. Others can raise the
-price again and again, so a refusal for the price alone is never final, and a
-block that was too cheap after a crash can still appear.
+price again and again, so a refusal for the price alone is never final. A block
+that has become too cheap during a crash could still appear once the price
+falls, which may never happen. So the wallet signs the same call again for the
+price of the day, also if the program only looks for its lock.
 
 A Momentum has room for a certain amount of plasma. A full one takes the blocks
 first that offer the most for what they cost, and with Dynamic Plasma the lowest

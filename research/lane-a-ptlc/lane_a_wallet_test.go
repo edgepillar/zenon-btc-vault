@@ -699,9 +699,10 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 		}
 	}
 	chain.gate.set(nil)
-	for i, lock := range []laneALock{first, second} {
-		if found := locker.insist("find_lock", lock.fields)["ptlc_id"]; found != pending[i].Hash.String() {
-			t.Fatalf("lock %s has become %v", pending[i].Hash, found)
+	// A program knows only its own lock, which can be the upper one.
+	for i, lock := range []laneALock{second, first} {
+		if found := locker.insist("find_lock", lock.fields)["ptlc_id"]; found != pending[1-i].Hash.String() {
+			t.Fatalf("lock %s has become %v", pending[1-i].Hash, found)
 		}
 	}
 	if calls := chain.calls(); len(calls) != 2 {

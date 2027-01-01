@@ -248,7 +248,13 @@ type place struct {
 	stuck *remote
 }
 
-var errMoved = later{"the account's chain has just changed"}
+var (
+	errMoved = later{"the account's chain has just changed"}
+	errBelow = later{"a block of this wallet could still appear, and the one below it is missing"}
+)
+
+// kinds are what the names of the files with a job's blocks begin with.
+var kinds = []string{"lock", "unlock", "reclaim", "receive"}
 
 // nextPlace takes one look at the account's blocks up to the last one, from
 // some below a height on, or below the last one if that is lower.
@@ -316,8 +322,8 @@ func (p *account) confirmed(hash types.Hash) (*remote, error) {
 }
 
 // carryOut sees one of the job's blocks through, up to the contract's answer.
-// It sends another one only if the node refuses the first. If none stands and
-// there is no draft for another, it returns nil.
+// It sends another one only if the node refuses the first. If none stands or
+// can still appear, and there is no draft for another, it returns nil.
 func (p *account) carryOut(work job) (*remote, error) {
 	blocks, err := p.kept(work.name)
 	if err != nil {
@@ -385,23 +391,33 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case now != frontier:
 			continue
 		}
-		var refused, cheap bool
+		var refused bool
+		var cheap *nom.AccountBlock
 		if awaited, refused, cheap, err = p.sendAgain(blocks, at.after); err != nil {
 			return nil, err
 		}
 		if awaited != types.ZeroHash || refused && !final(frontier.Height) {
 			continue
 		}
-		switch {
-		case work.draft != nil:
-		case cheap:
-			return nil, later{"a block of this wallet could still appear once the price falls"}
-		default:
-			return nil, p.surelyNone(blocks, at, frontier.Height, work.depth)
+		draft := work.draft
+		if draft == nil {
+			// One that has become too cheap could still appear once the price falls, which can take for ever.
+			draft = cheap
+		}
+		if draft == nil {
+			none := p.surelyNone(blocks, at, frontier.Height, work.depth)
+			if none == errBelow {
+				if restored, err := p.restore(at, frontier); err != nil {
+					return nil, err
+				} else if restored {
+					continue
+				}
+			}
+			return nil, none
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
-		blocks, err = p.issue(work.name, blocks, work.draft, at, frontier)
+		blocks, err = p.issue(work.name, blocks, draft, at, frontier)
 		if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) {
 			continue
 		}
@@ -431,28 +447,61 @@ func (p *account) issue(
 // sendAgain gives the node a block that has never reached it, or that it has
 // lost, if the block's place is still free. It returns the block's hash, or
 // zero if the node takes none, and then whether it has refused one for what it
-// does, and whether one for what it offers.
+// does, and the last one that it has refused for what it offers.
 func (p *account) sendAgain(
 	blocks []*nom.AccountBlock, after types.HashHeight,
-) (taken types.Hash, refused, cheap bool, err error) {
+) (taken types.Hash, refused bool, cheap *nom.AccountBlock, err error) {
 	for _, block := range slices.Backward(blocks) {
 		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
 			continue
 		}
 		err := p.publish(block)
 		if err == nil {
-			return block.Hash, false, false, nil
+			return block.Hash, false, nil, nil
 		}
 		if errors.As(err, new(later)) {
-			return types.ZeroHash, false, false, err
+			return types.ZeroHash, false, nil, err
 		}
-		if tooCheap(err) {
-			cheap = true
-		} else {
+		if !tooCheap(err) {
 			refused = true
+		} else if cheap == nil {
+			cheap = block
 		}
 	}
 	return types.ZeroHash, refused, cheap, nil
+}
+
+// restore gives the node the block that goes on top of the account's chain now,
+// whatever the wallet has signed it for. The chain can have lost that block, and
+// then no other one above it can appear or be ruled out. If it has become too
+// cheap, another one takes its place. restore tells whether that has changed the
+// account's chain, or can once the wallet looks again.
+func (p *account) restore(at place, frontier momentum) (bool, error) {
+	files, err := os.ReadDir(p.state)
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		if kind, _, _ := strings.Cut(file.Name(), "-"); !slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "" {
+			continue
+		}
+		blocks, err := p.kept(file.Name())
+		if err != nil {
+			return false, err
+		}
+		taken, _, cheap, err := p.sendAgain(blocks, at.after)
+		if err != nil || taken != types.ZeroHash {
+			return err == nil, err
+		}
+		if cheap != nil {
+			_, err := p.issue(file.Name(), blocks, cheap, at, frontier)
+			if tooCheap(err) {
+				err = nil
+			}
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the
@@ -460,9 +509,9 @@ func (p *account) sendAgain(
 // that is pending. The node has refused those whose place is free. A longer
 // chain can also take away what rules a block out, unless that is deep enough.
 func (p *account) surelyNone(blocks []*nom.AccountBlock, at place, height, depth uint64) error {
-	taken := at.after.Height + 1
+	taken, missing := at.after.Height+1, errBelow
 	if first := firstPending(at.before); first >= 0 {
-		taken = at.before[first].Height - 1
+		taken, missing = at.before[first].Height-1, later{"a block of this wallet could still appear"}
 	}
 	for _, block := range blocks {
 		if block.Height <= taken {
@@ -471,7 +520,7 @@ func (p *account) surelyNone(blocks []*nom.AccountBlock, at place, height, depth
 		if gone, err := p.dropped(block.MomentumAcknowledged); err != nil {
 			return err
 		} else if !gone {
-			return later{"a block of this wallet could still appear"}
+			return missing
 		}
 	}
 	for _, block := range blocks {
