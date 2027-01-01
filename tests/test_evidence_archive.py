@@ -323,6 +323,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-official-zenon-node.json":
         ("36b2bece52f974aa8c21ce9dd95a21a2fe5c8de90f9d01668d797deb61678bf7",
          "manifest-2026-12-31-official-zenon-node.json", "SHA256SUMS-2026-12-31-official-zenon-node"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-31-crowded-zenon.json":
+        ("bf99f79af85c789773e93c798b5c4e2a91fef23a190274ef5d7f5708992f5334",
+         "manifest-2026-12-31-crowded-zenon.json", "SHA256SUMS-2026-12-31-crowded-zenon"),
 }
 
 
