@@ -35,15 +35,6 @@ class WorldTestCase(unittest.TestCase):
                 except AssertionError as error:
                     self.fail(f"{error}\n{world.story()}")
 
-    def btc(self, world):
-        """Who has the vault's BTC. A program ends with the first confirmation of its payout or its refund, and a
-        longer chain can drop that block later. The transaction then waits for a cheaper time, or, if a full mempool has
-        dropped it as well, for the operator to start the program again."""
-        btc = world.btc()
-        if btc is None and world.dropped:
-            return "depositor" if world.dropped[-1].is_refund else "counterparty"
-        return btc
-
     def assert_nobody_overpaid(self, world):
         """What the party that has the BTC pays for a place is in proportion to what that costs. Blocks that come within
         seconds of each other can still double it a few times. The payout also offers a share of the vault that grows
@@ -81,6 +72,20 @@ def disturb(world, party, faults):
         world.contract.reorganize()
 
 
+def take_the_end_back(world):
+    """In a third of the swaps a longer chain drops the block with which a program has ended, just when places have
+    become dearer. What the other party has sent can then come first."""
+    random = world.random
+
+    def drop():
+        world.set_price(world.price * random.uniform(1, 30))
+        world.reorganize()
+        world.at(random.uniform(1_800, 14_400), lambda: world.set_price(random.uniform(1, 10)))
+    if random.random() < 0.3:
+        world.when(lambda: any(party.over and party.status in ("paid", "refunded") for party in world.parties.values()),
+                   drop)
+
+
 def die_at_any_step(world, party):
     """In half of the swaps the honest party's program dies in the middle of what it does, mostly once both have
     signed. Before that it would only end in the refund."""
@@ -108,6 +113,7 @@ class HonestTests(WorldTestCase):
         for _ in range(random.randrange(6)):
             world.at(random.uniform(0, 7_200), lambda: disturb(
                 world, random.choice(parties), [*OWN_FAULTS, "price", "price", "mempool", "block", "momentum"]))
+        take_the_end_back(world)
         # Without a vault, one of the programs can wait for the other for ever.
         world.run(lambda: all(party.over for party in parties) or
                   world.hours > 25 and world.funded_at() is None)
@@ -115,7 +121,7 @@ class HonestTests(WorldTestCase):
         if world.funded_at() is None:
             self.assertEqual(world.contract.holder, "counterparty")
             return
-        btc = self.btc(world)
+        btc = world.btc()
         if world.btc() is not None:
             self.assert_nobody_overpaid(world)
         self.assertIn((btc, world.contract.holder, depositor.status, counterparty.status), [
@@ -196,8 +202,9 @@ class HardLuckTests(WorldTestCase):
                 world.at(random.uniform(0, 10_800), lambda: disturb(
                     world, depositor, [*OWN_FAULTS, "zenon", "zenon", "mempool", "block", "momentum"]))
         world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
+        take_the_end_back(world)
         world.run(lambda: depositor.over and counterparty.over)
-        btc, znn = self.btc(world), world.contract.holder
+        btc, znn = world.btc(), world.contract.holder
         self.assertIn((depositor.status, znn, btc), [
             # The payout can still be on its way, since the depositor is done when it has the ZNN.
             ("claimed", "depositor", "counterparty"), ("refunded", "counterparty", "depositor"),
@@ -347,8 +354,8 @@ class HostileDepositorTests(WorldTestCase):
             # then has the vault, or keeps the payout out until its own price is enough.
             times = [world.reached[world.funded_at() + number] for number in range(REFUND_DELAY)]
             self.assertTrue(any(later - time < 45 for time, later in zip(times, times[1:])))
-        elif counterparty.status == "nothing_locked":
-            # Its program died before that, and the swap ended.
+        elif counterparty.status == "nothing_locked" or world.contract.expiry is None:
+            # Its program died before that, or blocks came so quickly that the vault was too old, and the swap ended.
             self.assertEqual(world.contract.holder, "counterparty")
         else:
             self.assertIn((counterparty.status, world.btc()), [("paid", "counterparty"), ("reclaimed", "depositor")])

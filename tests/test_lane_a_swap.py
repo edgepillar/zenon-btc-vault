@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.swap import (
-    ChainWatch, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet,
-    close_lock, compressed_key, connect, hexadecimal, log, open_wallet, payout_transaction, require_in_step,
-    taproot_script, transaction_id,
+    ChainWatch, KeyMissing, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal,
+    ZenonWallet, close_lock, compressed_key, connect, hexadecimal, log, open_wallet, payout_transaction,
+    require_in_step, require_key, taproot_script, transaction_id,
 )
 from lane_a.timing import NotYet
 from regtest import RegtestError
@@ -289,6 +289,25 @@ class OpenWalletTests(unittest.TestCase):
                 open_wallet(rpc, "depositor", blank=blank)
                 calls = [call.args for call in rpc.call.call_args_list if call.args[0] not in answers]
                 self.assertEqual(calls, [] if opened is None else [(opened[0], "depositor", *opened[1:])])
+
+    def test_a_wallet_with_keys_of_the_swap_is_not_made_again(self):
+        """An empty one would take the name from the copy. Until that is there, the program says what is missing."""
+        asked = []
+
+        class Node:
+            def call(self, method, *_, wallet=False):
+                asked.append(method)
+                if wallet:
+                    raise RegtestError(f"{method}: RPC error -18")
+                return {"listwallets": [], "listwalletdir": {"wallets": []}}[method]
+        open_wallet(Node(), "depositor-refund", blank=True, make=False)
+        self.assertEqual(asked, ["listwallets", "listwalletdir"])
+        with self.assertRaisesRegex(KeyMissing, "lacks the wallet depositor-refund with the key of the refund"):
+            require_key(Node(), "depositor-refund", "the-vault", "the refund")
+        node = Mock()
+        node.call.side_effect = RegtestError("getaddressinfo: RPC error -5")
+        with self.assertRaisesRegex(RegtestError, "RPC error -5"):
+            require_key(node, "depositor-refund", "the-vault", "this vault's refund")
 
 
 class OwnNodeTests(unittest.TestCase):

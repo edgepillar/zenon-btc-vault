@@ -415,9 +415,11 @@ class Party:
         self.node, self.account = world.nodes[name], Account(world)
         self.process = self.listening = None
         self.events, self.disk_full = [], False
+        # Whether a longer chain has dropped the block with which its program ended, and its operator has to look.
+        self.recalled = False
 
     def start(self):
-        self.process = Process(self.world, self.main)
+        self.recalled, self.process = False, Process(self.world, self.main)
 
     def crash(self, seconds, with_nodes):
         """The program ends at once, maybe with the party's nodes, and somebody starts it again after a while."""
@@ -464,7 +466,8 @@ class Party:
     @property
     def over(self):
         """Whether the program has ended by itself."""
-        return self.process is not None and not (self.process.alive or self.process.killed or self.out_of_space)
+        return self.process is not None and not (
+            self.process.alive or self.process.killed or self.out_of_space or self.recalled)
 
     def main(self):
         while not self.node.up:
@@ -514,8 +517,6 @@ class World:
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
-        # What spent the vault in the blocks that a longer chain dropped.
-        self.dropped = []
         # The highest tip while no block held the payout.
         self.waited_until = 0
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
@@ -668,13 +669,26 @@ class World:
         block = self.blocks.pop()
         self.stale.add(block["hash"])
         spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(block["tx"])), None)
-        if spend is not None:
-            self.dropped.append(spend)
         for node in self.nodes.values():
             node.funding = node.funding or OUTPOINT["txid"] in block["tx"]
             node.spend = node.spend or spend
         for _ in range(2):
             self.mine(again=False)
+        self.recall()
+
+    def recall(self):
+        """A program ends when its transaction has its confirmations, and a longer chain can drop that block later. As
+        the guide says, the operator starts it again if the transaction does not come back in the next blocks."""
+        def look(party):
+            if self.btc() == party.name:
+                party.recalled = False
+            else:
+                self.notes.append((self.now, party.name, "starts again, since a longer chain has dropped its block"))
+                party.start()
+        for party in self.parties.values():
+            if party.over and party.status in ("paid", "refunded") and self.btc() != party.name:
+                party.recalled = True
+                self.at(self.random.uniform(1_800, 7_200), partial(look, party))
 
     # What the programs find in the place of their surroundings.
 

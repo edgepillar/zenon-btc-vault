@@ -310,13 +310,19 @@ jobs:
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
             xargs -P 4 -I KIND timeout --kill-after=10s 20m python3 -B -m unittest tests.test_lane_a_world.KIND
       - name: Build the signer and install Bitcoin Core
+        # A failure of the swaps above says nothing about these.
+        if: ${{ !cancelled() }}
+        env:
+          PART: ${{ matrix.part }}
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
             cargo +1.96.0 build --locked --manifest-path research/lane-a-adaptor/Cargo.toml
           mkdir "$RUNNER_TEMP/bitcoin-core"
-          bash .github/scripts/install-bitcoind.sh "$RUNNER_TEMP/bitcoin-core"
+          # Half of them with the oldest version that the programs take, and half with the newest.
+          bash .github/scripts/install-bitcoind.sh "$RUNNER_TEMP/bitcoin-core" "32.$((PART % 2 + 1))"
       - name: Play random swaps on real Bitcoin nodes and with real signers
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           FIRST_SWAP: ${{ inputs.first_swap }}

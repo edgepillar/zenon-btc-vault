@@ -313,11 +313,24 @@ a program refuses to go on with others. To try a restart, end a program with
 [What is left to do after a restart](architecture-decisions.md#lane-a-operators)
 
 Keep the same Bitcoin node as well. The key of the refund is only in the
-depositor's wallet `depositor-refund`, and the key of the payout only in the
-counterparty's wallet `counterparty`. A program stops if its node lacks that
-wallet. Once the swap has begun,
-`bitcoin-cli -rpcwallet=depositor-refund backupwallet` with a file's path keeps
-a copy, and the counterparty does the same with its wallet.
+depositor's wallet `depositor-refund`, and the refund goes to `depositor`, where
+the change is too. The key of the payout is only in the counterparty's wallet
+`counterparty`. So copy them to another disk as soon as the log shows
+`FUNDING_SENT` or `VAULT_ACCEPTED`:
+
+    bitcoin-cli -signet -rpcwallet=depositor-refund backupwallet "$PWD/depositor-refund.dat"
+    bitcoin-cli -signet -rpcwallet=depositor backupwallet "$PWD/depositor.dat"
+
+If the node is lost, let another one catch up with the chain. Give it the
+wallets under the same names before the program starts again:
+
+    bitcoin-cli -signet restorewallet depositor-refund "$PWD/depositor-refund.dat"
+    bitcoin-cli -signet restorewallet depositor "$PWD/depositor.dat"
+
+The counterparty does the same with `counterparty`. A program whose node lacks
+the key logs `KEY_MISSING`. A depositor that has not signed yet stops then.
+Otherwise the program goes on, since it can still get the ZNN without the key,
+and it uses the wallet as soon as the node has it.
 
 A program that fails before `state/swap.json` exists has not begun the swap. Its
 last line names the cause, such as a missing file. Put that right and start it

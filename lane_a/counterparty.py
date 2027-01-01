@@ -27,7 +27,7 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, open_listener, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ChainWatch, KeyMissing, Patience, SwapRecord, Terms, Vault,
     WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
     failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
     require_in_step, require_key, transaction_id, version_to_send,
@@ -52,7 +52,7 @@ class Counterparty:
         self.patience = Patience("counterparty", config.get("poll_seconds", 5))
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
-        self.patience.through(open_wallet, self.rpc, WALLET)
+        self.patience.through(lambda: open_wallet(self.rpc, WALLET, make="depositor" not in record))
         self.signer = SignerProcess(config["signer"], "counterparty", self.state)
         # The depositor's requests run in the server's threads, the operator's work in the main one.
         self.lock = threading.RLock()
@@ -349,6 +349,7 @@ class Counterparty:
 
     def sign_child(self, fee):
         """This party's spend of the payout, which pays for both."""
+        self.require_payout_key()
         address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
         return sign_fee_child(self.rpc, self.record["payout"], address, fee, wallet=WALLET, version=3)
 
@@ -426,7 +427,11 @@ class Counterparty:
         if self.record.get("payout") is None:
             return self.reclaim(self.record.get("gave_up") or "The secret was lost in a restart")
         self.patience.through(self.prepare)
-        self.patience.through(self.require_payout_key)
+        try:
+            self.patience.through(self.require_payout_key)
+        except KeyMissing as error:
+            # A child that it has already signed can still go out, and once the lock has expired, the ZNN come back.
+            log("counterparty", "KEY_MISSING", reason=str(error))
         return self.pay_out()
 
     def require_payout_key(self):

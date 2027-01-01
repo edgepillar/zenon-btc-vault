@@ -744,13 +744,32 @@ class PayoutTests(CounterpartyTestCase):
         self.zenon.drop_lock()
         self.assertEqual(self.resume_without("ptlc_id", "payout"), {"status": "nothing_locked"})
 
-    def test_it_does_not_resume_with_a_node_that_lacks_the_payouts_key(self):
+    def test_without_the_payouts_key_it_tells_and_waits_for_a_copy(self):
         """The fee child could not be signed, and the payout would stay out of the blocks."""
+        def restore():
+            self.assertEqual(self.offered, [])
+            self.bitcoin.lacks_keys = False
         self.bitcoin.mine()
         self.bitcoin.lacks_keys = True
-        with self.assertRaisesRegex(RegtestError, "lacks the key of the payout's output"):
-            self.resume()
-        self.assertEqual(self.bitcoin.sent, [])
+        self.steps = [None, restore, self.confirm]
+        self.assertEqual(self.resume()["status"], "paid")
+        missing = ["The Bitcoin node's wallet counterparty lacks the key of the payout's output"]
+        self.assertEqual((self.reasons("KEY_MISSING"), self.reasons("WAITING")), (missing, missing))
+
+    def test_without_the_payouts_key_it_gets_its_znn_back(self):
+        self.bitcoin.mine()
+        self.bitcoin.lacks_keys = True
+        self.steps = [None, *self.reclaim_steps()]
+        self.assertEqual((self.resume()["status"], self.offered), ("reclaimed", []))
+
+    def test_without_the_payouts_key_it_still_offers_what_it_has_signed(self):
+        self.bitcoin.mine()
+        self.bitcoin.lacks_keys = True
+        self.steps = [self.bitcoin.mine, self.bitcoin.mine, self.confirm]
+        child = {"txid": f"child-{FIRST_FEE}", "fee": FIRST_FEE, "raw": f"raw-child-{FIRST_FEE}", "sent_at": 101,
+                 "time": 0}
+        self.assertEqual(self.resume(sent=True, children=[child])["fee"], FIRST_FEE)
+        self.assertEqual(set(self.offered), {FIRST_FEE})
 
     def resume_without(self, *names):
         self.zenon.open = True

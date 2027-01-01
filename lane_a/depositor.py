@@ -26,9 +26,9 @@ import time
 from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
-    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms,
-    Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect,
-    current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
+    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, KeyMissing, Patience,
+    SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
+    connect, current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
     replace_private, require_in_step, require_key, set_fee_delta, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
@@ -67,7 +67,7 @@ class Depositor:
 
     def open_wallets(self):
         open_wallet(self.rpc, WALLET)
-        open_wallet(self.rpc, REFUND_WALLET, blank=True)
+        open_wallet(self.rpc, REFUND_WALLET, blank=True, make="vault_address" not in self.record)
 
     def signer(self):
         return SignerProcess(self.signer_path, "depositor", self.state)
@@ -380,7 +380,11 @@ class Depositor:
     def first_fee(self):
         return first_fee(self.rpc, self.terms.first_refund_fee, REFUND_VSIZE, self.terms.refund.refund_inclusion_blocks)
 
+    def require_refund_key(self):
+        require_key(self.rpc, REFUND_WALLET, self.record["vault_address"], "this vault's refund")
+
     def sign_refund(self, fee):
+        self.require_refund_key()
         address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
         return sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
 
@@ -417,8 +421,14 @@ class Depositor:
 
     def run(self):
         self.meet()
-        # Without it the counterparty would get the BTC once the lock has expired.
-        self.patience.through(require_key, self.rpc, REFUND_WALLET, self.record["vault_address"], "this vault's refund")
+        try:
+            self.patience.through(self.require_refund_key)
+        except KeyMissing as error:
+            if "round" not in self.record:
+                # Without it the counterparty would get the BTC once the lock has expired.
+                raise
+            # The payout can still come, and the claim of the ZNN does not need it.
+            log("depositor", "KEY_MISSING", reason=str(error))
         self.fund()
         # A refund that has been sent rules the signature out. It can be in a block by now.
         if "round" not in self.record and not self.record.get("refunds"):

@@ -5,6 +5,7 @@ Programs, nodes and connections fail, prices jump, and both chains drop their la
 """
 
 import argparse
+from collections import Counter
 from itertools import product
 from pathlib import Path
 import sys
@@ -29,6 +30,13 @@ def play(kind, world):
         party.status or (failure(party.process.error) if party.process.error else None) for party in parties)
 
 
+def course(world):
+    """What the world did in this swap and what the programs logged, each once. A path that no swap takes proves
+    nothing."""
+    return {text for _, *note in world.notes for text in note if isinstance(text, str) and " " in text} | {
+        event for party in world.parties.values() for _, event, _ in party.events}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("signer", type=Path)
@@ -37,7 +45,7 @@ def main():
     parser.add_argument("--kinds", nargs="+", choices=KINDS, default=list(KINDS))
     args = parser.parse_args()
     first, count = map(int, args.swaps.split(":"))
-    ends, failed = {}, 0
+    ends, courses, failed = Counter(), Counter(), 0
     with tempfile.TemporaryDirectory(prefix="lane-a-swaps-") as directory:
         template = make_template(args.bitcoind.resolve(), Path(directory) / "template")
         for seed, kind in product(range(first, first + count), args.kinds):
@@ -46,16 +54,17 @@ def main():
                 with tempfile.TemporaryDirectory(dir=directory) as own, \
                         CoreWorld(seed, Path(own), args.bitcoind.resolve(), args.signer.resolve(), template) as world:
                     end = kind, *play(kind, world)
+                    courses.update(course(world))
             except Exception as error:
                 failed += 1
                 print(f"FAIL: {kind} swap {seed}: {type(error).__name__}: {error}", flush=True)
                 if world is not None:
                     print(world.story(), flush=True)
                 continue
-            ends[end] = ends.get(end, 0) + 1
+            ends[end] += 1
             print(f"swap {seed}: {end} in {time.monotonic() - began:.1f} s", flush=True)
-    for end, number in sorted(ends.items(), key=lambda item: -item[1]):
-        print(f"{number:6} {end}")
+    for what, number in [*ends.most_common(), *courses.most_common()]:
+        print(f"{number:6} {what}")
     sys.exit(failed > 0)
 
 

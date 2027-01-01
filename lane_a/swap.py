@@ -459,21 +459,33 @@ def connect(config, terms, timeout=120):
     return rpc
 
 
+class KeyMissing(RegtestError):
+    """The node's wallet cannot sign for this swap."""
+
+
 def require_key(rpc, wallet, address, what):
-    """Stops unless the node's wallet has the key for `address`. Only that wallet keeps it, so a program that starts
+    """Fails unless the node's wallet has the key for `address`. Only that wallet keeps it, so a program that starts
     again against another node, or one restored without the wallet, could not sign `what`."""
-    require(rpc.call("getaddressinfo", address, wallet=wallet).get("ismine"),
-            f"The Bitcoin node's wallet {wallet} lacks the key of {what}")
+    try:
+        known = rpc.call("getaddressinfo", address, wallet=wallet).get("ismine")
+    except RegtestError as error:
+        if not str(error).endswith("RPC error -18"):
+            raise
+        raise KeyMissing(f"The Bitcoin node lacks the wallet {wallet} with the key of {what}: "
+                         "restore a copy of it") from None
+    if not known:
+        raise KeyMissing(f"The Bitcoin node's wallet {wallet} lacks the key of {what}")
 
 
-def open_wallet(rpc, name, *, blank=False):
+def open_wallet(rpc, name, *, blank=False, make=True):
     """Opens the wallet, or makes it, and has the node open it at each start. The node could not open it any more once
-    it had pruned blocks that the wallet has not seen."""
+    it had pruned blocks that the wallet has not seen. One that already has keys of the swap is never made again: an
+    empty one would take the name that the operator needs to restore a copy."""
     if name in rpc.call("listwallets"):
         return
     if any(wallet["name"] == name for wallet in rpc.call("listwalletdir")["wallets"]):
         rpc.call("loadwallet", name, True)
-    else:
+    elif make:
         rpc.call("createwallet", name, False, blank, None, None, None, True)
 
 
@@ -609,7 +621,13 @@ def version_to_send(program, name, sign, next_fee, *, record, at_once=False):
     if not versions or at_once or watch.left_out(versions[-1]):
         fee = next_fee(last)
         if fee > last:
-            raw = sign(fee)
+            try:
+                raw = sign(fee)
+            except KeyMissing:
+                if not versions:
+                    raise
+                # The last one is better than none.
+                return versions[-1]
             versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee,
                                     "raw": raw, "sent_at": watch.tip, "time": time.time()}]
             record(**{name: versions})
