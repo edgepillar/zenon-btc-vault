@@ -176,6 +176,8 @@ type job struct {
 	payments int
 	// again allows another block after a refusal.
 	again bool
+	// depth is how many Momentums have to confirm that none of the blocks can appear any more.
+	depth uint64
 }
 
 // settled tells whether Momentums hold all that a block leads to.
@@ -395,7 +397,7 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case cheap:
 			return nil, later{"a block of this wallet could still appear once the price falls"}
 		default:
-			return nil, p.surelyNone(blocks, at)
+			return nil, p.surelyNone(blocks, at, frontier.Height, work.depth)
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
@@ -455,8 +457,9 @@ func (p *account) sendAgain(
 
 // surelyNone is an error if one of the blocks could still appear, because the
 // chain may get back the blocks below it, or the network may prefer it to one
-// that is pending. The node has refused those whose place is free.
-func (p *account) surelyNone(blocks []*nom.AccountBlock, at place) error {
+// that is pending. The node has refused those whose place is free. A longer
+// chain can also take away what rules a block out, unless that is deep enough.
+func (p *account) surelyNone(blocks []*nom.AccountBlock, at place, height, depth uint64) error {
 	taken := at.after.Height + 1
 	if first := firstPending(at.before); first >= 0 {
 		taken = at.before[first].Height - 1
@@ -469,6 +472,17 @@ func (p *account) surelyNone(blocks []*nom.AccountBlock, at place) error {
 			return err
 		} else if !gone {
 			return later{"a block of this wallet could still appear"}
+		}
+	}
+	for _, block := range blocks {
+		since := block.MomentumAcknowledged.Height
+		for _, other := range at.before {
+			if other.Confirmation != nil && other.Height <= block.Height {
+				since = max(since, other.Confirmation.Height)
+			}
+		}
+		if height+1 < since+depth {
+			return later{"a longer chain could still bring back a block of this wallet"}
 		}
 	}
 	return nil
@@ -696,6 +710,8 @@ type request struct {
 	Point     string                   `json:"point"`
 	Expiry    int64                    `json:"expiry"`
 	Secret    string                   `json:"secret"`
+	// Confirmations is how deep the chain has to hold what the wallet says about a lock that is not there.
+	Confirmations uint64 `json:"confirmations"`
 }
 
 type answer map[string]any
@@ -952,14 +968,25 @@ func (p *account) lock(asked request) (answer, error) {
 
 // findLock is the lock that this wallet made for a point. If the wallet signed
 // one before a crash, the lock could still appear, so findLock sees it through.
+// It says that there is none only once that is as deep in the chain as asked.
 func (p *account) findLock(asked request) (answer, error) {
 	point, err := scalarBytes(asked.Point)
 	if err != nil {
 		return nil, err
 	}
-	held, err := p.execute(lockJob(point, nil))
+	work := lockJob(point, nil)
+	work.depth = asked.Confirmations
+	held, err := p.execute(work)
 	switch {
-	case errors.Is(err, errRefused) || err == nil && held == nil:
+	case errors.Is(err, errRefused):
+		// On a longer chain the contract could answer the same call at another time.
+		if frontier, err := p.frontier(); err != nil {
+			return nil, err
+		} else if frontier.Height+1 < held.Counterpart.Confirmation.Height+work.depth {
+			return nil, later{"a longer chain could still bring the lock that the contract has refused"}
+		}
+		return answer{"ptlc_id": nil}, nil
+	case err == nil && held == nil:
 		return answer{"ptlc_id": nil}, nil
 	case err != nil:
 		return nil, err

@@ -430,8 +430,40 @@ func TestSurelyNone(t *testing.T) {
 		node := &fake{blocks: blocks(each.held, 3-each.held), gone: map[types.Hash]bool{name("seen", each.gone): true}}
 		p := party(t, node)
 		at := place{before: node.blocks, after: types.HashHeight{Hash: name("block", 3), Height: 3}}
-		if err := p.surelyNone(each.blocks, at); (err == nil) != each.none || err != nil && !errors.As(err, new(later)) {
+		err := p.surelyNone(each.blocks, at, 100, 0)
+		if (err == nil) != each.none || err != nil && !errors.As(err, new(later)) {
 			t.Errorf("%s: %v", each.reason, err)
+		}
+	}
+}
+
+// What rules a block out is the Momentum with another one in its place, or the one in the place of the Momentum that
+// the block needs. Both have to be deep enough.
+func TestNoneIsSureOnlyOnceItIsDeep(t *testing.T) {
+	node := &fake{blocks: blocks(3, 0), gone: map[types.Hash]bool{name("seen", 0): true}}
+	p := party(t, node)
+	at := place{before: node.blocks, after: types.HashHeight{Hash: name("block", 3), Height: 3}}
+	for i := range node.blocks {
+		confirm(&node.blocks[i], uint64(20+10*i))
+	}
+	kept := func(height, seen uint64) *nom.AccountBlock {
+		return &nom.AccountBlock{Height: height, MomentumAcknowledged: types.HashHeight{Hash: name("seen", 0), Height: seen}}
+	}
+	for _, each := range []struct {
+		blocks []*nom.AccountBlock
+		since  uint64
+	}{
+		{[]*nom.AccountBlock{kept(1, 5)}, 20}, {[]*nom.AccountBlock{kept(2, 5)}, 30}, {[]*nom.AccountBlock{kept(3, 5)}, 40},
+		{[]*nom.AccountBlock{kept(5, 5)}, 40}, {[]*nom.AccountBlock{kept(5, 50)}, 50}, {[]*nom.AccountBlock{kept(1, 50)}, 50},
+		{[]*nom.AccountBlock{kept(3, 5), kept(1, 5)}, 40}, {nil, 0},
+	} {
+		for depth := range uint64(8) {
+			for height := uint64(15); height < 60; height++ {
+				err := p.surelyNone(each.blocks, at, height, depth)
+				if deep := len(each.blocks) == 0 || height+1 >= each.since+depth; (err == nil) != deep {
+					t.Fatalf("since %d, at %d and for a depth of %d: %v", each.since, height, depth, err)
+				}
+			}
 		}
 	}
 }

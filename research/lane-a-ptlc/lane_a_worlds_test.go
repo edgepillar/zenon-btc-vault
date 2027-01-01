@@ -63,7 +63,8 @@ type laneAWorlds struct {
 
 	// Only acts use these.
 	floor, calls uint64 // the heights of the chain and of the contract at which the swap began
-	deep         bool   // whether a longer chain has taken the place of more Momentums than a program waits for
+	peak         uint64 // the highest that the chain has been
+	deep         bool   // whether the chain has lost as many Momentums as a program waits for
 	shorter      int    // how often the chain has lost Momentums without getting others at once
 	// The crowd fills a Momentum while a place costs no more than `most` times the least price, and bids so many
 	// percent of the lowest price then.
@@ -188,7 +189,8 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 		return
 	}
 	depth = min(depth, int(height-c.floor))
-	c.deep = c.deep || depth >= worldsDepth
+	c.peak = max(c.peak, height)
+	c.deep = c.deep || c.peak-(height-uint64(depth)) >= worldsDepth
 	c.note("  the chain loses %d of %d Momentums, longer %v", depth, height, longer)
 	c.count("forks")
 	if err := c.chain.MomentumPool().RollbackTo(height - uint64(depth)); err != nil {
@@ -303,9 +305,9 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *laneAWorlds) disturb() {
 	switch c.number(200) {
 	case 0, 1, 2, 3:
-		depth := 1 + c.number(3)
-		if c.chance(0.2) {
-			depth = 1 + c.number(12)
+		depth := 1 + c.number(worldsDepth-1)
+		if c.chance(0.05) {
+			depth = 1 + c.number(2*worldsDepth)
 		}
 		longer := c.chance(0.8)
 		c.act(func() { c.fork(depth, longer) })
@@ -605,6 +607,7 @@ func (c *laneAWorlds) plan(name string) *laneASwap {
 		s.expiry = c.chain.slot + 10*uint64(20+c.number(60))
 	}
 	s.fields["amount"], s.fields["expiry"] = strconv.FormatUint(s.amount, 10), s.expiry
+	s.fields["confirmations"] = worldsDepth
 	point, err := hex.DecodeString(s.fields["point"].(string))
 	if err != nil {
 		c.t.Fatal(err)
@@ -622,8 +625,8 @@ func (c *laneAWorlds) locks(s *laneASwap) (made []types.Hash) {
 			made = append(made, call.send.Hash)
 		}
 	}
-	if len(made) > 1 || s.none && len(made) > 0 {
-		c.t.Errorf("the locker's wallet has made the locks %v, and had said that there is none: %v", made, s.none)
+	if len(made) > 1 || s.none && !c.deep && len(made) > 0 {
+		c.t.Errorf("the locker's wallet has made the locks %v, and has said that there is none: %v", made, s.none)
 	}
 	return made
 }

@@ -343,6 +343,19 @@ func TestVaultLaneAWallet(t *testing.T) {
 			if chain.balance(locker.address) != common.FromUint64(2*operatorsAmount) {
 				t.Fatal("the wallet must have collected the ZNN of the refused lock")
 			}
+			// On a longer chain the lock could still come in time, so a program can ask for a surer answer.
+			sure := maps.Clone(late.fields)
+			refused := chain.calls()
+			sure["confirmations"] = chain.MomentumPool().Height() - chain.confirmedAt(refused[len(refused)-1].answer) + 3
+			for range 2 {
+				if answer := <-locker.send("find_lock", sure); answer["unavailable"] == nil {
+					t.Fatalf("a lock that a longer chain could still bring: %v", answer)
+				}
+				chain.produce(0)
+			}
+			if answer := <-locker.send("find_lock", sure); answer["unavailable"] != nil || answer["ptlc_id"] != nil {
+				t.Fatalf("a lock that no longer chain brings: %v", answer)
+			}
 
 			if found := locker.settle("find_lock", second.fields); found["ptlc_id"] != nil {
 				t.Fatalf("the wallet found a lock that nobody made: %v", found)

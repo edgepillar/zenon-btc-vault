@@ -287,7 +287,8 @@ class ZenonWallet:
     wallet keeps its own history, so the same request again, also after a
     crash, leads to one operation and gets its answer. `unlock` and `reclaim`
     also add the lock's ZNN to the account, whoever had the contract pay them.
-    `find_lock` gives the lock that it created for a point.
+    `find_lock` gives the lock that it created for a point. It says that there
+    is none only once `confirmations` Momentums rule that out.
     """
 
     def __init__(self, command, chain_id):
@@ -336,8 +337,8 @@ class ZenonWallet:
         return hexadecimal(self._ask("lock", amount=amount, token=token, recipient=recipient, point=point,
                                      expiry=expiry)["ptlc_id"], 32, "PTLC ID")
 
-    def find_lock(self, point):
-        return self._ask("find_lock", point=point)["ptlc_id"]
+    def find_lock(self, point, confirmations):
+        return self._ask("find_lock", point=point, confirmations=confirmations)["ptlc_id"]
 
     def unlock(self, ptlc_id, secret):
         return self._ask("unlock", ptlc_id=ptlc_id, secret=secret)["block"]
