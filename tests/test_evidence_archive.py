@@ -329,6 +329,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-swap-trials.json":
         ("3bfeca807f509f39ea6c1eea2e2507ba76f82ba250acec4007cd9b79fded6aad",
          "manifest-2027-01-01-swap-trials.json", "SHA256SUMS-2027-01-01-swap-trials"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-light-vault-devnet.json":
+        ("e6e199817c6e84c3556cb07c886af72f117a82730f0a337fa2c219bce14a2ab8",
+         "manifest-2027-01-01-light-vault-devnet.json", "SHA256SUMS-2027-01-01-light-vault-devnet"),
 }
 
 
