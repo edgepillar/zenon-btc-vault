@@ -8,9 +8,10 @@ presignature or abort, so the party that holds the secret alone decides when
 the payout is completed.
 
 The first line on standard output gives the port the party listens on. It
-serves one peer connection at a time. Each request must arrive whole within
-`--peer-timeout` seconds, five minutes by default, or the party closes the
-connection, however steadily the peer sends single bytes.
+serves one peer connection at a time, the newest: a peer whose network has
+broken off dials again, and the old connection would not say so. Each request
+must arrive whole within `--peer-timeout` seconds, five minutes by default, or
+the party closes the connection, however steadily the peer sends single bytes.
 
 That deadline does not stop a stranger who keeps sending small valid requests,
 so outside loopback the party listens only with mutual TLS 1.3. Each party
@@ -31,6 +32,7 @@ but the peer's fails `combine`.
 """
 
 import argparse
+from contextlib import suppress
 import ipaddress
 import json
 from pathlib import Path
@@ -47,6 +49,9 @@ MAX_LINE = 8_192
 # A peer connection whose next request is not whole after this many seconds
 # is closed.
 PEER_TIMEOUT = 300
+# The peer answers within a moment. After this many seconds its network or this party's has broken off, and the party
+# asks again on a new connection.
+ANSWER_TIMEOUT = 60
 # A connection has this many seconds to authenticate.
 HANDSHAKE_TIMEOUT = 10
 # The party closes a new connection while it holds this many, authenticated or
@@ -252,12 +257,20 @@ def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None)
     """Serve one peer connection at a time.
 
     With `tls`, each connection authenticates in a thread of its own before
-    it waits for its turn, so a stranger cannot take the peer's place.
+    it gets its turn, so a stranger cannot take the peer's place. It ends the
+    peer's connection before it, which may be a dead one.
     """
-    serving = threading.Lock()
+    serving, newest, changing = threading.Lock(), None, threading.Lock()
     places = threading.BoundedSemaphore(MAX_CONNECTIONS)
 
     def serve(connection):
+        nonlocal newest
+        with changing:
+            older, newest = newest, connection
+        if older is not None:
+            # Not with the method of a TLS connection, after which its own thread could still send in the clear.
+            with suppress(OSError):
+                socket.socket.shutdown(older, socket.SHUT_RDWR)
         try:
             with serving:
                 serve_peer(respond, connection, timeout)
@@ -290,7 +303,7 @@ def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None)
             connection.close()
 
 
-def request_peer(address, line, tls=None, timeout=PEER_TIMEOUT):
+def request_peer(address, line, tls=None, timeout=ANSWER_TIMEOUT):
     """The response of the party at `address` to one request line.
 
     The signer keeps a round's state, not the connection, so a party can ask
