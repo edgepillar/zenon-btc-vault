@@ -828,18 +828,15 @@ func TestVaultLaneAWalletView(t *testing.T) {
 	}
 }
 
-// Without enough plasma the wallet works for its block. It signs for one test
-// network, only one wallet at a time uses a key, and no new key replaces an old
-// one.
 // Others fill the Momentums and offer more than they have to. A lock and the call that opens it go through as long as
-// this party's own plasma is worth more, and with work where it is not. The test has these Momentums to itself, since
-// the wallets work on all processors.
+// this party's own plasma is worth more, and with work where it is not. How long the work takes is a matter of luck, and
+// the price moves meanwhile. The test has these Momentums to itself, since the wallets work on all processors.
 func TestVaultLaneAWalletCrowd(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
 		t.Skip("set LANE_A_WALLET")
 	}
 	for name, sizes := range map[string]struct{ qsr, most, momentums uint64 }{
-		"plasma": {150, 2, 8}, "work": {operatorsQSR, 3, 100},
+		"plasma": {150, 2, 8}, "work": {operatorsQSR, 3, 500},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var crowd []*wallet.KeyPair
@@ -887,6 +884,9 @@ func TestVaultLaneAWalletCrowd(t *testing.T) {
 	}
 }
 
+// Without enough plasma the wallet works for its block. It signs for one test
+// network, only one wallet at a time uses a key, and no new key replaces an old
+// one.
 func TestVaultLaneAWalletLimits(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
 		t.Skip("set LANE_A_WALLET")

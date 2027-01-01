@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from lane_a.depositor import Depositor
 from lane_a.swap import LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, Vault, WalletClosed, ZenonRefusal
 from regtest import RegtestError
+from regtest_taproot import current_funding_tip
 from tests.lane_a_fakes import (
     BASE_POINT, COUNTERPARTY_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
     VAULT_SCRIPT, ProgramTestCase,
@@ -44,13 +45,13 @@ class DepositorTestCase(ProgramTestCase):
             raise answer
         return answer if isinstance(answer, bytes) else (json.dumps({"result": answer}) + "\n").encode()
 
-    def program(self, *, lag=None, buried=True, **values):
+    def program(self, *, lag=None, buried=True, terms=TERMS, **values):
         """A depositor that has met the counterparty and funded the vault, which is as deep as it has to be."""
         if buried and self.bitcoin.getblockcount() == 101:
             self.bitcoin.mine()
         return self.start(self.record(
             **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
-            outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
+            outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag, terms=terms)
 
     def start(self, record, *, lag=None, terms=TERMS, **options):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
@@ -109,6 +110,32 @@ class DepositorTests(DepositorTestCase):
                 self.steps = self.refund_steps()
                 self.assertEqual(self.program().run()["status"], "refunded")
                 self.assertNotIn("round", self.asked)
+
+    def test_a_wallet_on_another_chain_gets_no_signature(self):
+        self.steps = self.refund_steps()
+        self.assertEqual(self.program(terms=replace(TERMS, zenon_chain_id=1778)).run()["status"], "refunded")
+        self.assertEqual((self.asked, self.reasons("SIGNING_STOPPED")),
+                         (["funded", "lock"], ["The Zenon wallet follows another chain"]))
+
+    def test_it_can_sign_up_to_the_last_block_before_the_refund(self):
+        for blocks, status in ((3, "claimed"), (4, "refunded")):
+            with self.subTest(blocks=blocks):
+                self.again()
+                self.zenon.lock_height = self.zenon.height
+                self.steps = [lambda: (self.bitcoin.mine_empty(blocks), self.zenon.advance(30)),
+                              *([self.pay_out, lambda: self.zenon.advance(30)] if status == "claimed" else
+                                [lambda: self.bitcoin.mine(refund(FIRST_FEE))])]
+                self.assertEqual(self.program().run()["status"], status)
+
+    def test_a_block_during_the_look_at_the_lock_does_not_end_the_signing(self):
+        def unlucky(*_):
+            self.enter(patch("lane_a.timing.current_funding_tip", current_funding_tip))
+            self.bitcoin.mine()
+            raise RegtestError("The confirmed vault block changed")
+        self.enter(patch("lane_a.timing.current_funding_tip", unlucky))
+        self.steps = [None, self.pay_out, lambda: self.zenon.advance(30)]
+        self.assertEqual(self.program().run()["status"], "claimed")
+        self.assertEqual(self.reasons("WAITING"), ["The Bitcoin tip moved during the check"])
 
     def test_the_lock_is_checked_again_before_the_signature_leaves(self):
         def stall():
@@ -528,6 +555,12 @@ class DepositorTests(DepositorTestCase):
         # It does not wait for the vault any more.
         self.assertEqual(self.reasons("WAITING"), ["gone"])
 
+    def test_a_refund_counts_once_the_agreed_blocks_hold_it(self):
+        self.answers["lock"] = OSError("gone")
+        self.steps = [*self.refund_steps(), None, self.bitcoin.mine, None, self.bitcoin.mine]
+        deep = replace(TERMS, refund=replace(TERMS.refund, refund_confirmations=3))
+        self.assertEqual((self.program(terms=deep).run()["height"], self.steps), (107, []))
+
     def test_an_earlier_refund_counts_too(self):
         self.answers["lock"] = OSError("gone")
         self.steps = [self.mature, self.bitcoin.mine, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
@@ -663,6 +696,21 @@ class FundingTests(DepositorTestCase):
             self.start(self.record()).run()
         self.assertEqual((self.imported, self.reopened()["outpoint"]),
                          ([("depositor-refund", "descriptor", "the-vault")], OUTPOINT))
+
+    def test_it_pays_nothing_but_the_agreed_vault(self):
+        funding = self.bitcoin.decoderawtransaction("raw-funding")
+        for wallet, reason in (({"complete": False}, "could not sign the funding"),
+                               ({"hex": "other"}, "the vault's amount")):
+            with self.subTest(reason=reason):
+                self.bitcoin.walletprocesspsbt = lambda *_: {"complete": True, "hex": "raw-funding", **wallet}
+                self.bitcoin.decoderawtransaction = lambda raw: funding if raw == "raw-funding" else {
+                    **funding, "vout": [{**output, "value": 7} for output in funding["vout"]]}
+                record = self.record()
+                with self.assertRaisesRegex(RegtestError, reason):
+                    self.start(record).run()
+                self.assertEqual((record.get("outpoint"), self.bitcoin.sent), (None, []))
+                record.close()
+                (self.state / "swap.json").unlink()
 
     def test_the_funding_pays_what_a_place_in_the_next_blocks_costs(self):
         for feerates, rate in (({}, 10), ({3: "0.00009"}, 10), ({3: "0.00012345"}, 12.345)):
