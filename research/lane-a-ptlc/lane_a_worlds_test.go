@@ -2,7 +2,8 @@
 // their wallets at the same time, as lane_a/counterparty.py and lane_a/depositor.py do. Between any two answers of
 // the node a Momentum can come, a longer chain can take the place of the last ones, the node can stop or lose an
 // answer, somebody can send an old block again or open the lock for its recipient, and a wallet can be killed.
-// Then the world calms down, and what the wallets have said has to be true.
+// On one chain others fill the Momentums, and on another one each party has a node of its own, which can leave the
+// network and lose its last Momentums. Then the world calms down, and what the wallets have said has to be true.
 package node
 
 import (
@@ -67,6 +68,8 @@ type laneAWorlds struct {
 	peak         uint64 // the highest that the chain has been
 	deep         bool   // whether the chain has lost as many Momentums as a program waits for
 	forks        int    // how often the chain has lost Momentums
+	// homes are the parties' own nodes, if they have some, and away for how many more Momentums each is off the network.
+	homes map[*operatorsNode]int
 	// The crowd fills a Momentum while a place costs no more than `most` times the least price, and bids so many
 	// percent of the lowest price then.
 	most, bid uint64
@@ -150,6 +153,50 @@ func (c *laneAWorlds) momentums(count int, skip uint64) {
 		c.jam()
 		c.chain.produce(skip)
 		skip = 0
+		for home, away := range c.homes {
+			switch {
+			case c.rough && away > 0:
+				c.homes[home]--
+			case !home.online && !c.behind(home):
+				// It would bring its own chain to the network.
+			case !c.rough:
+				home.follow(c.chain)
+			default:
+				home.online = true
+				home.dial(c.chain)
+				if c.chance(0.8) {
+					c.reach(home)
+				}
+			}
+		}
+	}
+}
+
+// behind tells whether a party's node has fewer Momentums than the network.
+func (c *laneAWorlds) behind(home *operatorsNode) bool {
+	return home.MomentumPool().Height() < c.chain.MomentumPool().Height()
+}
+
+// reach gives a node a moment for the last Momentum.
+func (c *laneAWorlds) reach(home *operatorsNode) {
+	head := c.chain.MomentumPool().Hash()
+	for began := time.Now(); !home.has(head) && time.Since(began) < 30*time.Millisecond; {
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// leave takes a node off the network for some Momentums. It loses its pending blocks, and with a crash also some
+// Momentums, which it gets from the network again.
+func (c *laneAWorlds) leave(home *operatorsNode, away, lost int) {
+	c.note("  a party's node is away for %d Momentums, and has lost %d", away, lost)
+	c.count("times that a party's node was away")
+	home.restart()
+	c.homes[home] = away
+	if height := home.MomentumPool().Height(); lost > 0 && height > c.floor+uint64(lost) {
+		c.forks++
+		if err := home.MomentumPool().RollbackTo(height - uint64(lost)); err != nil {
+			c.t.Fatal(err)
+		}
 	}
 }
 
@@ -195,6 +242,13 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 	c.deep = c.deep || c.peak-(height-uint64(depth)) >= worldsDepth
 	c.note("  the chain loses %d of %d Momentums, longer %v", depth, height, longer)
 	c.count("forks")
+	if len(c.homes) > 0 {
+		// The parties' nodes learn of the other chain once it is longer.
+		for home := range c.homes {
+			home.online = false
+		}
+		c.chain.restart()
+	}
 	if err := c.chain.MomentumPool().RollbackTo(height - uint64(depth)); err != nil {
 		c.t.Fatal(err)
 	}
@@ -219,6 +273,7 @@ type laneAGate struct {
 	worlds *laneAWorlds
 	wallet *laneAWallet
 	name   string
+	home   *operatorsNode
 }
 
 func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +289,7 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	node := func(w http.ResponseWriter) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		c.chain.gate.ServeHTTP(w, r)
+		g.home.gate.ServeHTTP(w, r)
 		block := new(nom.AccountBlock)
 		if request.Method == publishMethod && json.Unmarshal(request.Params[0], block) == nil {
 			c.mutex.Lock()
@@ -263,7 +318,7 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	c.disturb()
+	c.disturb(g.home)
 	fate := c.number(100)
 	if request.Method == publishMethod {
 		fate = c.number(30)
@@ -303,7 +358,7 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // disturb does now and then what the rest of the world can do at any time.
-func (c *laneAWorlds) disturb() {
+func (c *laneAWorlds) disturb(home *operatorsNode) {
 	switch c.number(200) {
 	case 0, 1, 2, 3:
 		depth := 1 + c.number(worldsDepth-1)
@@ -329,6 +384,14 @@ func (c *laneAWorlds) disturb() {
 		c.mutex.Unlock()
 		if block != nil {
 			c.act(func() { c.send(block) })
+		}
+	case 8, 9, 10:
+		if home != c.chain.operatorsNode {
+			away, lost := c.number(12), 0
+			if c.chance(0.3) {
+				lost = 1 + c.number(worldsDepth)
+			}
+			c.act(func() { c.leave(home, away, lost) })
 		}
 	}
 }
@@ -639,6 +702,10 @@ func (c *laneAWorlds) swap(seed uint64) {
 	c.t.Helper()
 	chain := c.chain
 	c.random = rand.New(rand.NewPCG(seed, 0))
+	clear(c.homes)
+	for _, home := range chain.parties {
+		c.homes[home] = 0
+	}
 	c.momentums(3, 0)
 	c.floor, c.deep, c.given, c.course = chain.MomentumPool().Height(), false, nil, nil
 	c.peak, c.asks, c.away = c.floor, 0, 0
@@ -656,6 +723,11 @@ func (c *laneAWorlds) swap(seed uint64) {
 	c.rough = true
 	c.run(func() { c.counterparty(swaps[0], swaps[1]) }, func() { c.depositor(swaps[0]) })
 	c.rough, c.most = false, 0
+	for home := range c.homes {
+		for !home.online && !c.behind(home) {
+			c.momentums(1, 0)
+		}
+	}
 	if swaps[1] == nil {
 		swaps = swaps[:1]
 	}
@@ -664,7 +736,7 @@ func (c *laneAWorlds) swap(seed uint64) {
 	for _, block := range c.given {
 		c.send(block)
 	}
-	c.momentums(4, 0)
+	c.momentums(4+6*len(c.homes), 0)
 	for _, s := range swaps {
 		c.locks(s)
 		if signed := c.signed(s.point); len(signed) > 1 {
@@ -779,7 +851,7 @@ func (c *laneAWorlds) height(address types.Address) uint64 {
 	return tip.Height
 }
 
-// LANE_A_WORLDS gives the first seed and the number of swaps on each of the two chains, such as 1000:500. After a
+// LANE_A_WORLDS gives the first seed and the number of swaps on each of the three chains, such as 1000:500. After a
 // failure the log has the whole course of the swap.
 func TestVaultLaneAWalletWorlds(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
@@ -791,7 +863,7 @@ func TestVaultLaneAWalletWorlds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for name, size := range map[string]byte{"alone": 0, "in_a_crowd": 25} {
+	for name, size := range map[string]byte{"alone": 0, "in_a_crowd": 25, "with_own_nodes": 0} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var crowd []*wallet.KeyPair
@@ -799,11 +871,16 @@ func TestVaultLaneAWalletWorlds(t *testing.T) {
 				crowd = append(crowd, NewDeterministicKeyPair(0x80+one))
 			}
 			chain := newOperatorsChain(t.Context(), t, 0, crowd...)
-			c := &laneAWorlds{t: t, chain: chain, acts: make(chan laneAAct), counts: map[string]int{}}
+			c := &laneAWorlds{t: t, chain: chain, acts: make(chan laneAAct), counts: map[string]int{},
+				homes: map[*operatorsNode]int{}}
 			c.locker = newLaneAWallet(chain, 2*operatorsAmount*count, worldsQSR)
 			c.recipient = newLaneAWallet(chain, 0, worldsQSR)
-			for name, wallet := range map[string]*laneAWallet{"the locker": c.locker, "the recipient": c.recipient} {
-				server := httptest.NewServer(&laneAGate{c, wallet, name})
+			for party, wallet := range map[string]*laneAWallet{"locker": c.locker, "recipient": c.recipient} {
+				gate := &laneAGate{c, wallet, "the " + party, chain.operatorsNode}
+				if name == "with_own_nodes" {
+					gate.home = chain.join(party)
+				}
+				server := httptest.NewServer(gate)
 				t.Cleanup(server.Close)
 				wallet.restart("-rpc", server.URL, "-poll", "1ms", "-patience", "300ms")
 			}

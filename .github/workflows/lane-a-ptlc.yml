@@ -45,7 +45,7 @@ on:
         description: Play only random swaps, 40,000 of each kind from this seed on
         default: ''
       first_world:
-        description: Play only random worlds of the Zenon wallets, 8,000 on each of two chains from this seed on
+        description: Play only random worlds of the Zenon wallets, 8,000 on each of three chains from this seed on
         default: ''
 
 permissions:
@@ -207,7 +207,7 @@ jobs:
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
               ["TestVaultLaneAWalletWorlds", "TestVaultLaneAWalletWorlds/alone",
-               "TestVaultLaneAWalletWorlds/in_a_crowd"]
+               "TestVaultLaneAWalletWorlds/in_a_crowd", "TestVaultLaneAWalletWorlds/with_own_nodes"]
           ' "$work/worlds-tests.jsonl"
           # Each party's own program with its own Bitcoin node, Zenon node and
           # Zenon wallet, killed at the worst moments. The four swaps run side by

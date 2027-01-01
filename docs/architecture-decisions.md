@@ -747,7 +747,8 @@ the chain back below a confirmed lock, a pending unlock and a payment. Each
 request still ends in one lock or one payment. In
 [random worlds](../research/lane-a-ptlc/lane_a_worlds_test.go) both parties ask
 their wallets at the same time, and all of this can happen between any two
-answers of the node, also in Momentums that others fill. What the wallets said
+answers of the node, also in Momentums that others fill, or while each party's
+own node leaves the network and loses its last Momentums. What the wallets said
 then has to agree with the chain. In the operators' regtest each party has such
 a wallet with its own key, and a Zenon node of its own. A third node makes the
 Momentums, and only through that one do the parties' nodes know the network.

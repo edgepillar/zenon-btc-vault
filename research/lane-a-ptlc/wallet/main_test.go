@@ -584,32 +584,41 @@ func TestABlockThatIsTooCheapNowGetsADearerOneInItsPlace(t *testing.T) {
 }
 
 // The chain has lost two blocks of the wallet. A request about the upper one brings the lower one back first, though
-// that belongs to something else. If the lower one has become too cheap, another one comes in its place, and then the
-// upper one can never appear.
+// that belongs to something else. If the lower one has become too cheap, another one comes in its place, however often
+// the price rises meanwhile, and then the upper one can never appear.
 func TestALostBlockComesBackWithTheOneBelowIt(t *testing.T) {
-	for _, cheap := range []bool{false, true} {
-		node := &fake{height: 100, blocks: blocks(3, 0), holds: true}
-		if cheap {
-			node.refuses = []error{pow.ErrBlockPriceTooSmall}
-		}
+	cheap := pow.ErrBlockPriceTooSmall
+	for _, each := range []struct {
+		refuses []error
+		given   int
+	}{{nil, 2}, {[]error{cheap}, 2}, {[]error{cheap, cheap}, 3}} {
+		node := &fake{height: 100, blocks: blocks(3, 0), holds: true, refuses: slices.Clone(each.refuses)}
 		p := party(t, node)
 		seen := types.HashHeight{Hash: name("momentum", 90), Height: 90}
 		lower := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("lower", 0), Height: 4,
 			PreviousHash: name("block", 3), MomentumAcknowledged: seen}
 		upper := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("upper", 0), Height: 5,
 			PreviousHash: lower.Hash, MomentumAcknowledged: seen}
-		for file, block := range map[string]*nom.AccountBlock{"receive-1": lower, "lock-2": upper} {
-			if err := p.keep(file, []*nom.AccountBlock{block}); err != nil {
-				t.Fatal(err)
-			}
+		if err := p.keep("lock-2", []*nom.AccountBlock{upper}); err != nil {
+			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(p.state, "password"), []byte("no block"), 0o600); err != nil {
+		// Without the lower one the wallet can only wait.
+		if held, err := p.carryOut(job{name: "lock-2"}); held != nil || err != errBelow || len(node.given) > 0 {
+			t.Errorf("without the lower one: %v, %v", held, err)
+		}
+		err := errors.Join(p.keep("receive-1", []*nom.AccountBlock{lower}),
+			os.WriteFile(filepath.Join(p.state, "password"), []byte("no block"), 0o600))
+		if err != nil {
 			t.Fatal(err)
 		}
 		held, err := p.carryOut(job{name: "lock-2"})
-		if err != nil || (held == nil) != cheap || !cheap && held.Hash != upper.Hash || len(node.given) != 2 ||
-			node.given[0].Hash != lower.Hash || node.given[1].Height != map[bool]uint64{false: 5, true: 4}[cheap] {
-			t.Errorf("with a lower one that is too cheap %v: %v, %v, and the node got %v", cheap, held, err, node.given)
+		if err != nil || len(node.given) != each.given || node.given[0].Hash != lower.Hash {
+			t.Fatalf("after %v: %v, and the node got %v", each.refuses, err, node.given)
+		}
+		last := node.given[each.given-1]
+		if dear := len(each.refuses) > 0; dear && (held != nil || last.Height != 4 || last.Hash == lower.Hash) ||
+			!dear && (held == nil || held.Hash != upper.Hash || last.Hash != upper.Hash) {
+			t.Errorf("after %v: %v, and the last block is %+v", each.refuses, held, last)
 		}
 	}
 }
