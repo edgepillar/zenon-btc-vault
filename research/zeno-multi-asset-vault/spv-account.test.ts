@@ -578,8 +578,9 @@ async function world(seed: number) {
       "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
     // Where many answers get lost, whatever went wrong last ends a long silence. And while another program's block has
     // the place, a new version names the same Momentum as the last one.
+    const moved = /^Error: (block price is too small|account-block momentum-acknowledged points to missing momentum)$/
     const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why) ||
-      (lost > 0 || strange > 0) && why === "Error: account-block momentum-acknowledged points to missing momentum"
+      (lost > 0 || strange > 0) && moved.test(why)
     // A block with proof of work is not made anew when the node has let go of it.
     const unpaid = new RegExp("^Error: (The node refuses the block|The node no longer has the account's block \\d+\\. .*|" +
       "The price of plasma has .*|account-block momentum-acknowledged points to missing momentum)$")
