@@ -321,7 +321,8 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.disturb(g.home)
 	fate := c.number(100)
 	if request.Method == publishMethod {
-		fate = c.number(30)
+		// What the wallet has signed and what the node has are two things then.
+		fate = c.number(12)
 	}
 	switch fate {
 	case 0:
@@ -528,6 +529,17 @@ func (c *laneAWorlds) try(wallet *laneAWallet, op string, fields laneAFields) la
 	return answer
 }
 
+// find looks for a lock. If there is none, the chain often changes right after that, and somebody has the old blocks.
+func (c *laneAWorlds) find(s *laneASwap) laneAFields {
+	answer := c.insist(c.locker, "find_lock", s.fields)
+	s.none = answer["ptlc_id"] == nil
+	if s.none && c.chance(0.5) {
+		depth := 1 + c.number(worldsDepth-1)
+		c.act(func() { c.fork(depth, true) })
+	}
+	return answer
+}
+
 // counterparty is the program of the party that locks the ZNN. Its operator can have left another swap half done, and
 // then the same wallet still has that one's lock to look after.
 func (c *laneAWorlds) counterparty(s, other *laneASwap) {
@@ -540,7 +552,7 @@ func (c *laneAWorlds) counterparty(s, other *laneASwap) {
 		}
 		defer func() {
 			if c.chance(0.7) {
-				other.none = c.insist(c.locker, "find_lock", other.fields)["ptlc_id"] == nil
+				c.find(other)
 			}
 		}()
 	}
@@ -553,12 +565,11 @@ func (c *laneAWorlds) counterparty(s, other *laneASwap) {
 		}
 		answer = c.ask(c.locker, op, s.fields)
 	}
-	if answer["error"] != nil {
-		answer = c.insist(c.locker, "find_lock", s.fields)
+	if op == "find_lock" && answer["ptlc_id"] == nil || answer["error"] != nil {
+		answer = c.find(s)
 	}
 	id, made := answer["ptlc_id"].(string)
 	if !made {
-		s.none = true
 		return
 	}
 	s.made <- id
@@ -713,11 +724,11 @@ func (c *laneAWorlds) swap(seed uint64) {
 	before := [2]common.Uint256{chain.balance(c.locker.address), chain.balance(c.recipient.address)}
 
 	swaps := []*laneASwap{c.plan(fmt.Sprint("world ", seed)), nil}
-	if c.chance(0.5) {
+	if c.chance(0.7) {
 		swaps[1] = c.plan(fmt.Sprint("world ", seed, ", left half done"))
 	}
 	if len(chain.crowd) > 0 {
-		c.most, c.bid = uint64(c.number(6)), uint64(100+c.number(150))
+		c.most, c.bid = uint64(c.number(8)), uint64(100+c.number(150))
 		c.note("the crowd pays up to %d times the least price, and bids %d%% of the lowest", c.most, c.bid)
 	}
 	c.rough = true
