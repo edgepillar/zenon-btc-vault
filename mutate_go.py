@@ -29,16 +29,19 @@ def main():
     def fails():
         try:
             if "WORLDS" in os.environ:
-                # Only the random worlds, from a seed on that no fault can have been made for.
-                chain = subprocess.run([program, "-test.run", "^TestVaultLaneAWalletWorlds$", "-test.failfast", "-test.timeout=280s"], cwd=source / "internal/node",
-                                      env={**os.environ, "LANE_A_WALLET": str(wallet), "LANE_A_WORLDS": os.environ["WORLDS"]}, capture_output=True, text=True, timeout=300)
-                said[:] = [chain.stdout + chain.stderr]
-                return chain.returncode != 0
+                # Only the random worlds: <first>:<count>:<how often>, each time on new chains.
+                first, count, times = map(int, (os.environ["WORLDS"] + ":1").split(":")[:3])
+                for turn in range(times):
+                    chain = subprocess.run([program, "-test.run", "^TestVaultLaneAWalletWorlds$", "-test.failfast", "-test.timeout=280s"], cwd=source / "internal/node",
+                                          env={**os.environ, "LANE_A_WALLET": str(wallet), "LANE_A_WORLDS": f"{first + turn * count}:{count}"}, capture_output=True, text=True, timeout=300)
+                    said[:] = [chain.stdout + chain.stderr]
+                    if chain.returncode: return True
+                return False
             unit = subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-timeout=60s", "./cmd/lane-a-wallet"], cwd=source, capture_output=True, text=True, timeout=120)
             said[:] = [unit.stdout + unit.stderr]
             if unit.returncode: return True
             chain = subprocess.run([program, "-test.run", "^TestVaultLaneAWallet", "-test.failfast", "-test.parallel=4", "-test.timeout=150s"], cwd=source / "internal/node",
-                                  env={**os.environ, "LANE_A_WALLET": str(wallet)}, capture_output=True, text=True, timeout=170)
+                                  env={**os.environ, "LANE_A_WALLET": str(wallet), "LANE_A_WORLDS": "1:5"}, capture_output=True, text=True, timeout=170)
             said[:] = [chain.stdout + chain.stderr]
             return chain.returncode != 0
         except subprocess.TimeoutExpired as late:

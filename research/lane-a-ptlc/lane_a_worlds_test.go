@@ -66,7 +66,7 @@ type laneAWorlds struct {
 	floor, calls uint64 // the heights of the chain and of the contract at which the swap began
 	peak         uint64 // the highest that the chain has been
 	deep         bool   // whether the chain has lost as many Momentums as a program waits for
-	shorter      int    // how often the chain has lost Momentums without getting others at once
+	forks        int    // how often the chain has lost Momentums
 	// The crowd fills a Momentum while a place costs no more than `most` times the least price, and bids so many
 	// percent of the lowest price then.
 	most, bid uint64
@@ -190,6 +190,7 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 		return
 	}
 	depth = min(depth, int(height-c.floor))
+	c.forks++
 	c.peak = max(c.peak, height)
 	c.deep = c.deep || c.peak-(height-uint64(depth)) >= worldsDepth
 	c.note("  the chain loses %d of %d Momentums, longer %v", depth, height, longer)
@@ -198,7 +199,6 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 		c.t.Fatal(err)
 	}
 	if !longer {
-		c.shorter++
 		return
 	}
 	c.mutex.Lock()
@@ -337,7 +337,7 @@ func (c *laneAWorlds) disturb() {
 // killed, it starts again, and the answer is nil.
 func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) laneAFields {
 	var answer laneAFields
-	var shorter int
+	var forks int
 	for asked := 1; ; asked++ {
 		c.mutex.Lock()
 		c.asks++
@@ -348,7 +348,7 @@ func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) la
 			return laneAFields{"error": "never"}
 		}
 		if op == "observe" {
-			c.act(func() { shorter = c.shorter })
+			c.act(func() { forks = c.forks })
 		}
 		answer = <-wallet.send(op, fields)
 		if answer == nil && wallet.killed.Load() {
@@ -359,7 +359,7 @@ func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) la
 		if answer == nil || answer["unavailable"] == nil {
 			c.note("%s: %v", op, answer)
 			if op == "observe" && answer["momentum_hash"] != nil {
-				c.act(func() { c.check(answer, shorter) })
+				c.act(func() { c.check(answer, forks) })
 			}
 			return answer
 		}
@@ -423,8 +423,9 @@ func (c *laneAWorlds) outcome(id types.Hash) (made, gone uint64, closed *operato
 }
 
 // check compares what a wallet says about a lock with the chain, unless that has changed since. A wallet can see that
-// the contract has closed the lock in a Momentum that the chain loses right after, and it cannot know that.
-func (c *laneAWorlds) check(view laneAFields, shorter int) {
+// the contract has closed the lock in a Momentum that the chain loses right after, and then the one before it as the
+// last one, and it cannot know that. So there is nothing to compare if the chain has forked since the wallet began.
+func (c *laneAWorlds) check(view laneAFields, forks int) {
 	momentum, err := types.ParseHash(view["momentum_hash"].(string))
 	if err != nil {
 		c.t.Error(err)
@@ -440,7 +441,7 @@ func (c *laneAWorlds) check(view laneAFields, shorter int) {
 	}
 	height := uint64(view["height"].(float64))
 	made, gone, _ := c.outcome(id)
-	if view["expiry"] == nil && c.shorter > shorter {
+	if view["expiry"] == nil && c.forks > forks {
 		return
 	}
 	if open := made > 0 && made <= height && (gone == 0 || gone > height); open != (view["expiry"] != nil) {

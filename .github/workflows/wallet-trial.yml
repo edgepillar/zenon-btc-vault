@@ -10,13 +10,13 @@ permissions:
 jobs:
   worlds:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,4 +41,5 @@ jobs:
           done
           go vet -mod=readonly ./internal/node
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          WORLDS=500:20 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
+          [[ ${{ matrix.part }} -ge 12 ]] || WORLDS=2000:40:10 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12 ../missed_worlds.txt
+          [[ ${{ matrix.part }} -lt 12 ]] || python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" $(( ${{ matrix.part }} - 12 )) 6 ../missed_new.txt

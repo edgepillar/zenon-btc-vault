@@ -1,0 +1,119 @@
+MISSED main.go:280 | } else if gone { | -> | } else if !(gone) {
+MISSED main.go:308 | at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 1} | -> | at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height + 1}
+MISSED main.go:351 | if n := len(blocks); n > 0 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height { | -> | if n := len(blocks); n > 0 && frontier.Height <= blocks[n-1].MomentumAcknowledged.Height {
+MISSED main.go:380 | case err == nil || !work.again || awaited == block.Hash: | -> | case err == nil || !work.again || awaited != block.Hash:
+MISSED main.go:399 | if awaited != types.ZeroHash || refused && !final(frontier.Height) { | -> | if awaited != types.ZeroHash || refused && final(frontier.Height) {
+MISSED main.go:421 | if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) { | -> | if tooCheap(err) || errors.As(err, new(*refusal)) || !final(frontier.Height) {
+MISSED main.go:456 | continue | -> | break
+MISSED main.go:468 | cheap = block | -> | 
+MISSED main.go:494 | return err == nil, err | -> | return err != nil, err
+MISSED main.go:517 | if block.Height <= taken { | -> | if block.Height < taken {
+MISSED main.go:533 | if height+1 < since+depth { | -> | if height+2 < since+depth {
+MISSED main.go:1079 | if _, refused = p.carryOut(work); refused != nil && !errors.Is(refused, errRefused) { | -> | if _, refused = p.carryOut(work); refused != nil && errors.Is(refused, errRefused) {
+MISSED main.go:270 | if 0 < page.Height && page.Height < from { | -> | if 1 < page.Height && page.Height < from {
+MISSED main.go:281 | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height - 1}, &page.List[i] | -> | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height + 1}, &page.List[i]
+MISSED main.go:308 | at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 1} | -> | at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 2}
+MISSED main.go:421 | if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) { | -> | if tooCheap(err) && errors.As(err, new(*refusal)) && !final(frontier.Height) {
+MISSED main.go:482 | return false, err | -> | return true, err
+MISSED main.go:496 | if cheap != nil { | -> | if cheap == nil {
+MISSED main.go:517 | if block.Height <= taken { | -> | if !(block.Height <= taken) {
+MISSED main.go:884 | if before["momentum_hash"] != after["momentum_hash"] { | -> | if !(before["momentum_hash"] != after["momentum_hash"]) {
+MISSED main.go:1079 | if _, refused = p.carryOut(work); refused != nil && !errors.Is(refused, errRefused) { | -> | if _, refused = p.carryOut(work); !(refused != nil && !errors.Is(refused, errRefused)) {
+MISSED main.go:1116 | if err != nil || created == nil || created.Counterpart == nil { | -> | if err != nil && created == nil || created.Counterpart == nil {
+MISSED main.go:296 | if block.Confirmation != nil { | -> | if block.Confirmation == nil {
+MISSED main.go:314 | return slices.IndexFunc(blocks, func(block remote) bool { return block.Confirmation == nil }) | -> | return slices.IndexFunc(blocks, func(block remote) bool { return block.Confirmation != nil })
+MISSED main.go:422 | continue | -> | break
+MISSED main.go:485 | if kind, _, _ := strings.Cut(file.Name(), "-"); !slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "" { | -> | if kind, _, _ := strings.Cut(file.Name(), "-"); slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "" {
+MISSED main.go:499 | err = nil | -> | 
+MISSED main.go:522 | } else if !gone { | -> | } else if !(!gone) {
+MISSED main.go:1075 | work := job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: true} | -> | work := job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: false}
+MISSED main.go:1088 | case closed == nil && refused != nil: | -> | case closed == nil || refused != nil:
+MISSED main.go:1133 | if len(page.List) < maxCalls { | -> | if len(page.List) <= maxCalls {
+MISSED main.go:282 | break | -> | continue
+MISSED main.go:309 | return at, true | -> | return at, false
+MISSED main.go:351 | if n := len(blocks); n > 0 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height { | -> | if n := len(blocks); n > 1 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height {
+MISSED main.go:421 | if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) { | -> | if !(tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height)) {
+MISSED main.go:460 | return block.Hash, false, nil, nil | -> | return block.Hash, true, nil, nil
+MISSED main.go:485 | if kind, _, _ := strings.Cut(file.Name(), "-"); !slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "" { | -> | if kind, _, _ := strings.Cut(file.Name(), "-"); !slices.Contains(kinds, kind) && filepath.Ext(file.Name()) != "" {
+MISSED main.go:498 | if tooCheap(err) { | -> | if !(tooCheap(err)) {
+MISSED main.go:522 | } else if !gone { | -> | } else if gone {
+MISSED main.go:887 | if made, open := lock["lock_height"]; open && made.(uint64) > after["height"].(uint64) { | -> | if made, open := lock["lock_height"]; open && made.(uint64) >= after["height"].(uint64) {
+MISSED main.go:929 | if created == nil || created.Counterpart == nil || created.Counterpart.Confirmation == nil { | -> | if created == nil || created.Counterpart == nil && created.Counterpart.Confirmation == nil {
+MISSED main.go:297 | return at, false | -> | return at, true
+MISSED main.go:337 | if refusedAt == 0 { | -> | if refusedAt == 1 {
+MISSED main.go:372 | if !errors.As(err, new(later)) && !tooCheap(err) { | -> | if errors.As(err, new(later)) && !tooCheap(err) {
+MISSED main.go:465 | if !tooCheap(err) { | -> | if tooCheap(err) {
+MISSED main.go:486 | continue | -> | break
+MISSED main.go:504 | return false, nil | -> | return true, nil
+MISSED main.go:529 | if other.Confirmation != nil && other.Height <= block.Height { | -> | if other.Confirmation == nil && other.Height <= block.Height {
+MISSED main.go:888 | continue | -> | break
+MISSED main.go:951 | if block.Counterpart == nil || concerns(block.Counterpart.Data, id) { | -> | if block.Counterpart != nil || concerns(block.Counterpart.Data, id) {
+MISSED main.go:1027 | work.depth = asked.Confirmations | -> | 
+MISSED main.go:1119 | for from := created.Counterpart.Height + 1; ; from += maxCalls { | -> | for from := created.Counterpart.Height + 2; ; from += maxCalls {
+MISSED main.go:277 | if block.Confirmation == nil { | -> | if !(block.Confirmation == nil) {
+MISSED main.go:304 | return at, false | -> | return at, true
+MISSED main.go:380 | case err == nil || !work.again || awaited == block.Hash: | -> | case err != nil || !work.again || awaited == block.Hash:
+MISSED main.go:399 | if awaited != types.ZeroHash || refused && !final(frontier.Height) { | -> | if awaited != types.ZeroHash && refused && !final(frontier.Height) {
+MISSED main.go:413 | continue | -> | break
+MISSED main.go:455 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if !(block.Height != after.Height+1 || block.PreviousHash != after.Hash) {
+MISSED main.go:467 | } else if cheap == nil { | -> | } else if !(cheap == nil) {
+MISSED main.go:493 | if err != nil || taken != types.ZeroHash { | -> | if !(err != nil || taken != types.ZeroHash) {
+MISSED main.go:514 | taken, missing = at.before[first].Height-1, later{"a block of this wallet could still appear"} | -> | taken, missing = at.before[first].Height-2, later{"a block of this wallet could still appear"}
+MISSED main.go:533 | if height+1 < since+depth { | -> | if height+1 <= since+depth {
+MISSED main.go:1079 | if _, refused = p.carryOut(work); refused != nil && !errors.Is(refused, errRefused) { | -> | if _, refused = p.carryOut(work); refused != nil || !errors.Is(refused, errRefused) {
+MISSED main.go:274 | if block.Height != from+uint64(i) || i > 0 && block.Previous != page.List[i-1].Hash { | -> | if block.Height != from+uint64(i) || i > 1 && block.Previous != page.List[i-1].Hash {
+MISSED main.go:300 | if !known { | -> | if !(!known) {
+MISSED main.go:338 | refusedAt = height | -> | 
+MISSED main.go:356 | continue | -> | break
+MISSED main.go:372 | if !errors.As(err, new(later)) && !tooCheap(err) { | -> | if !(!errors.As(err, new(later)) && !tooCheap(err)) {
+MISSED main.go:392 | continue | -> | break
+MISSED main.go:409 | if none == errBelow { | -> | if none != errBelow {
+MISSED main.go:455 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if block.Height != after.Height+1 || block.PreviousHash == after.Hash {
+MISSED main.go:466 | refused = true | -> | refused = false
+MISSED main.go:493 | if err != nil || taken != types.ZeroHash { | -> | if err == nil || taken != types.ZeroHash {
+MISSED main.go:513 | if first := firstPending(at.before); first >= 0 { | -> | if first := firstPending(at.before); first > 0 {
+MISSED main.go:529 | if other.Confirmation != nil && other.Height <= block.Height { | -> | if !(other.Confirmation != nil && other.Height <= block.Height) {
+MISSED main.go:951 | if block.Counterpart == nil || concerns(block.Counterpart.Data, id) { | -> | if !(block.Counterpart == nil || concerns(block.Counterpart.Data, id)) {
+MISSED main.go:1034 | } else if frontier.Height+1 < held.Counterpart.Confirmation.Height+work.depth { | -> | } else if frontier.Height+2 < held.Counterpart.Confirmation.Height+work.depth {
+MISSED main.go:1078 | if err == nil && closed == nil { | -> | if err == nil || closed == nil {
+MISSED main.go:303 | if height < since+maxWait { | -> | if height <= since+maxWait {
+MISSED main.go:340 | return height > refusedAt | -> | return height >= refusedAt
+MISSED main.go:373 | delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once. | -> | 
+MISSED main.go:409 | if none == errBelow { | -> | if !(none == errBelow) {
+MISSED main.go:455 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if block.Height != after.Height+1 && block.PreviousHash != after.Hash {
+MISSED main.go:466 | refused = true | -> | 
+MISSED main.go:493 | if err != nil || taken != types.ZeroHash { | -> | if err != nil || taken == types.ZeroHash {
+MISSED main.go:513 | if first := firstPending(at.before); first >= 0 { | -> | if first := firstPending(at.before); first >= 1 {
+MISSED main.go:530 | since = max(since, other.Confirmation.Height) | -> | since = min(since, other.Confirmation.Height)
+MISSED main.go:274 | if block.Height != from+uint64(i) || i > 0 && block.Previous != page.List[i-1].Hash { | -> | if block.Height != from+uint64(i) && i > 0 && block.Previous != page.List[i-1].Hash {
+MISSED main.go:300 | if !known { | -> | if known {
+MISSED main.go:337 | if refusedAt == 0 { | -> | if !(refusedAt == 0) {
+MISSED main.go:372 | if !errors.As(err, new(later)) && !tooCheap(err) { | -> | if !errors.As(err, new(later)) && tooCheap(err) {
+MISSED main.go:391 | case now != frontier: | -> | case now == frontier:
+MISSED main.go:455 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if block.Height == after.Height+1 || block.PreviousHash != after.Hash {
+MISSED main.go:465 | if !tooCheap(err) { | -> | if !(!tooCheap(err)) {
+MISSED main.go:490 | return false, err | -> | return true, err
+MISSED main.go:512 | taken, missing := at.after.Height+1, errBelow | -> | taken, missing := at.after.Height+2, errBelow
+MISSED main.go:529 | if other.Confirmation != nil && other.Height <= block.Height { | -> | if other.Confirmation != nil || other.Height <= block.Height {
+MISSED main.go:951 | if block.Counterpart == nil || concerns(block.Counterpart.Data, id) { | -> | if block.Counterpart == nil && concerns(block.Counterpart.Data, id) {
+MISSED main.go:1034 | } else if frontier.Height+1 < held.Counterpart.Confirmation.Height+work.depth { | -> | } else if frontier.Height+1 <= held.Counterpart.Confirmation.Height+work.depth {
+MISSED main.go:303 | if height < since+maxWait { | -> | if !(height < since+maxWait) {
+MISSED main.go:349 | from = min(from, block.Height) | -> | from = max(from, block.Height)
+MISSED main.go:412 | } else if restored { | -> | } else if !(restored) {
+MISSED main.go:455 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if block.Height != after.Height+2 || block.PreviousHash != after.Hash {
+MISSED main.go:467 | } else if cheap == nil { | -> | } else if cheap != nil {
+MISSED main.go:493 | if err != nil || taken != types.ZeroHash { | -> | if err != nil && taken != types.ZeroHash {
+MISSED main.go:530 | since = max(since, other.Confirmation.Height) | -> | 
+MISSED main.go:1079 | if _, refused = p.carryOut(work); refused != nil && !errors.Is(refused, errRefused) { | -> | if _, refused = p.carryOut(work); refused == nil && !errors.Is(refused, errRefused) {
+MISSED main.go:296 | if block.Confirmation != nil { | -> | if !(block.Confirmation != nil) {
+MISSED main.go:337 | if refusedAt == 0 { | -> | if refusedAt != 0 {
+MISSED main.go:352 | continue // The node still lacks Momentums that this wallet has seen, and maybe those with its blocks. | -> | break
+MISSED main.go:372 | if !errors.As(err, new(later)) && !tooCheap(err) { | -> | if !errors.As(err, new(later)) || !tooCheap(err) {
+MISSED main.go:427 | awaited = blocks[len(blocks)-1].Hash | -> | 
+MISSED main.go:463 | return types.ZeroHash, false, nil, err | -> | return types.ZeroHash, true, nil, err
+MISSED main.go:485 | if kind, _, _ := strings.Cut(file.Name(), "-"); !slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "" { | -> | if kind, _, _ := strings.Cut(file.Name(), "-"); !(!slices.Contains(kinds, kind) || filepath.Ext(file.Name()) != "") {
+MISSED main.go:501 | return err == nil, err | -> | return err != nil, err
+MISSED main.go:529 | if other.Confirmation != nil && other.Height <= block.Height { | -> | if other.Confirmation != nil && other.Height < block.Height {
+MISSED main.go:946 | err := p.node.read(&pending, "ledger.getUnconfirmedBlocksByAddress", types.PtlcContract, 0, maxBlocks) | -> | err := p.node.read(&pending, "ledger.getUnconfirmedBlocksByAddress", types.PtlcContract, 1, maxBlocks)
+MISSED main.go:1075 | work := job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: true} | -> | work := job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 2, again: true}
+MISSED main.go:1119 | for from := created.Counterpart.Height + 1; ; from += maxCalls { | -> | for from := created.Counterpart.Height + 1; ; from -= maxCalls {
