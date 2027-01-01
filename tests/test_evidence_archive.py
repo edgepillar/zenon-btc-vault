@@ -332,6 +332,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-light-vault-devnet.json":
         ("e6e199817c6e84c3556cb07c886af72f117a82730f0a337fa2c219bce14a2ab8",
          "manifest-2027-01-01-light-vault-devnet.json", "SHA256SUMS-2027-01-01-light-vault-devnet"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-random-worlds.json":
+        ("23e0b08b8810b138c3b4219d9cfe0d306a3b40b6035dd605f3391eeff3660be3",
+         "manifest-2027-01-01-random-worlds.json", "SHA256SUMS-2027-01-01-random-worlds"),
 }
 
 
