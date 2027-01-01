@@ -33,8 +33,8 @@ import (
 const (
 	// How many Momentums a program waits for until it counts a lock as made or as closed, as the swap's terms say.
 	worldsDepth = 6
-	// How often a program asks for one thing in a rough world, and in a calm one.
-	roughAsks, calmAsks = 300, 20
+	// How often the programs may ask in the rough part of a world, and how often for one thing in the calm part.
+	roughAsks, calmAsks = 1_500, 40
 	// A wallet has enough plasma for all blocks that can be pending at once, so none has to work for long.
 	worldsQSR = 4_000
 )
@@ -56,6 +56,7 @@ type laneAWorlds struct {
 	mutex  sync.Mutex
 	random *rand.Rand
 	rough  bool
+	asks   int // how often the programs have asked since the swap began
 	away   int // how many more requests the node does not answer
 	course []string
 	counts map[string]int      // how often each thing has happened on this chain
@@ -335,14 +336,17 @@ func (c *laneAWorlds) disturb() {
 // ask has a program ask its wallet until the answer is more than that only time can tell. If the wallet has been
 // killed, it starts again, and the answer is nil.
 func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) laneAFields {
-	limit := calmAsks
-	if c.mutex.Lock(); c.rough {
-		limit = roughAsks
-	}
-	c.mutex.Unlock()
 	var answer laneAFields
 	var shorter int
-	for range limit {
+	for asked := 1; ; asked++ {
+		c.mutex.Lock()
+		c.asks++
+		stuck := c.rough && c.asks > roughAsks || !c.rough && asked > calmAsks
+		c.mutex.Unlock()
+		if stuck {
+			c.t.Errorf("the wallet never answers %s: %v", op, answer)
+			return laneAFields{"error": "never"}
+		}
 		if op == "observe" {
 			c.act(func() { shorter = c.shorter })
 		}
@@ -361,8 +365,6 @@ func (c *laneAWorlds) ask(wallet *laneAWallet, op string, fields laneAFields) la
 		}
 		c.note("%s: %v", op, answer)
 	}
-	c.t.Errorf("the wallet never answers %s: %v", op, answer)
-	return laneAFields{"error": "never"}
 }
 
 // insist asks again after each time that the wallet was killed.
@@ -637,7 +639,8 @@ func (c *laneAWorlds) swap(seed uint64) {
 	chain := c.chain
 	c.random = rand.New(rand.NewPCG(seed, 0))
 	c.momentums(3, 0)
-	c.floor, c.deep, c.given, c.course, c.away = chain.MomentumPool().Height(), false, nil, nil, 0
+	c.floor, c.deep, c.given, c.course = chain.MomentumPool().Height(), false, nil, nil
+	c.peak, c.asks, c.away = c.floor, 0, 0
 	c.calls = c.height(types.PtlcContract)
 	before := [2]common.Uint256{chain.balance(c.locker.address), chain.balance(c.recipient.address)}
 
@@ -759,6 +762,11 @@ func (c *laneAWorlds) end(s *laneASwap, id types.Hash) {
 	}
 }
 
+// story is the course of the swap, or its end.
+func (c *laneAWorlds) story() string {
+	return strings.Join(c.course[max(0, len(c.course)-300):], "\n")
+}
+
 func (c *laneAWorlds) height(address types.Address) uint64 {
 	c.t.Helper()
 	store, release := c.chain.MomentumPool().GetFrontierMomentumStore()
@@ -802,10 +810,10 @@ func TestVaultLaneAWalletWorlds(t *testing.T) {
 				began := time.Now()
 				c.swap(seed)
 				if t.Failed() {
-					t.Fatalf("world %d:\n%s", seed, strings.Join(c.course, "\n"))
+					t.Fatalf("world %d:\n%s", seed, c.story())
 				}
 				if took := time.Since(began); took > 20*time.Second {
-					t.Logf("world %d took %v:\n%s", seed, took, strings.Join(c.course, "\n"))
+					t.Logf("world %d took %v:\n%s", seed, took, c.story())
 				}
 			}
 			t.Logf("%d worlds: %v", count, c.counts)

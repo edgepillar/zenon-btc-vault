@@ -663,7 +663,10 @@ its wallet holds the ZNN.
 A node that is stopping, or changing to another chain, refuses blocks that it
 would take a moment later. So a refusal is final only if the node refuses again
 on a longer chain. Before that the wallet neither gives up nor says that there
-is no lock.
+is no lock. And it says so only once the chain is 31 Momentums past what rules
+the lock out: another block in its place, or the contract's refusal. A longer
+chain could bring the lock back until then, as it could take away a lock that is
+less deep.
 
 The ZNN can also come without the wallet's own call. Anyone who knows the secret
 can have the contract pay the depositor, and the contract then refuses the
@@ -738,10 +741,13 @@ before and just after the node gets each kind of block, keep the node's answer
 from it, start the node again without its pending blocks, give it blocks while
 it has no peers, have it refuse one, open a lock in the wallet's place, and roll
 the chain back below a confirmed lock, a pending unlock and a payment. Each
-request still ends in one lock or one payment. In the operators' regtest each
-party has such a wallet with its own key, and a Zenon node of its own. A third
-node makes the Momentums, and only through that one do the parties' nodes know
-the network.
+request still ends in one lock or one payment. In
+[random worlds](../research/lane-a-ptlc/lane_a_worlds_test.go) both parties ask
+their wallets at the same time, and all of this can happen between any two
+answers of the node, also in Momentums that others fill. What the wallets said
+then has to agree with the chain. In the operators' regtest each party has such
+a wallet with its own key, and a Zenon node of its own. A third node makes the
+Momentums, and only through that one do the parties' nodes know the network.
 
 Four swaps also run on a [private network](../tests/lane_a_zenon_daemons.py) of
 go-zenon-v1's own daemon, `znnd`. One makes a Momentum every ten seconds, as the
