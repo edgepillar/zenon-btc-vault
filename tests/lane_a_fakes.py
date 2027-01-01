@@ -317,6 +317,8 @@ class FakeSigner:
 
     def new_secret(self, peer_pubkey):
         assert peer_pubkey == DEPOSITOR_KEY
+        if self.secret:
+            raise SignerRefusal("new_secret", "session_already_initialized")
         self.secret = True
         return {"base_point": BASE_POINT, "point": POINT}
 
