@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,10 +43,10 @@ jobs:
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
           cd internal/node
           failed=0
-          for round in $(seq 0 9); do
-            LANE_A_WORLDS="$((${{ matrix.part }} * 100000 + round * 100)):20" timeout 300 "$RUNNER_TEMP/node.test" \
-              -test.run '^TestVaultLaneAWalletWorlds$' -test.timeout=280s -test.v > "$RUNNER_TEMP/out" 2>&1 ||
+          for round in $(seq 0 19); do
+            LANE_A_WORLDS="$((${{ matrix.part }} * 100000 + round * 100)):20" timeout 600 "$RUNNER_TEMP/node.test" \
+              -test.run '^TestVaultLaneAWalletWorlds$' -test.timeout=580s -test.v > "$RUNNER_TEMP/out" 2>&1 ||
               { failed=1; echo "ROUND $round"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 400; }
-            tail -n 3 "$RUNNER_TEMP/out"
+            grep -E 'worlds:|world [0-9]+ took|PASS|FAIL' "$RUNNER_TEMP/out"
           done
           exit $failed
