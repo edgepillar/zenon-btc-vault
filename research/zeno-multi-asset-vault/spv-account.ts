@@ -27,9 +27,10 @@
 // The node then says no more than that a hash is wrong, so the publisher looks
 // whose block the account has at that height.
 //
-// An account without enough QSR does proof of work, for minutes, and that gives
-// a block at the lowest price of its beginning. If others raise the price
-// meanwhile, the node refuses the block, and the work starts again.
+// The node refuses a block that pays less than the price of the moment. That can
+// have risen since the node named it, if the account has just enough for it, or
+// during the minutes of proof of work that an account without enough QSR does.
+// Then the publisher asks for the price again, and the work starts again too.
 import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
   type KeyPair, type Zenon,
@@ -49,8 +50,9 @@ const MARGIN = 1.25
 // The Momentums that a block may miss before it pays more.
 const MISSED = 2n
 
-// How often the price may rise during the proof of work for one block.
-const PROOFS = 5
+// How often the price may pass one block before the node has it, and so how
+// often the publisher does proof of work for that.
+const TRIES = 5
 
 // The plasma that a block pays.
 export const offer = (asked: number, available: number): number => Math.min(available, Math.ceil(asked * MARGIN))
@@ -86,7 +88,8 @@ export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Pr
 const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
 const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
 const moved = () => new Error("The account has another last block than the program has seen")
-const tooCheap = (error: unknown) => /price is too small/.test(String(error))
+// The node says the second if somebody has taken back QSR that he had fused for the account.
+const tooCheap = (error: unknown) => /block price is too small|not enough plasma on account/.test(String(error))
 const dropped = (height: number) => new Error(`The node no longer has the account's block ${height}. A longer chain may have ` +
   "replaced the Momentum that it names")
 
@@ -109,18 +112,18 @@ export class AccountPublisher {
   // counts.
   async publish(tx: AccountBlockTemplate, after?: Hash): Promise<Hash> {
     await this.finish()
-    const pays = await this.settle("the plasma of a block", async () => {
-      const { available, asked, base } = await this.node.quote(tx)
-      if (available >= asked) return offer(asked, available)
-      // The blocks before may still hold some, or the price is too high and
-      // falls again. An account whose QSR would not do even at the lowest
-      // price does the proof of work, many minutes for one with 8 or 15 KiB.
-      return await this.node.most() < base ? 0 : undefined
-    })
     const fits = ({ previousHash }: { previousHash: Hash }) => {
       if (after !== undefined && previousHash.toString() !== after.toString()) throw moved()
     }
-    for (let proofs = 1; ; proofs += 1) {
+    for (let tries = 1; ; tries += 1) {
+      const pays = await this.settle("the plasma of a block", async () => {
+        const { available, asked, base } = await this.node.quote(tx)
+        if (available >= asked) return offer(asked, available)
+        // The blocks before may still hold some, or the price is too high and
+        // falls again. An account whose QSR would not do even at the lowest
+        // price does the proof of work, many minutes for one with 8 or 15 KiB.
+        return await this.node.most() < base ? 0 : undefined
+      })
       const place = await this.node.next()
       // Before minutes of proof of work, and after them.
       fits(place)
@@ -129,9 +132,10 @@ export class AccountPublisher {
       try {
         await this.hand(block)
       } catch (error) {
-        if (pays > 0 || !tooCheap(error)) throw error
-        if (proofs < PROOFS) continue
-        throw new Error(`The price of plasma has risen during each of ${PROOFS} proofs of work. Fuse QSR for the account`, { cause: error })
+        if (!tooCheap(error)) throw error
+        if (tries < TRIES) continue
+        if (pays > 0) throw error
+        throw new Error(`The price of plasma has risen during each of ${TRIES} proofs of work. Fuse QSR for the account`, { cause: error })
       }
       return await this.land(block, pays > 0)
     }
