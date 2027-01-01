@@ -420,7 +420,8 @@ class DepositorTests(DepositorTestCase):
                 self.replace(open_wallet=opened)
                 self.start(self.record(**known))
                 self.assertEqual(opened.call_args_list, [
-                    call(self.bitcoin, "depositor"), call(self.bitcoin, "depositor-refund", blank=True, make=not known)])
+                    call(self.bitcoin, "depositor"),
+                    call(self.bitcoin, "depositor-refund", blank=True, make=not known)])
 
     def test_once_it_has_signed_it_goes_on_without_its_refunds_key(self):
         """The ZNN do not depend on that key, and a copy of the wallet can come at any time."""
