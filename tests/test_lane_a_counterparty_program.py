@@ -53,10 +53,10 @@ class CounterpartyTestCase(ProgramTestCase):
     def program(self, **values):
         return self.with_record(self.record(**values))
 
-    def with_record(self, record):
+    def with_record(self, record, terms=TERMS):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
                   "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
-        return Counterparty(config, TERMS, self.zenon, record)
+        return Counterparty(config, terms, self.zenon, record)
 
 
 class PayoutFeeTests(unittest.TestCase):
@@ -221,6 +221,24 @@ class SwapTests(CounterpartyTestCase):
         self.assertEqual((outcome["status"], outcome["reason"]), ("reclaimed", "The depositor did not sign in time"))
         self.assertEqual((outcome["zenon_reclaim"], self.bitcoin.sent), ("reclaim-1", []))
 
+    def test_it_waits_for_the_signature_while_the_payout_can_still_come_first(self):
+        def gave_up(times):
+            reasons = ["The depositor did not sign in time"] * times
+            return lambda: self.assertEqual(self.reasons("WAITING_TO_RECLAIM"), reasons)
+        # The payout may have three blocks, and the refund opens after six.
+        self.steps = [gave_up(0), lambda: self.bitcoin.mine_empty(2), gave_up(0), self.bitcoin.mine, gave_up(1),
+                      self.zenon.expire, lambda: self.zenon.advance(30)]
+        self.assertEqual((self.swap()["status"], self.steps), ("reclaimed", []))
+        # Without any block the lock's expiry ends the wait.
+        self.again()
+        self.steps = [gave_up(0), self.zenon.expire, lambda: (gave_up(1)(), self.zenon.advance(30))]
+        self.assertEqual((self.swap()["status"], self.steps), ("reclaimed", []))
+
+    def test_with_the_signature_it_pays_out(self):
+        self.steps = [None, lambda: self.opened.update(payout=f"raw-{PAYOUT_TXID}"), self.bitcoin.mine,
+                      lambda: self.bitcoin.mine(PAYOUT_TXID)]
+        self.assertEqual((self.swap()["status"], self.reasons("WAITING_TO_RECLAIM")), ("paid", []))
+
     def test_it_brings_the_agreed_znn_before_it_listens(self):
         program = self.program()
         self.zenon.go_down()
@@ -274,12 +292,12 @@ class SwapTests(CounterpartyTestCase):
 class PayoutTests(CounterpartyTestCase):
     """From the signed payout on, also after a crash: `run(resume=True)` starts here."""
 
-    def resume(self, **values):
+    def resume(self, *, terms=TERMS, **values):
         self.zenon.open = True
         fields = {"depositor": DEPOSITOR, "own_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT,
                   "outpoint": OUTPOINT, "funded_at": 101, "expiry": self.zenon.expiry, "ptlc_id": PTLC_ID,
                   "payout": f"raw-{PAYOUT_TXID}", **values}
-        return self.program(**fields).run(resume=True)
+        return self.with_record(self.record(**fields), terms).run(resume=True)
 
     def confirm(self):
         self.bitcoin.mine(PAYOUT_TXID, *[txid for txid in self.bitcoin.mempool if txid.startswith("child-")])
@@ -295,6 +313,12 @@ class PayoutTests(CounterpartyTestCase):
         # Its share of the vault is a third for the last block before the refund, and a third of that with each block
         # more. From the last one on it doubles.
         self.assertEqual(self.fees(), [FIRST_FEE, SECOND_FEE, THIRD_FEE, SHARE(1), 2 * SHARE(1), TERMS.last_fee])
+
+    def test_a_payout_counts_once_the_agreed_blocks_hold_it(self):
+        self.bitcoin.mine()
+        self.steps = [self.confirm, None, self.bitcoin.mine, None, self.bitcoin.mine]
+        deep = replace(TERMS, disclosure=replace(TERMS.disclosure, bitcoin_inclusion_blocks=2, payout_confirmations=3))
+        self.assertEqual((self.resume(terms=deep)["height"], self.steps), (103, []))
 
     def test_the_payout_starts_at_the_rate_that_the_next_blocks_ask_for(self):
         for rate, fee in (("0.00004", FIRST_FEE), ("0.00005561", 1_235), ("0.0002", 4_440)):

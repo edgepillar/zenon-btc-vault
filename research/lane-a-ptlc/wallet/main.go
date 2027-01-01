@@ -76,6 +76,15 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.Message }
 
+// tooCheap tells whether the node refuses a block only for what it offers. Others have then raised the price since the
+// wallet asked for it, or taken back what they had fused for the account. That need not last, and the next block asks
+// for the price anew.
+func tooCheap(err error) bool {
+	refused := new(refusal)
+	return errors.As(err, &refused) && slices.Contains([]string{pow.ErrBlockPriceTooSmall.Error(),
+		vmerr.ErrNotEnoughPlasma.Error(), vmerr.ErrNotEnoughTotalPlasma.Error()}, refused.Message)
+}
+
 var errRefused = errors.New("the contract refused the call")
 
 // node is the party's own Zenon node.
@@ -352,7 +361,7 @@ func (p *account) carryOut(work job) (*remote, error) {
 				if first, unheard := p.unheard(at.before, &block, frontier.Height); unheard {
 					// Whatever becomes of the new block, this one can still be the one that the chain holds.
 					_, err := p.issue(work.name, blocks, blocks[own], first, frontier)
-					if !errors.As(err, new(later)) {
+					if !errors.As(err, new(later)) && !tooCheap(err) {
 						delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once.
 					}
 					if err != nil {
@@ -374,20 +383,24 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case now != frontier:
 			continue
 		}
-		var refused bool
-		if awaited, refused, err = p.sendAgain(blocks, at.after); err != nil {
+		var refused, cheap bool
+		if awaited, refused, cheap, err = p.sendAgain(blocks, at.after); err != nil {
 			return nil, err
 		}
 		if awaited != types.ZeroHash || refused && !final(frontier.Height) {
 			continue
 		}
-		if work.draft == nil {
+		switch {
+		case work.draft != nil:
+		case cheap:
+			return nil, later{"a block of this wallet could still appear once the price falls"}
+		default:
 			return nil, p.surelyNone(blocks, at)
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
 		blocks, err = p.issue(work.name, blocks, work.draft, at, frontier)
-		if errors.As(err, new(*refusal)) && !final(frontier.Height) {
+		if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) {
 			continue
 		}
 		if err != nil {
@@ -415,24 +428,29 @@ func (p *account) issue(
 
 // sendAgain gives the node a block that has never reached it, or that it has
 // lost, if the block's place is still free. It returns the block's hash, or
-// zero if the node takes none, and then whether it has refused one.
+// zero if the node takes none, and then whether it has refused one for what it
+// does, and whether one for what it offers.
 func (p *account) sendAgain(
 	blocks []*nom.AccountBlock, after types.HashHeight,
-) (taken types.Hash, refused bool, err error) {
+) (taken types.Hash, refused, cheap bool, err error) {
 	for _, block := range slices.Backward(blocks) {
 		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
 			continue
 		}
 		err := p.publish(block)
 		if err == nil {
-			return block.Hash, false, nil
+			return block.Hash, false, false, nil
 		}
 		if errors.As(err, new(later)) {
-			return types.ZeroHash, false, err
+			return types.ZeroHash, false, false, err
 		}
-		refused = true
+		if tooCheap(err) {
+			cheap = true
+		} else {
+			refused = true
+		}
 	}
-	return types.ZeroHash, refused, nil
+	return types.ZeroHash, refused, cheap, nil
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the
@@ -810,13 +828,14 @@ func (p *account) observe(asked request) (answer, error) {
 }
 
 // entry is what the contract holds for a lock, or nil, with the Momentum whose
-// block created it.
+// block created it. The node also counts the contract's pending blocks, which
+// say nothing about the frontier yet.
 func (p *account) entry(id types.Hash) (answer, error) {
 	var raw json.RawMessage
 	err := p.node.ask(&raw, "embedded.ptlc.getById", id)
 	if refused := new(refusal); errors.As(err, &refused) {
 		if refused.Message == vmerr.ErrDataNonExistent.Error() {
-			return nil, nil
+			return nil, p.noneWaits(id)
 		}
 		return nil, later{"the Zenon node refused to show the lock: " + refused.Message}
 	}
@@ -847,6 +866,24 @@ func (p *account) entry(id types.Hash) (answer, error) {
 		"lock_sha256": hex.EncodeToString(digest[:]), "amount": entry.Amount, "token": entry.Token,
 		"recipient": entry.Destination, "point_type": entry.PointType, "point": hex.EncodeToString(entry.Point),
 	}, nil
+}
+
+// noneWaits is an error if the contract has an answer to a call about the lock
+// that no Momentum holds yet.
+func (p *account) noneWaits(id types.Hash) error {
+	var pending struct {
+		List []remote `json:"list"`
+	}
+	err := p.node.read(&pending, "ledger.getUnconfirmedBlocksByAddress", types.PtlcContract, 0, maxBlocks)
+	if err != nil {
+		return err
+	}
+	for _, block := range pending.List {
+		if block.Counterpart == nil || concerns(block.Counterpart.Data, id) {
+			return later{"no Momentum holds the block yet that closes the lock"}
+		}
+	}
+	return nil
 }
 
 // call is a call to the PTLC contract that still lacks its place on the chain.
