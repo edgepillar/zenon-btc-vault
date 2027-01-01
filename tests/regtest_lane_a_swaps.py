@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from lane_a.swap import failure
 from regtest import require
 from tests.lane_a_core_world import CoreWorld, make_template
 from tests.test_lane_a_world import AwayTests, HardLuckTests, HonestTests
@@ -25,7 +26,7 @@ def play(kind, world):
     parties, owner = world.parties.values(), world.btc()
     require(owner is None or world.owns(owner), f"The {owner}'s wallet cannot spend what it has got")
     return owner, world.contract.holder, *(
-        party.status or (str(party.process.error) if party.process.error else None) for party in parties)
+        party.status or (failure(party.process.error) if party.process.error else None) for party in parties)
 
 
 def main():
