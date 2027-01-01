@@ -92,17 +92,14 @@ fn commit_file(mut file: File, directory: &Path, data: &[u8]) -> io::Result<()> 
     File::open(directory)?.sync_all()
 }
 
+/// The party's signing key, which the first start makes. It gets its name only
+/// once it is whole on disk, so a signer that dies before that leaves nothing
+/// but a draft that nobody has heard of.
 fn load_key(directory: &Path) -> Result<SecretBytes> {
     const NAME: &str = "signing-key";
     let path = directory.join(NAME);
-    match open_new(directory, NAME) {
-        Ok(file) => {
-            let key = new_key()?;
-            commit_file(file, directory, &key[..]).map_err(|_| "key_write_failed")?;
-            Ok(key)
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let info = fs::symlink_metadata(&path).map_err(|_| "key_read_failed")?;
+    match fs::symlink_metadata(&path) {
+        Ok(info) => {
             if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 {
                 return Err("unsafe_signing_key");
             }
@@ -112,8 +109,27 @@ fn load_key(directory: &Path) -> Result<SecretBytes> {
                 .map_err(|_| "key_read_failed")?;
             Ok(key)
         }
-        Err(_) => Err("key_write_failed"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let key = new_key()?;
+            keep_key(directory, &path, &key).map_err(|_| "key_write_failed")?;
+            Ok(key)
+        }
+        Err(_) => Err("key_read_failed"),
     }
+}
+
+fn keep_key(directory: &Path, path: &Path, key: &SecretBytes) -> io::Result<()> {
+    const DRAFT: &str = "signing-key.new";
+    let draft = directory.join(DRAFT);
+    match fs::remove_file(&draft) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => (),
+    }
+    commit_file(open_new(directory, DRAFT)?, directory, &key[..])?;
+    // Unlike a rename this never takes the place of a key that is there.
+    fs::hard_link(&draft, path)?;
+    fs::remove_file(&draft)?;
+    File::open(directory)?.sync_all()
 }
 
 /// The payout that the operator allows, from `payout-policy` in the private
@@ -970,6 +986,32 @@ mod tests {
             swap.counterparty.new_secret(&depositor),
             Err("session_already_initialized")
         );
+    }
+
+    #[test]
+    fn a_first_start_that_was_cut_short_leaves_no_half_of_a_key() {
+        let directory = private_dir("draft");
+        let (path, draft) = (
+            directory.join("signing-key"),
+            directory.join("signing-key.new"),
+        );
+        let open = || {
+            Party::open(Role::Depositor, directory.clone())
+                .unwrap()
+                .public_key()
+        };
+        for length in [0, 5, 32] {
+            fs::write(&draft, vec![1; length]).unwrap();
+            let key = open();
+            assert_ne!(fs::read(&path).unwrap(), vec![1; 32]);
+            assert_eq!((open(), draft.exists()), (key, false), "{length} bytes");
+            fs::remove_file(&path).unwrap();
+        }
+        // A key that is there stays, whatever another signer has made meanwhile.
+        let key = open();
+        assert!(keep_key(&directory, &path, &new_key().unwrap()).is_err());
+        assert_eq!(open(), key);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
