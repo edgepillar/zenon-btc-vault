@@ -41,6 +41,7 @@ type fake struct {
 	gone   map[types.Hash]bool // Momentums that the chain has dropped
 	known  map[types.Hash]*remote
 	calls  []remote // the blocks of the contract
+	closed bool     // whether the contract has no lock any more, also after pending blocks
 	prices momentum
 	asked  price
 	plasma uint64 // of the whole account
@@ -101,7 +102,13 @@ func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
 	case "ledger.getAccountInfoByAddress":
 		held := map[string]any{types.QsrTokenStandard.String(): map[string]any{"balance": "5"}}
 		return map[string]any{"balanceInfoMap": held}, nil
+	case "ledger.getUnconfirmedBlocksByAddress":
+		pending := slices.DeleteFunc(slices.Clone(f.calls), func(block remote) bool { return block.Confirmation != nil })
+		return map[string]any{"list": pending}, nil
 	case "embedded.ptlc.getById":
+		if f.closed {
+			return nil, vmerr.ErrDataNonExistent
+		}
 		return map[string]any{"amount": "7", "tokenStandard": types.ZnnTokenStandard, "expirationTime": 9, "pointType": 1,
 			"pointLock": make([]byte, 32), "destination": types.PtlcContract}, nil
 	case "embedded.plasma.getEntriesByAddress":
@@ -529,11 +536,12 @@ func TestABlockThatIsTooCheapNowCanStillCome(t *testing.T) {
 }
 
 // The node keeps a block that no other node has, and refuses the one in its place. The wallet tries that once every
-// few Momentums, not with every request.
+// few Momentums, not with every request. But if only the price has risen, it asks for that again at once.
 func TestABlockThatTheNetworkLeavesOut(t *testing.T) {
 	refused := errors.New("no")
-	node := &fake{height: 100, pace: 1, blocks: blocks(2, 1), refuses: []error{refused, refused}, plasma: 100 * unit,
-		asked: price{Base: 21_000, Available: 90 * unit, Fused: 21_000}}
+	node := &fake{height: 100, pace: 1, blocks: blocks(2, 1), plasma: 100 * unit,
+		refuses: []error{refused, refused, pow.ErrBlockPriceTooSmall},
+		asked:   price{Base: 21_000, Available: 90 * unit, Fused: 21_000}}
 	p := party(t, node)
 	node.fuse(p.key.Address, 100)
 	node.blocks[2].Fused, node.blocks[2].Plasma, node.blocks[2].BasePlasma = 21_000, 21_000, 21_000
@@ -541,7 +549,7 @@ func TestABlockThatTheNetworkLeavesOut(t *testing.T) {
 	if err := p.keep("receipt", []*nom.AccountBlock{mine}); err != nil {
 		t.Fatal(err)
 	}
-	for attempt := 1; attempt <= 2; attempt++ {
+	for attempt := 1; attempt <= 3; attempt++ {
 		if _, err := p.carryOut(receipt()); !errors.As(err, new(later)) || !strings.Contains(err.Error(), "keeps its place") {
 			t.Fatal(err)
 		}
@@ -549,14 +557,19 @@ func TestABlockThatTheNetworkLeavesOut(t *testing.T) {
 			t.Fatalf("%d blocks after %d attempts", len(node.given), attempt)
 		}
 	}
-	if node.givenAt[1]-node.givenAt[0] < maxWait {
-		t.Errorf("it tried again after %d Momentums", node.givenAt[1]-node.givenAt[0])
+	for index := range 2 {
+		if waited := node.givenAt[index+1] - node.givenAt[index]; waited < maxWait {
+			t.Errorf("attempt %d came after %d Momentums", index+2, waited)
+		}
 	}
-	// The node takes the third one.
+	// The node takes the fourth one.
 	if _, err := p.carryOut(receipt()); err == nil || !strings.Contains(err.Error(), "takes the place") {
 		t.Fatal(err)
 	}
-	last := node.given[2]
+	if waited := node.givenAt[3] - node.givenAt[2]; waited >= maxWait {
+		t.Errorf("after a rise of the price it waited for %d Momentums", waited)
+	}
+	last := node.given[3]
 	if last.Height != 3 || last.PreviousHash != name("block", 2) || last.FromBlockHash != mine.FromBlockHash ||
 		last.FusedPlasma != 90*unit || !pow.CheckPoWNonce(last) || last.Difficulty == 0 {
 		t.Errorf("the new block: %+v", last)
@@ -659,6 +672,23 @@ func TestALockAndWhatClosedIt(t *testing.T) {
 		t.Errorf("%v, %v", entry, err)
 	}
 	data := func(id types.Hash) []byte { return append([]byte("name"), id[:]...) }
+	// The node shows the contract with its pending blocks, and the wallet what the Momentums hold.
+	another, closes := remote{Counterpart: &remote{Data: data(name("lock", 1))}}, remote{Counterpart: &remote{Data: data(id)}}
+	for _, each := range []struct {
+		calls []remote
+		waits bool
+	}{{nil, false}, {[]remote{another}, false}, {[]remote{another, closes}, true}, {[]remote{{}}, true}} {
+		node.closed, node.calls = true, each.calls
+		if entry, err := p.entry(id); entry != nil || errors.As(err, new(later)) != each.waits || !each.waits && err != nil {
+			t.Errorf("with %d pending blocks: %v, %v", len(each.calls), entry, err)
+		}
+	}
+	confirm(&closes, 100)
+	node.calls = []remote{closes}
+	if view, err := p.observe(request{PtlcID: id}); err != nil || view["expiry"] != nil || view["height"] != uint64(100) {
+		t.Errorf("once a Momentum holds it: %v, %v", view, err)
+	}
+	node.closed = false
 	closing := func(height uint64, change func(*remote)) remote {
 		block := remote{Hash: name("closing", height), Height: height, Counterpart: &remote{Data: data(id)},
 			Payments: []remote{{To: p.key.Address}}}

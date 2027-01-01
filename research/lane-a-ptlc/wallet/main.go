@@ -361,7 +361,7 @@ func (p *account) carryOut(work job) (*remote, error) {
 				if first, unheard := p.unheard(at.before, &block, frontier.Height); unheard {
 					// Whatever becomes of the new block, this one can still be the one that the chain holds.
 					_, err := p.issue(work.name, blocks, blocks[own], first, frontier)
-					if !errors.As(err, new(later)) {
+					if !errors.As(err, new(later)) && !tooCheap(err) {
 						delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once.
 					}
 					if err != nil {
@@ -828,13 +828,14 @@ func (p *account) observe(asked request) (answer, error) {
 }
 
 // entry is what the contract holds for a lock, or nil, with the Momentum whose
-// block created it.
+// block created it. The node also counts the contract's pending blocks, which
+// say nothing about the frontier yet.
 func (p *account) entry(id types.Hash) (answer, error) {
 	var raw json.RawMessage
 	err := p.node.ask(&raw, "embedded.ptlc.getById", id)
 	if refused := new(refusal); errors.As(err, &refused) {
 		if refused.Message == vmerr.ErrDataNonExistent.Error() {
-			return nil, nil
+			return nil, p.noneWaits(id)
 		}
 		return nil, later{"the Zenon node refused to show the lock: " + refused.Message}
 	}
@@ -865,6 +866,24 @@ func (p *account) entry(id types.Hash) (answer, error) {
 		"lock_sha256": hex.EncodeToString(digest[:]), "amount": entry.Amount, "token": entry.Token,
 		"recipient": entry.Destination, "point_type": entry.PointType, "point": hex.EncodeToString(entry.Point),
 	}, nil
+}
+
+// noneWaits is an error if the contract has an answer to a call about the lock
+// that no Momentum holds yet.
+func (p *account) noneWaits(id types.Hash) error {
+	var pending struct {
+		List []remote `json:"list"`
+	}
+	err := p.node.read(&pending, "ledger.getUnconfirmedBlocksByAddress", types.PtlcContract, 0, maxBlocks)
+	if err != nil {
+		return err
+	}
+	for _, block := range pending.List {
+		if block.Counterpart == nil || concerns(block.Counterpart.Data, id) {
+			return later{"no Momentum holds the block yet that closes the lock"}
+		}
+	}
+	return nil
 }
 
 // call is a call to the PTLC contract that still lacks its place on the chain.

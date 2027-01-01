@@ -49,4 +49,8 @@ jobs:
               { failed=1; echo "ROUND $round chain"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 90; }
             grep -h -o "[a-z]*lock took [0-9]* Momentums" "$RUNNER_TEMP/out" || true
           done
+          for round in $(seq 120); do
+            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWalletView$' -test.v -test.timeout=100s > "$RUNNER_TEMP/out" 2>&1 ||
+              { failed=1; echo "ROUND $round view"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 20; }
+          done
           exit $failed
