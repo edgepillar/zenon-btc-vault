@@ -710,6 +710,50 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 	}
 }
 
+// Whoever has lost the program's directory and the wallet's still has the key
+// file, and the lock's ID from the log.
+func TestVaultLaneAWalletReclaim(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	id := locker.insist("lock", newLaneALock(chain, "lost", recipient).fields)["ptlc_id"].(string)
+	locker.stop()
+	command := append(slices.Clone(locker.command[1:]), "-reclaim", id)
+	command[slices.Index(command, "-state")+1] = t.TempDir()
+	type end struct {
+		block string
+		err   error
+	}
+	byHand := func() end {
+		ends := make(chan end, 1)
+		go func() {
+			said, err := exec.CommandContext(chain.ctx, locker.command[0], command...).Output()
+			var failed *exec.ExitError
+			if errors.As(err, &failed) {
+				err = errors.New(string(failed.Stderr))
+			}
+			ends <- end{strings.TrimSpace(string(said)), err}
+		}()
+		return awaitMomentums(chain, ends)
+	}
+	if early := byHand(); early.err == nil || !strings.Contains(early.err.Error(), "the contract refused the call") {
+		t.Fatalf("a reclaim before the lock expired: %v", early)
+	}
+	chain.produce(86_400)
+	first := byHand()
+	if second := byHand(); first.err != nil || second != first {
+		t.Fatalf("the reclaim by hand: %v, and then %v", first, second)
+	}
+	calls := chain.calls()
+	if last := calls[len(calls)-1]; last.answer.Hash.String() != first.block ||
+		chain.balance(locker.address) != common.FromUint64(operatorsAmount) {
+		t.Fatalf("the reclaim ended as %v, and the contract has seen %v", first, calls)
+	}
+}
+
 // A node sends a block to its peers only when it gets it. If it has none then,
 // the wallet has to make the network hear of the block later.
 func TestVaultLaneAWalletPeers(t *testing.T) {
