@@ -169,7 +169,8 @@ class CoreNode:
             else:
                 self.restore(name)
         self.up = True
-        if later:
+        party = self.world.parties.get(self.name)
+        if later or party is not None and party.lacks_key:
             self.world.at(self.world.random.uniform(0, 1_200), self.restore_later)
 
     def copy_wallets(self, *names):
@@ -279,8 +280,8 @@ class CoreParty(Party):
                   "tls": {"certificate": "", "key": "", "peer": ""}}
         try:
             if self.name == "depositor":
-                return Depositor(config, CORE_TERMS, self.account, record).run()
-            program = Counterparty(config, CORE_TERMS, self.account, record)
+                return Depositor(config, self.world.terms, self.account, record).run()
+            program = Counterparty(config, self.world.terms, self.account, record)
             if known:
                 return program.recover()
             program.check_znn()
@@ -304,6 +305,7 @@ class CoreWorld(World):
 
     def __init__(self, seed, directory, bitcoind, signer, template):
         self.random, self.directory, self.signer = Random(seed), directory, signer
+        self.terms = self.agree(CORE_TERMS)
         self.now, self.queue, self.scheduled, self.watched = START, [], 0, []
         self.highest_price = 0.0
         self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
@@ -386,7 +388,7 @@ class CoreWorld(World):
     def payout_txid(self):
         script = self.parties["depositor"].noted("payout_script")
         return None if self.outpoint is None else transaction_id(
-            payout_transaction(self.outpoint, CORE_TERMS.vault_sats, script))
+            payout_transaction(self.outpoint, self.terms.vault_sats, script))
 
     def funded_at(self):
         return None if self.outpoint is None else self.find(self.outpoint["txid"])
@@ -418,6 +420,12 @@ class CoreWorld(World):
     def btc(self):
         spender = self.spender()
         return None if spender is None else "counterparty" if spender["txid"] == self.payout_txid else "depositor"
+
+    def agree(self, terms):
+        """In half of the swaps the vault is as small as in the guide's example, so that it can hardly pay for a
+        place."""
+        terms = super().agree(terms)
+        return terms if self.random.random() < 0.5 else replace(terms, vault_sats=9_000, feerate=1)
 
     def can_copy(self, name, event):
         return self.nodes[name].up and self.parties[name].logged(event)

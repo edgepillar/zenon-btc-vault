@@ -40,12 +40,12 @@ class WorldTestCase(unittest.TestCase):
         seconds of each other can still double it a few times. The payout also offers a share of the vault that grows
         towards the last block before the refund."""
         paid, cost = world.fee()
-        allowed = 8 * max(cost, TERMS.first_refund_fee)
+        allowed = 8 * max(cost, world.terms.first_refund_fee)
         if world.find(PAYOUT_TXID) is not None:
             # It offered that at the highest tip that it waited at. A longer chain can have dropped that block since,
             # and an offer cannot be taken back. Once the refund can come, it goes on doubling.
             left = world.funded_at() + REFUND_DELAY - 1 - world.waited_until
-            allowed = max(allowed, TERMS.payout_floor(left) if left > 1 else TERMS.last_fee)
+            allowed = max(allowed, world.terms.payout_floor(left) if left > 1 else world.terms.last_fee)
         self.assertLessEqual(paid, allowed)
 
 
@@ -140,11 +140,14 @@ class AwayTests(WorldTestCase):
 
     def play(self, world):
         random, (depositor, counterparty) = world.random, world.parties.values()
-        world.poll_seconds, world.price, surge = random.choice([5, 60]), random.choice([0.5, 2, 5]), [1]
+        # A small vault waits for days before it begins where a place costs more than its terms plan for.
+        unit, surge = world.terms.feerate / TERMS.feerate, [1]
+        world.poll_seconds, world.price = random.choice([5, 60]), random.choice([0.5, 2, 5]) * unit
         hours = {party: random.choice([0, random.uniform(0, 36)]) for party in (depositor, counterparty)}
 
         def wander():
-            world.price = min(15, max(0.3, world.price / surge[0] * random.uniform(0.67, 1.5))) * surge[0]
+            calm = world.price / surge[0] * random.uniform(0.67, 1.5)
+            world.price = min(15 * unit, max(0.3 * unit, calm)) * surge[0]
             world.at(600, wander)
 
         def rise():

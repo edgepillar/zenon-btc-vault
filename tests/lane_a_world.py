@@ -10,7 +10,7 @@ transactions are invented. `tests/regtest_lane_a_shut_out.py` shows the same rul
 """
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from errno import ENOSPC
 from functools import partial
@@ -479,8 +479,8 @@ class Party:
                   "tls": {"certificate": "", "key": "", "peer": ""}}
         try:
             if self.name == "depositor":
-                return Depositor(config, TERMS, self.account, record).run()
-            program = Counterparty(config, TERMS, self.account, record)
+                return Depositor(config, self.world.terms, self.account, record).run()
+            program = Counterparty(config, self.world.terms, self.account, record)
             if known:
                 return program.recover()
             program.check_znn()
@@ -503,6 +503,7 @@ class World:
 
     def __init__(self, seed, directory):
         self.random, self.directory = Random(seed), directory
+        self.terms = self.agree(TERMS)
         self.now, self.queue, self.scheduled, self.watched = START, [], 0, []
         # The rate that a place in a block costs, the least one that still fits into a mempool, and whether nodes can
         # tell what a place costs.
@@ -536,6 +537,12 @@ class World:
         self.contract = Contract(self)
         self.parties = {name: Party(self, name) for name in ("depositor", "counterparty")}
         self.at(self.random.expovariate(1 / 600), self.mine)
+
+    def agree(self, terms):
+        """Both outcomes can need more than one block. The guide's example asks for three over the refund."""
+        return replace(
+            terms, refund=replace(terms.refund, refund_confirmations=self.random.choice([1, 3])),
+            disclosure=replace(terms.disclosure, payout_confirmations=self.random.choice([1, 1, 2])))
 
     # Time.
 
