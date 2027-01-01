@@ -58,7 +58,26 @@ jobs:
           bash "$spv/check-relayer.sh" "$work"
       - name: Run the vault on the devnet
         shell: bash
-        run: bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$LIGHT_WORK" light
+        run: |
+          sudo install -d /etc/systemd/system/spv-relayer@.service.d
+          printf '[Service]\nEnvironment=NODE_V8_COVERAGE=/var/lib/spv-relayer/%%i/paths\n' |
+            sudo tee /etc/systemd/system/spv-relayer@.service.d/paths.conf
+          export NODE_V8_COVERAGE="$RUNNER_TEMP/paths"
+          bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$LIGHT_WORK" light
+      - if: always()
+        name: Show which lines no process has run
+        shell: bash
+        run: |
+          sudo cp -r /var/lib/spv-relayer "$RUNNER_TEMP/relayer" && sudo chown -R "$(id -u)" "$RUNNER_TEMP/relayer"
+          ls "$RUNNER_TEMP/paths" | wc -l; find "$RUNNER_TEMP/relayer" -name 'coverage-*' | wc -l
+          tar czf "$RUNNER_TEMP/paths.tgz" -C "$RUNNER_TEMP" paths relayer
+          node --max-old-space-size=8000 devnet_paths.mjs "$RUNNER_TEMP/paths" $(find "$RUNNER_TEMP/relayer" -type d -name paths)
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: devnet-paths
+          path: ${{ runner.temp }}/paths.tgz
+          retention-days: 5
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: light-vault-devnet-receipt
