@@ -169,7 +169,8 @@ class CoreNode:
             else:
                 self.restore(name)
         self.up = True
-        if later:
+        party = self.world.parties.get(self.name)
+        if later or party is not None and party.lacks_key:
             self.world.at(self.world.random.uniform(0, 1_200), self.restore_later)
 
     def copy_wallets(self, *names):
