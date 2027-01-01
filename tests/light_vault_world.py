@@ -419,11 +419,13 @@ class Relayer(Program):
         self.began, self.blind, self.unheard = 0, 0, 0
         # Up to which Momentum the state holds the calls that its decision rests on.
         self.edge = 0
+        # What its calls have cost and when, as the program keeps it for the next process.
+        self.spent = []
 
     @property
     def options(self):
         return {"intervalMs": 1_000 * MOMENTUM * self.interval,
-                "budget": {"limit": self.world.budget, "windowMs": 86_400_000, "spent": []}}
+                "budget": {"limit": self.world.budget, "windowMs": 86_400_000, "spent": self.spent}}
 
     def start(self):
         # What this process has sent, and what it has not heard of yet. While the executor is down: the blocks on which
@@ -444,6 +446,7 @@ class Relayer(Program):
             _, number, method, arguments, blind = self.flying.popleft()
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
+            self.spent.append({"at": 1_000 * MOMENTUM * now, "gas": receipt["gasUsed"]})
             if receipt["status"] != "SUCCESS":
                 # Another relayer has taken the quota for more room, or the process before this one has.
                 if method == "fill" and receipt["status"] == "STORAGE_QUOTA_EXCEEDED":
@@ -717,7 +720,9 @@ class World(Domain):
             self.call(STRANGER, "relay", Action("follow", "", place.height, place.hash, headers).arguments)
         height = branch.refund[0]
         client, settled = self.vault.client(), height + self.sizes.refund.depth - 1
-        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled:
+        # The deposit can have gone back to its owner just before the branch leads.
+        paid = self.owner is not None and self.owner.paid
+        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled and not paid:
             receipt = self.refund(branch)
             if receipt and receipt["status"] == "SUCCESS":
                 self.forged = True
@@ -935,7 +940,8 @@ class World(Domain):
                 # The pauses have left the branch so long that its refund lies below the client's root.
                 if not self.forged:
                     self.attack()
-                assert self.forged, "The client's root is on the miner's branch, and the forger was not paid"
+                assert self.forged or self.owner.paid, \
+                    "The client's root is on the miner's branch, and nobody was paid"
                 return
             if not coinbase and not self.owner.paid and self.now % 20 == 0:
                 self.refund(self.public, spare=True)
