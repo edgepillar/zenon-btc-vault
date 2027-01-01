@@ -146,14 +146,16 @@ In [random worlds](../../../tests/light_vault_world.py) the loops and the
 decisions of a relayer and of an owner run against the contract, with a miner
 who forges a refund, pauses, a node that lags, a proven state that lies minutes
 behind, and now and then a second relayer. In a third of them somebody has used
-up the storage quota, but for the room. The forger is paid only where, during
-the contract's whole delay, the public chain never led for longer than the
-relayer needs to answer. That time counts from the end of the last pause, since
-nobody can hand over the blocks that come in one. The owner's calls go out when
-the decision says so, and the contract has to take them then. In half of the
-worlds the domain's executor is down now and then, for up to five hours. No
-block and no call of the owner may go twice because of that. CI plays 42 of
-these worlds with every change, and 2,500 others on request.
+up the storage quota, but for the room. In half of them a relayer has a small
+[budget](#running-a-relayer) for a day's gas and may spend it, and then an
+answer to the miner has to come as soon as in the others. The forger is paid
+only where, during the contract's whole delay, the public chain never led for
+longer than the relayer needs to answer. That time counts from the end of the
+last pause, since nobody can hand over the blocks that come in one. The owner's
+calls go out when the decision says so, and the contract has to take them then.
+In half of the worlds the domain's executor is down now and then, for up to five
+hours. No block and no call of the owner may go twice because of that. CI plays
+42 of these worlds with every change, and 2,500 others on request.
 
 Regtest's rules are small ones, with a refund after seven blocks and ten
 minutes. So the same worlds also run with mainnet's: the trial module takes [its

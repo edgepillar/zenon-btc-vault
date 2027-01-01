@@ -1103,6 +1103,21 @@ vault's programs.
 [2027-01-01 second candidate manifest](manifests/evidence-archive-manifest-2027-01-01-second-candidate.json) ·
 [2027-01-01 second candidate checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-second-candidate)
 
+A one-hundred-and-tenth added ten logs. Two are of random swaps under the
+guide's terms. The first was cancelled: in 320 swaps a place cost more than the
+small vault's terms plan for, its programs waited as they should, and the test's
+time was over. In the second all 9,000 on real Bitcoin nodes and all 200,000 in
+the small world ended as the rules say. Eight are of random worlds of the vault
+on a light client, in half of which the relayers have a small budget for a day's
+gas. In the first two runs they forgot at each restart what they had spent, and
+one world stopped over a fault of the test. In the next two, 1,084 of 5,000
+worlds spent a budget. One of these stopped over the same fault, and in another
+the miner's branch led for 57 Momentums, since the relayer's answer had ended
+too early. With the answer that goes on, all 7,500 worlds passed, among them
+those two, and all 300 with mainnet's sizes.
+[2027-01-01 spent budget manifest](manifests/evidence-archive-manifest-2027-01-01-spent-budget.json) ·
+[2027-01-01 spent budget checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-spent-budget)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
