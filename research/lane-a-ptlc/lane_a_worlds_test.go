@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,8 @@ const (
 	worldsDepth = 6
 	// How often the programs may ask in the rough part of a world, and how often for one thing in the calm part.
 	roughAsks, calmAsks = 1_500, 40
+	// After so many asks half of what could go wrong still does.
+	tiring = 200
 	// A wallet has enough plasma for all blocks that can be pending at once, so none has to work for long.
 	worldsQSR = 4_000
 )
@@ -293,8 +296,10 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		block := new(nom.AccountBlock)
 		if request.Method == publishMethod && json.Unmarshal(request.Params[0], block) == nil {
 			c.mutex.Lock()
-			c.given = append(c.given, block)
-			c.counts["blocks of the wallets"]++
+			if !slices.ContainsFunc(c.given, func(other *nom.AccountBlock) bool { return other.Hash == block.Hash }) {
+				c.given = append(c.given, block)
+				c.counts["blocks of the wallets"]++
+			}
 			c.mutex.Unlock()
 			c.note("  %s gives block %s at %d on momentum %d", g.name, block.Hash.String()[:8], block.Height,
 				block.MomentumAcknowledged.Height)
@@ -302,7 +307,8 @@ func (g *laneAGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mutex.Lock()
 	c.counts["requests"]++
-	rough, away := c.rough, c.away > 0
+	// A rough world grows tired, so that a wallet that never comes to an end has no excuse.
+	rough, away := c.rough && c.random.Float64()*float64(c.asks+tiring) < tiring, c.away > 0
 	if away {
 		c.away--
 	}
