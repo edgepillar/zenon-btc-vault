@@ -76,6 +76,15 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.Message }
 
+// tooCheap tells whether the node refuses a block only for what it offers. Others have then raised the price since the
+// wallet asked for it, or taken back what they had fused for the account. That need not last, and the next block asks
+// for the price anew.
+func tooCheap(err error) bool {
+	refused := new(refusal)
+	return errors.As(err, &refused) && slices.Contains([]string{pow.ErrBlockPriceTooSmall.Error(),
+		vmerr.ErrNotEnoughPlasma.Error(), vmerr.ErrNotEnoughTotalPlasma.Error()}, refused.Message)
+}
+
 var errRefused = errors.New("the contract refused the call")
 
 // node is the party's own Zenon node.
@@ -374,20 +383,24 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case now != frontier:
 			continue
 		}
-		var refused bool
-		if awaited, refused, err = p.sendAgain(blocks, at.after); err != nil {
+		var refused, cheap bool
+		if awaited, refused, cheap, err = p.sendAgain(blocks, at.after); err != nil {
 			return nil, err
 		}
 		if awaited != types.ZeroHash || refused && !final(frontier.Height) {
 			continue
 		}
-		if work.draft == nil {
+		switch {
+		case work.draft != nil:
+		case cheap:
+			return nil, later{"a block of this wallet could still appear once the price falls"}
+		default:
 			return nil, p.surelyNone(blocks, at)
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
 		blocks, err = p.issue(work.name, blocks, work.draft, at, frontier)
-		if errors.As(err, new(*refusal)) && !final(frontier.Height) {
+		if tooCheap(err) || errors.As(err, new(*refusal)) && !final(frontier.Height) {
 			continue
 		}
 		if err != nil {
@@ -415,24 +428,29 @@ func (p *account) issue(
 
 // sendAgain gives the node a block that has never reached it, or that it has
 // lost, if the block's place is still free. It returns the block's hash, or
-// zero if the node takes none, and then whether it has refused one.
+// zero if the node takes none, and then whether it has refused one for what it
+// does, and whether one for what it offers.
 func (p *account) sendAgain(
 	blocks []*nom.AccountBlock, after types.HashHeight,
-) (taken types.Hash, refused bool, err error) {
+) (taken types.Hash, refused, cheap bool, err error) {
 	for _, block := range slices.Backward(blocks) {
 		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
 			continue
 		}
 		err := p.publish(block)
 		if err == nil {
-			return block.Hash, false, nil
+			return block.Hash, false, false, nil
 		}
 		if errors.As(err, new(later)) {
-			return types.ZeroHash, false, err
+			return types.ZeroHash, false, false, err
 		}
-		refused = true
+		if tooCheap(err) {
+			cheap = true
+		} else {
+			refused = true
+		}
 	}
-	return types.ZeroHash, refused, nil
+	return types.ZeroHash, refused, cheap, nil
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the

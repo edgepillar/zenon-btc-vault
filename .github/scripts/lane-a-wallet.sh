@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Builds and tests the Zenon wallet of the Lane A parties. It uses internal packages of
-# go-zenon-v1, so it is built inside the pinned checkout, which is the current
-# directory. Later steps find it as LANE_A_WALLET and share its Go caches. With
-# `--daemon` they also find the Zenon node of the same checkout, as LANE_A_ZNND.
+# Builds and tests the Zenon wallet of the Lane A parties. It uses internal
+# packages of go-zenon-v1, so it is built inside the pinned checkout, which is
+# the current directory. Later steps find it as LANE_A_WALLET and share its Go
+# caches. With `--daemon` they also find the Zenon node of the same checkout,
+# as LANE_A_ZNND.
 set -euo pipefail
 umask 077
 

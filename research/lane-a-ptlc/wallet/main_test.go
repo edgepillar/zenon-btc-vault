@@ -17,6 +17,7 @@ import (
 	"github.com/zenon-network/go-zenon/internal/pow"
 	"github.com/zenon-network/go-zenon/internal/types"
 	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
@@ -48,6 +49,8 @@ type fake struct {
 	refuses []error
 	given   []*nom.AccountBlock
 	givenAt []uint64
+	// With holds a Momentum comes whenever a block waits for one.
+	holds bool
 }
 
 func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
@@ -59,6 +62,10 @@ func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
 	switch method {
 	case "ledger.getFrontierMomentum":
 		f.height += f.pace
+		if last := len(f.blocks) - 1; f.holds && last >= 0 && f.blocks[last].Confirmation == nil {
+			f.height++
+			confirm(&f.blocks[last], f.height)
+		}
 		last := f.prices
 		last.Chain, last.Hash, last.Height = testChain, name("momentum", f.height), f.height
 		return last, nil
@@ -89,6 +96,9 @@ func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
 		var hash types.Hash
 		parameter(0, &hash)
 		return f.known[hash], nil
+	case "ledger.getAccountInfoByAddress":
+		held := map[string]any{types.QsrTokenStandard.String(): map[string]any{"balance": "5"}}
+		return map[string]any{"balanceInfoMap": held}, nil
 	case "embedded.ptlc.getById":
 		return map[string]any{"amount": "7", "tokenStandard": types.ZnnTokenStandard, "expirationTime": 9, "pointType": 1,
 			"pointLock": make([]byte, 32), "destination": types.PtlcContract}, nil
@@ -105,6 +115,7 @@ func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
 		if len(f.refuses) > 0 {
 			refused := f.refuses[0]
 			if f.refuses = f.refuses[1:]; refused != nil {
+				f.height++
 				return nil, refused
 			}
 		}
@@ -376,13 +387,13 @@ func TestSendAgainOnlyWhereThePlaceIsFree(t *testing.T) {
 		{[]error{refused, refused}, types.ZeroHash, true, 2},
 	} {
 		node := &fake{blocks: blocks(3, 0), refuses: each.refuses}
-		taken, wasRefused, err := party(t, node).sendAgain(kept, after)
+		taken, wasRefused, _, err := party(t, node).sendAgain(kept, after)
 		if err != nil || taken != each.taken || wasRefused != each.refused || len(node.given) != each.given {
 			t.Errorf("after %v: %v, %v, %v with %d given", each.refuses, taken, wasRefused, err, len(node.given))
 		}
 	}
 	node := &fake{blocks: blocks(3, 0)}
-	taken, wasRefused, err := party(t, node).sendAgain(kept[2:], after)
+	taken, wasRefused, _, err := party(t, node).sendAgain(kept[2:], after)
 	if err != nil || !taken.IsZero() || wasRefused || len(node.given) > 0 {
 		t.Errorf("without a free place: %v, %v, %v", taken, wasRefused, err)
 	}
@@ -456,6 +467,65 @@ func TestTheOldestBlockOfAJobIsFound(t *testing.T) {
 	}
 }
 
+// A node that has lost Momentums can lack the one with the wallet's block. Another block would then be a second one.
+func TestANodeBehindTheLastBlockGetsNoOther(t *testing.T) {
+	node := &fake{height: 99, blocks: blocks(3, 0), plasma: 100 * unit}
+	p := party(t, node)
+	p.patience = 50 * time.Millisecond
+	seen := types.HashHeight{Hash: name("momentum", 100), Height: 100}
+	if err := p.keep("receipt", []*nom.AccountBlock{{BlockType: nom.BlockTypeUserReceive, Hash: name("lost", 0), Height: 5,
+		PreviousHash: name("block", 4), MomentumAcknowledged: seen}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.carryOut(receipt()); !errors.As(err, new(later)) || len(node.given) > 0 {
+		t.Errorf("one Momentum behind: %v, and the node got %d blocks", err, len(node.given))
+	}
+	node.height = 100
+	if _, err := p.carryOut(receipt()); !errors.As(err, new(later)) || len(node.given) != 1 || node.given[0].Height != 4 {
+		t.Errorf("with that Momentum: %v, and the node got %v", err, node.given)
+	}
+}
+
+// Each time the wallet has asked for the price, others raise it, or take back what they had fused for the account. So
+// the node refuses one block after the other, each on a longer chain, until the price stays for a moment.
+func TestThePriceRisesAgainAndAgain(t *testing.T) {
+	cheap := []error{pow.ErrBlockPriceTooSmall, vmerr.ErrNotEnoughPlasma, vmerr.ErrNotEnoughTotalPlasma}
+	node := &fake{height: 100, blocks: blocks(3, 0), refuses: slices.Repeat(cheap, 10), holds: true}
+	held, err := party(t, node).carryOut(receipt())
+	if err != nil || held.Height != 4 || held.Hash != node.given[len(node.given)-1].Hash || len(node.refuses) > 0 {
+		t.Fatalf("%v, %v after %d blocks", held, err, len(node.given))
+	}
+	// Whatever else the node has against a block, it says so twice.
+	refused := errors.New("no")
+	node = &fake{height: 100, blocks: blocks(3, 0), refuses: []error{cheap[0], refused, refused, refused, refused}}
+	if _, err := party(t, node).carryOut(receipt()); err == nil || err.Error() != "no" {
+		t.Fatalf("%v after %d blocks", err, len(node.given))
+	}
+}
+
+// After a crash the wallet may have signed a block that the node does not have. Only a refusal of the block itself
+// means that it will never come, since the price can fall again.
+func TestABlockThatIsTooCheapNowCanStillCome(t *testing.T) {
+	refused := errors.New("no")
+	for _, each := range []struct {
+		refuses []error
+		none    bool
+	}{{[]error{refused, refused}, true}, {[]error{pow.ErrBlockPriceTooSmall}, false}, {nil, false}} {
+		node := &fake{height: 100, blocks: blocks(3, 0), refuses: each.refuses, holds: true}
+		p := party(t, node)
+		if err := p.keep("receipt", []*nom.AccountBlock{{BlockType: nom.BlockTypeUserReceive, Hash: name("signed", 0),
+			Height: 4, PreviousHash: name("block", 3)}}); err != nil {
+			t.Fatal(err)
+		}
+		held, err := p.carryOut(job{name: "receipt"})
+		switch {
+		case each.none && (held != nil || err != nil), len(each.refuses) == 1 && !errors.As(err, new(later)),
+			each.refuses == nil && (err != nil || held.Hash != name("signed", 0)):
+			t.Errorf("after %v: %v, %v", each.refuses, held, err)
+		}
+	}
+}
+
 // The node keeps a block that no other node has, and refuses the one in its place. The wallet tries that once every
 // few Momentums, not with every request.
 func TestABlockThatTheNetworkLeavesOut(t *testing.T) {
@@ -519,7 +589,7 @@ func TestWorkIsForOnePlaceOnly(t *testing.T) {
 	}
 }
 
-func TestOneLockForAPoint(t *testing.T) {
+func TestTheAnswersToOneProgram(t *testing.T) {
 	p := party(t, &fake{height: 100})
 	point := strings.Repeat("7a", 32)
 	terms := map[string]any{"op": "lock", "point": point, "amount": "12345", "token": types.ZnnTokenStandard,
@@ -558,8 +628,12 @@ func TestOneLockForAPoint(t *testing.T) {
 			t.Errorf("the point %q: %v", text, answer)
 		}
 	}
-	if answer := ask(map[string]any{"op": "balance"}); answer["amount"] != nil || answer["unavailable"] == nil {
-		t.Errorf("a node that shows no balance: %v", answer)
+	for token, amount := range map[types.ZenonTokenStandard]string{
+		types.QsrTokenStandard: "5", types.ZnnTokenStandard: "0",
+	} {
+		if answer := ask(map[string]any{"op": "balance", "token": token}); answer["amount"] != amount {
+			t.Errorf("the balance of %s: %v", token, answer)
+		}
 	}
 }
 

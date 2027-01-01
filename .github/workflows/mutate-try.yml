@@ -42,10 +42,11 @@ jobs:
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
           cd internal/node
           failed=0
-          for round in $(seq 14); do
+          for round in $(seq 15); do
             (cd ../.. && go test -mod=readonly -count=1 -timeout=60s ./cmd/lane-a-wallet > "$RUNNER_TEMP/out" 2>&1) ||
               { failed=1; echo "ROUND $round unit"; cat "$RUNNER_TEMP/out"; }
-            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWallet' -test.parallel=4 -test.timeout=150s > "$RUNNER_TEMP/out" 2>&1 ||
-              { failed=1; echo "ROUND $round chain"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 60; }
+            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWallet' -test.parallel=4 -test.v -test.timeout=300s > "$RUNNER_TEMP/out" 2>&1 ||
+              { failed=1; echo "ROUND $round chain"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 90; }
+            grep -h -o "[a-z]*lock took [0-9]* Momentums" "$RUNNER_TEMP/out" || true
           done
           exit $failed
