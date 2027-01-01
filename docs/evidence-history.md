@@ -1050,6 +1050,20 @@ for the relayer's first call.
 [2027-01-01 light vault devnet manifest](manifests/evidence-archive-manifest-2027-01-01-light-vault-devnet.json) ·
 [2027-01-01 light vault devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-light-vault-devnet)
 
+A one-hundred-and-sixth added twelve logs. The first two are of random worlds of
+a swap's two Zenon wallets that showed three faults of the wallet, and the next
+four of 6,000, 16,000, 5,000 and 24,000 worlds after those were mended. One of
+the 16,000 failed, because the test compared what a wallet had said with the
+chain in the middle of a fork. Two put 381 small faults into the wallet. 40
+worlds noticed 130 of them, and 400 on each of two chains 19 of the 119 that had
+gone unnoticed in the lines that decide. Another is of 2.4 million random
+networks for the vault's publisher, which all passed. Another put 202 faults
+into the signer, of which a test with requests in any order notices 138. The
+last two are of a swap between two machines with the mended wallet, at
+`9e9941c7`, and of the light vault's devnet run at `79e3e16`.
+[2027-01-01 random worlds manifest](manifests/evidence-archive-manifest-2027-01-01-random-worlds.json) ·
+[2027-01-01 random worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-random-worlds)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

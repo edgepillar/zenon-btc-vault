@@ -749,9 +749,12 @@ request still ends in one lock or one payment. In
 their wallets at the same time, and all of this can happen between any two
 answers of the node, also in Momentums that others fill, or while each party's
 own node leaves the network and loses its last Momentums. What the wallets said
-then has to agree with the chain. In the operators' regtest each party has such
-a wallet with its own key, and a Zenon node of its own. A third node makes the
-Momentums, and only through that one do the parties' nodes know the network.
+then has to agree with the chain. 24,000 such swaps passed in
+[one run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53107216436),
+in a third of them with a node for each party. In the operators' regtest each
+party has such a wallet with its own key, and a Zenon node of its own. A third
+node makes the Momentums, and only through that one do the parties' nodes know
+the network.
 
 Four swaps also run on a [private network](../tests/lane_a_zenon_daemons.py) of
 go-zenon-v1's own daemon, `znnd`. One makes a Momentum every ten seconds, as the
@@ -777,7 +780,10 @@ Until then it ran v0.1.0-rc2 from the repository in which go-zenon-v1 began, and
 the Signet pilots ran the older `124b4ced`. With the new one all of these swaps
 [passed](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53022737538)
 that day, and so did one
-[between two machines](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056).
+[between two machines](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53023872056),
+which passed
+[again](https://github.com/edgepillar/zenon-btc-vault/actions/runs/53119214830)
+with the wallet of 1 January 2027.
 
 ## Lane A adaptor backend
 
