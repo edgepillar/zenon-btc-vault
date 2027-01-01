@@ -295,7 +295,7 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
     no block waits for others, so that the root has few steps to make in its input. `spare` is the vault's storage quota
     left, where its domain keeps one, and `filling` counts the calls of `fill` that the client does not show yet. `hold`
     says what has to wait for another day's gas: more `room`, or `blocks` as well, which then go only when the clock
-    needs an input."""
+    needs an input or while the client shows another chain."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -358,6 +358,9 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
             return piece("answer", f"The client follows a chain without the node's block {known.height + 1}")
         return Action("behind", f"The client's tip {tip} is not on the node's chain, which has no more work",
                       wake_at=due, ticks=momentum >= due)
+    if hold == "blocks" and waiting and shown.hash != tip.hash:
+        # An answer that is only just ahead falls behind with the other chain's next block, which the client shows late.
+        return piece("answer", f"The client still shows a chain without the node's block {shown.height + 1}")
     if waiting and momentum >= due:
         return piece("follow", "The client's clock would stand")
     if waiting >= (rules.least or rules.steps) or cap is not None and waiting:

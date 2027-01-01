@@ -205,6 +205,13 @@ class ShortageTests(unittest.TestCase):
         self.node = grow(self.chain, 30, salt=1, at=50)
         values = storage(self.chain)
         self.assertEqual(asked(values, self.node, hold="blocks")[0].method, "relay")
+        # It goes on after it has overtaken the branch, until the client shows that.
+        for sent in (57, 76, 80):
+            action = asked(values, self.node, hold="blocks", sent=(sent, self.node.hash(sent)))[0]
+            self.assertEqual((action.kind, action.method, action.height), (
+                "answer", "relay", sent) if sent < 80 else ("wait", None, None))
+        overtaken = asked(storage(Node(self.node.blocks[:77])), self.node, hold="blocks")[0]
+        self.assertEqual((overtaken.kind, overtaken.method), ("follow", None))
         rules = Rules(depth=20, delay=60, patience=10, steps=4, room=96)
         for hold, kind in ((None, "fill"), ("room", "wait"), ("blocks", "wait")):
             self.assertEqual(decide(Client(values), self.chain, rules, 5, hold=hold).kind, kind)

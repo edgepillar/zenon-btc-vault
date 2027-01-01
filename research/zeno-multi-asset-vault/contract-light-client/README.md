@@ -547,14 +547,14 @@ block that did not fit, since the root's steps come first in an input, and more
 ticks if that is not enough.
 
 The budget bounds what a day may cost, but never holds back an answer to a
-branch that the node does not follow. A usual day takes some 60 million gas, and
-the day after two weeks without Settlement up to 820 million. With less than
-that the client is level with the network only a day or more later. The last
-tenth of the budget is for the client's clock, which needs some 40 million a
-day, so other blocks wait then. More room waits once half of the budget is used.
-A relayer that comes after five weeks without one is level with the network
-after 28 hours with this budget, and two days later the vault takes deposits
-again.
+branch that the node does not follow. The answer goes on until the vault shows
+the node's chain again. A usual day takes some 60 million gas, and the day after
+two weeks without Settlement up to 820 million. With less than that the client
+is level with the network only a day or more later. The last tenth of the budget
+is for the client's clock, which needs some 40 million a day, so other blocks
+wait then. More room waits once half of the budget is used. A relayer that comes
+after five weeks without one is level with the network after 28 hours with this
+budget, and two days later the vault takes deposits again.
 
 Below `storageAlert` bytes of storage quota left the relayer raises the
 `storage` alert. The client needs about 1.7 KB more a day, and 420 KB at once

@@ -5,11 +5,12 @@ from a node that lags now and then, and from a proven state that can lie some mi
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
 deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. Where the state lies
-behind, the domain's executor is down now and then, and Settlement alone takes the calls. The forger may be paid
-only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
-the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
-with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
-The deposit and the owner's refund go out from the loop of the owner's programs, in a process as well, as
+behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the worlds a day's
+gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid only if, during
+the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the
+miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block with a long
+coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all. The deposit
+and the owner's refund go out from the loop of the owner's programs, in a process as well, as
 `vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
@@ -720,8 +721,8 @@ class World(Domain):
             self.call(STRANGER, "relay", Action("follow", "", place.height, place.hash, headers).arguments)
         height = branch.refund[0]
         client, settled = self.vault.client(), height + self.sizes.refund.depth - 1
-        # The deposit can have gone back to its owner just before the branch leads.
-        paid = self.owner is not None and self.owner.paid
+        # The deposit goes back once: to the forger, or to its owner just before the branch leads.
+        paid = self.forged or self.owner is not None and self.owner.paid
         if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled and not paid:
             receipt = self.refund(branch)
             if receipt and receipt["status"] == "SUCCESS":

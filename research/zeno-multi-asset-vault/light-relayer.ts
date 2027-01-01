@@ -28,7 +28,7 @@
 // Where the client lies far behind, the blocks alone could use up a day's budget within hours. Then its clock would stand for
 // the rest of the day, and its root with it. So the last tenth of the budget is for the clock: blocks go only when that needs
 // an input. And calls for more room take no more than the first half. A spent budget withholds every call but an answer to a
-// branch.
+// branch, which goes on until the client shows the node's chain again.
 import { PLASMA_AHEAD, reasonOf, RevertedCall, forgetSpent, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
