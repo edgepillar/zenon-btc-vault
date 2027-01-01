@@ -54,6 +54,7 @@ class Network implements AccountNode {
     const other = this.pool.get(block.height)
     if (this.taken.some(({ height }) => height === block.height)) throw new Error("the height is taken")
     if (other !== undefined && block.fusedPlasma <= other.fusedPlasma) throw new Error("the price is worse")
+    if (block.difficulty === 0 && block.fusedPlasma < this.asked()) throw new Error("block price is too small")
     assert.equal(block.previousHash.toString(), (this.taken.at(-1)?.hash ?? EMPTY_HASH).toString())
     this.pool.set(block.height, block)
     this.published.push(block.fusedPlasma)
@@ -283,7 +284,7 @@ test("does the proof of work only if the account lacks QSR at the lowest price",
   assert.deepEqual([network.proofs, network.taken.length], [1, 1])
 })
 
-test("does the proof of work again if the price has risen meanwhile", async () => {
+test("asks for the price again, and does the proof of work again, if the node refuses a block for that", async () => {
   const seen = async (refusals: string[], plasma = 0) => {
     const network = new Network(plasma)
     const { publish } = network
@@ -301,7 +302,23 @@ test("does the proof of work again if the price has risen meanwhile", async () =
     ["Error: The price of plasma has risen during each of 5 proofs of work. Fuse QSR for the account", 5, 0, 1])
   // No other refusal goes away with more work, and with QSR there is none to do.
   assert.deepEqual(await seen(["insufficient balance for transfer", cheap]), ["Error: insufficient balance for transfer", 1, 0, 1])
-  assert.deepEqual(await seen([cheap], 1_000_000), [`Error: ${cheap}`, 0, 0, 0])
+  const gone = "account-block momentum-acknowledged points to missing momentum"
+  assert.deepEqual(await seen([cheap, "not enough plasma on account", gone], 1_000_000), ["landed", 0, 1, 0])
+  assert.deepEqual(await seen(Array<string>(5).fill(gone)), [`Error: ${gone}`, 5, 0, 0])
+  assert.deepEqual(await seen(Array<string>(6).fill(cheap), 1_000_000), [`Error: ${cheap}`, 0, 0, 1])
+})
+
+test("pays the price that has risen since the node named it", async () => {
+  // The account has a tenth more than the price at first, and a Momentum comes right after that.
+  const network = new Network(110_000, (now) => now === 101n ? 1_200 : 1_000)
+  const { quote } = network
+  network.quote = async () => {
+    const answer = await quote()
+    if (network.now === 100n) network.pass()
+    return answer
+  }
+  await publisher(network).publish(call("just enough"))
+  assert.deepEqual(network.taken.map((block) => [block.fusedPlasma, block.data.toString()]), [[110_000, "just enough"]])
 })
 
 test("lets a block that an earlier run left behind land first", async () => {
@@ -499,6 +516,8 @@ async function world(seed: number) {
   const flaky = <A extends unknown[], R>(ask: (...asked: A) => Promise<R>) => async (...asked: A) => {
     drop()
     const answer = await ask(...asked)
+    // The world goes on between two questions too.
+    if (chance(0.05)) pass()
     drop()
     return answer
   }
@@ -520,10 +539,11 @@ async function world(seed: number) {
       const at = (place: number) => [...network.taken, ...network.pool.values()].find((each) => each.height === place)
       const before = network.pool.get(height)
       const left = (await network.quote()).available + (before?.fusedPlasma ?? 0)
-      if (block.difficulty === 0 && fusedPlasma > left || !stands(block) || network.taken.length >= height ||
+      if (!stands(block)) throw new Error("account-block momentum-acknowledged points to missing momentum")
+      if (block.difficulty === 0 && fusedPlasma > left || network.taken.length >= height ||
         before !== undefined && fusedPlasma <= before.fusedPlasma ||
         previousHash.toString() !== (at(height - 1)?.hash ?? EMPTY_HASH).toString()) throw new Error("The node refuses the block")
-      if (block.difficulty > 0 && pays(block) < BASE * price / 1_000) throw new Error("block price is too small")
+      if (pays(block) < BASE * price / 1_000) throw new Error("block price is too small")
       network.pool.set(height, block)
       if (before !== undefined) older.set(height, before)
     }),
@@ -556,9 +576,14 @@ async function world(seed: number) {
     const why = error instanceof Killed ? "Killed" : String(error)
     const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
       "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
-    const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
+    // Where many answers get lost, whatever went wrong last ends a long silence. And while another program's block has
+    // the place, a new version names the same Momentum as the last one.
+    const moved = /^Error: (block price is too small|account-block momentum-acknowledged points to missing momentum)$/
+    const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why) ||
+      (lost > 0 || strange > 0) && moved.test(why)
     // A block with proof of work is not made anew when the node has let go of it.
-    const unpaid = /^Error: (The node refuses the block|The node no longer has the account's block \d+\. .*|The price of plasma has .*)$/
+    const unpaid = new RegExp("^Error: (The node refuses the block|The node no longer has the account's block \\d+\\. .*|" +
+      "The price of plasma has .*|account-block momentum-acknowledged points to missing momentum)$")
     assert.ok(usual || strange > 0 && beside.test(why) || poor && unpaid.test(why), `world ${seed}: ${why}`)
   }
   const wanted = Array.from({ length: 8 }, (_, at) => `call ${at}`)
