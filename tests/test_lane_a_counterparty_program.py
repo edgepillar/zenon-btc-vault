@@ -239,6 +239,13 @@ class SwapTests(CounterpartyTestCase):
                       lambda: self.bitcoin.mine(PAYOUT_TXID)]
         self.assertEqual((self.swap()["status"], self.reasons("WAITING_TO_RECLAIM")), ("paid", []))
 
+    def test_a_node_that_is_away_for_a_moment_only_holds_the_swap_up(self):
+        def play():
+            self.steps = [None, lambda: self.opened.update(payout=f"raw-{PAYOUT_TXID}"), self.bitcoin.mine,
+                          lambda: self.bitcoin.mine(PAYOUT_TXID)]
+            self.assertEqual((self.swap()["status"], self.reasons("WAITING_TO_RECLAIM")), ("paid", []))
+        self.with_each_call_lost(play)
+
     def test_it_brings_the_agreed_znn_before_it_listens(self):
         program = self.program()
         self.zenon.go_down()
@@ -319,6 +326,12 @@ class PayoutTests(CounterpartyTestCase):
         # Its share of the vault is a third for the last block before the refund, and a third of that with each block
         # more. From the last one on it doubles.
         self.assertEqual(self.fees(), [FIRST_FEE, SECOND_FEE, THIRD_FEE, SHARE(1), 2 * SHARE(1), TERMS.last_fee])
+
+    def test_a_node_that_is_away_for_a_moment_only_holds_the_payout_up(self):
+        def play():
+            self.steps = [self.bitcoin.mine, None, self.confirm]
+            self.assertEqual(self.resume()["status"], "paid")
+        self.with_each_call_lost(play)
 
     def test_a_payout_counts_once_the_agreed_blocks_hold_it(self):
         self.bitcoin.mine()
