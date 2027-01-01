@@ -427,6 +427,9 @@ class CoreWorld(World):
         node = self.nodes[name]
         if not node.up:
             node.recover()
+        for missing in node.missing():
+            # The swap has ended before its operator got to that.
+            node.restore(missing)
         address = self.spender()["vout"][0]["scriptPubKey"]["address"]
         return node.rpc.call("getaddressinfo", address, wallet=name)["ismine"]
 

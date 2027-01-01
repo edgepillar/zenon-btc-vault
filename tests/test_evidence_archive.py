@@ -338,6 +338,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-new-year-rehearsal.json":
         ("835bd0262b53e471dff9bc7b593f526d31810c94d77c76ec922c660132a0433c",
          "manifest-2027-01-01-new-year-rehearsal.json", "SHA256SUMS-2027-01-01-new-year-rehearsal"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-real-bitcoin-nodes.json":
+        ("e6cdf58b290b693ac275c084e752286109ed7f82b6cbd4384ed7c23d252f28a8",
+         "manifest-2027-01-01-real-bitcoin-nodes.json", "SHA256SUMS-2027-01-01-real-bitcoin-nodes"),
 }
 
 
