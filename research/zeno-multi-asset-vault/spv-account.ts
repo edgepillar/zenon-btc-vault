@@ -30,7 +30,9 @@
 // The node refuses a block that pays less than the price of the moment. That can
 // have risen since the node named it, if the account has just enough for it, or
 // during the minutes of proof of work that an account without enough QSR does.
-// Then the publisher asks for the price again, and the work starts again too.
+// Then the publisher asks for the price again, and the work starts again too. It
+// does the same if a longer chain has replaced the Momentum that the block
+// names before the node has the block.
 import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
   type KeyPair, type Zenon,
@@ -50,7 +52,7 @@ const MARGIN = 1.25
 // The Momentums that a block may miss before it pays more.
 const MISSED = 2n
 
-// How often the price may pass one block before the node has it, and so how
+// How often the network may move on before the node has one block, and so how
 // often the publisher does proof of work for that.
 const TRIES = 5
 
@@ -88,8 +90,10 @@ export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Pr
 const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
 const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
 const moved = () => new Error("The account has another last block than the program has seen")
-// The node says the second if somebody has taken back QSR that he had fused for the account.
-const tooCheap = (error: unknown) => /block price is too small|not enough plasma on account/.test(String(error))
+// What the node says if the network has moved on since the publisher looked: the price has risen, somebody has taken
+// back QSR that he had fused for the account, or a longer chain lacks the Momentum that the block names.
+const outrun = (error: unknown) =>
+  /block price is too small|not enough plasma on account|momentum-acknowledged points to missing momentum/.test(String(error))
 const dropped = (height: number) => new Error(`The node no longer has the account's block ${height}. A longer chain may have ` +
   "replaced the Momentum that it names")
 
@@ -132,9 +136,9 @@ export class AccountPublisher {
       try {
         await this.hand(block)
       } catch (error) {
-        if (!tooCheap(error)) throw error
+        if (!outrun(error)) throw error
         if (tries < TRIES) continue
-        if (pays > 0) throw error
+        if (pays > 0 || !/price/.test(String(error))) throw error
         throw new Error(`The price of plasma has risen during each of ${TRIES} proofs of work. Fuse QSR for the account`, { cause: error })
       }
       return await this.land(block, pays > 0)

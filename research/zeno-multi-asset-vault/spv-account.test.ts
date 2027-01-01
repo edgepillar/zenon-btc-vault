@@ -302,7 +302,9 @@ test("asks for the price again, and does the proof of work again, if the node re
     ["Error: The price of plasma has risen during each of 5 proofs of work. Fuse QSR for the account", 5, 0, 1])
   // No other refusal goes away with more work, and with QSR there is none to do.
   assert.deepEqual(await seen(["insufficient balance for transfer", cheap]), ["Error: insufficient balance for transfer", 1, 0, 1])
-  assert.deepEqual(await seen([cheap, "not enough plasma on account", cheap], 1_000_000), ["landed", 0, 1, 0])
+  const gone = "account-block momentum-acknowledged points to missing momentum"
+  assert.deepEqual(await seen([cheap, "not enough plasma on account", gone], 1_000_000), ["landed", 0, 1, 0])
+  assert.deepEqual(await seen(Array<string>(5).fill(gone)), [`Error: ${gone}`, 5, 0, 0])
   assert.deepEqual(await seen(Array<string>(6).fill(cheap), 1_000_000), [`Error: ${cheap}`, 0, 0, 1])
 })
 
@@ -537,7 +539,8 @@ async function world(seed: number) {
       const at = (place: number) => [...network.taken, ...network.pool.values()].find((each) => each.height === place)
       const before = network.pool.get(height)
       const left = (await network.quote()).available + (before?.fusedPlasma ?? 0)
-      if (block.difficulty === 0 && fusedPlasma > left || !stands(block) || network.taken.length >= height ||
+      if (!stands(block)) throw new Error("account-block momentum-acknowledged points to missing momentum")
+      if (block.difficulty === 0 && fusedPlasma > left || network.taken.length >= height ||
         before !== undefined && fusedPlasma <= before.fusedPlasma ||
         previousHash.toString() !== (at(height - 1)?.hash ?? EMPTY_HASH).toString()) throw new Error("The node refuses the block")
       if (pays(block) < BASE * price / 1_000) throw new Error("block price is too small")
@@ -575,7 +578,8 @@ async function world(seed: number) {
       "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
     const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
     // A block with proof of work is not made anew when the node has let go of it.
-    const unpaid = /^Error: (The node refuses the block|The node no longer has the account's block \d+\. .*|The price of plasma has .*)$/
+    const unpaid = new RegExp("^Error: (The node refuses the block|The node no longer has the account's block \\d+\\. .*|" +
+      "The price of plasma has .*|account-block momentum-acknowledged points to missing momentum)$")
     assert.ok(usual || strange > 0 && beside.test(why) || poor && unpaid.test(why), `world ${seed}: ${why}`)
   }
   const wanted = Array.from({ length: 8 }, (_, at) => `call ${at}`)
