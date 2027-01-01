@@ -617,6 +617,18 @@ above. The next 1.2 million showed no gap in the programs, only cases that the
 tests had not known, such as a longer chain that drops the block of a payout
 after its program has ended.
 
+The rules of a mempool and of a block are ours in that world. So the three kinds
+with two honest parties also run on [real nodes](../tests/lane_a_core_world.py)
+of Bitcoin Core with the parties' real signers: one node for each party and one
+outside that makes the blocks. The world carries transactions and blocks between
+them, sets their clocks and kills them, and it still sets the price of a place,
+for which regtest has no market. At the end the wallet of the party that has the
+BTC must be able to spend it. CI plays 60 of these swaps with each change and
+9,000 others on request. The first 15,000 agreed with what both worlds expect.
+They also showed that a node which gave no answer for a moment could end a
+program, and that a depositor which died after its first request could not begin
+again. Both is closed.
+
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
 [refund](lane-a-signet-pilot.md#fifth-pilot), and one

@@ -172,7 +172,7 @@ class AwayTests(WorldTestCase):
         self.assertIn(end, ends)
         if end[:2] == ("counterparty", "counterparty"):
             # An honest operator then learns that it owes something.
-            self.assertEqual(counterparty.process.outcome["payout"], PAYOUT_TXID)
+            self.assertEqual(counterparty.process.outcome["payout"], world.payout_txid)
         self.assert_nobody_overpaid(world)
 
 
