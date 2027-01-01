@@ -1064,6 +1064,15 @@ last two are of a swap between two machines with the mended wallet, at
 [2027-01-01 random worlds manifest](manifests/evidence-archive-manifest-2027-01-01-random-worlds.json) ·
 [2027-01-01 random worlds checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-random-worlds)
 
+A one-hundred-and-seventh added four logs. One is of the first rehearsal of 2027
+on mainnet's blocks, at `9e9941c`. Two are of rougher worlds of the two Zenon
+wallets. The first of these were so rough that a few wallets never came to an
+end, with no fault of their own. Since then such a world grows tired, and all
+15,000 of the second run passed. The last log is of 200,000 random swaps of the
+two operators' programs at `400e806d`, 40,000 of each kind, which passed too.
+[2027-01-01 new year rehearsal manifest](manifests/evidence-archive-manifest-2027-01-01-new-year-rehearsal.json) ·
+[2027-01-01 new year rehearsal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-new-year-rehearsal)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
