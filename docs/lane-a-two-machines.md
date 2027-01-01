@@ -338,6 +338,10 @@ Each program ends with one line of JSON:
 | `nothing_locked`, `never_locked` | The counterparty's ZNN never left its wallet. |
 | `lost` | The party missed its deadline, and the other has both sides. |
 
+A counterparty that has lost track of its lock in a crash looks for it first. It
+says `nothing_locked` only once that is as deep in the Zenon chain as a lock has
+to be, which can take five minutes with the terms above.
+
 A program ends once its payout or its refund has the confirmations that the
 terms ask for. If a longer chain drops that block later and the transaction does
 not come back in the next blocks, start the program again with `--resume`. It
