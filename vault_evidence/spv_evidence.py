@@ -296,8 +296,8 @@ class Chain:
 
 
 # Why a proof or a search fails on a node that no longer has a block, or that is still downloading.
-LOST = ("The node does not have block {height}. If it has pruned that, `getblockfrompeer {hash}` with a peer's number "
-        "can fetch it again for about a month. Or ask another node")
+LOST = ("The node does not have block {height}. If it has pruned that, `getblockfrompeer {hash}` fetches it again, "
+        "with the id of a peer that keeps all blocks (`NETWORK` in `getpeerinfo`). Or ask another node")
 UNSEEN = ("The node does not have block {height}, and no block above that holds the transaction. If the transaction is "
           "younger, start the search higher. Or ask another node")
 
