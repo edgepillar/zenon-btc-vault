@@ -344,6 +344,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-second-candidate.json":
         ("11113cb8ca1ddb44f5dfebe074aea99a3587af0859ea4f494c48eaa3d0bf09d2",
          "manifest-2027-01-01-second-candidate.json", "SHA256SUMS-2027-01-01-second-candidate"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-spent-budget.json":
+        ("68eb34031df154ef265828c870a1acd6f3c6d11eed720e72e3d2ff2d5566e8d5",
+         "manifest-2027-01-01-spent-budget.json", "SHA256SUMS-2027-01-01-spent-budget"),
 }
 
 
