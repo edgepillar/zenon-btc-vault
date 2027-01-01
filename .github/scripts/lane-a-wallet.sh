@@ -17,6 +17,7 @@ test -z "$(gofmt -l cmd/lane-a-wallet)"
 work="$(mktemp -d "$RUNNER_TEMP/lane-a-wallet.XXXXXX")"
 export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work"
 go vet -mod=readonly ./cmd/lane-a-wallet
+go test -mod=readonly -count=1 -timeout=2m ./cmd/lane-a-wallet
 go build -mod=readonly -o "$work/lane-a-wallet" ./cmd/lane-a-wallet
 {
   printf 'LANE_A_WALLET=%s\n' "$work/lane-a-wallet"
