@@ -347,8 +347,8 @@ class HostileDepositorTests(WorldTestCase):
             # then has the vault, or keeps the payout out until its own price is enough.
             times = [world.reached[world.funded_at() + number] for number in range(REFUND_DELAY)]
             self.assertTrue(any(later - time < 45 for time, later in zip(times, times[1:])))
-        elif counterparty.status == "nothing_locked":
-            # Its program died before that, and the swap ended.
+        elif counterparty.status == "nothing_locked" or world.contract.expiry is None:
+            # Its program died before that, or blocks came so quickly that the vault was too old, and the swap ended.
             self.assertEqual(world.contract.holder, "counterparty")
         else:
             self.assertIn((counterparty.status, world.btc()), [("paid", "counterparty"), ("reclaimed", "depositor")])
