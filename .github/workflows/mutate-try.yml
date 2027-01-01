@@ -1,4 +1,4 @@
-name: Try faults in the wallet again
+name: Repeat the wallet's tests as the trial does
 
 on:
   push:
@@ -40,4 +40,4 @@ jobs:
             cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
           done
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
+          BASELINE=16 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12

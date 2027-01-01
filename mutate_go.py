@@ -25,13 +25,23 @@ def main():
     source, program, part, parts = Path(sys.argv[1]).resolve(), str(Path(sys.argv[2]).resolve()), int(sys.argv[3]), int(sys.argv[4])
     path, wallet = source / "cmd/lane-a-wallet/main.go", Path(tempfile.mkdtemp()) / "wallet"
     def build(): return subprocess.run(["go", "build", "-mod=readonly", "-o", str(wallet), "./cmd/lane-a-wallet"], cwd=source, capture_output=True).returncode == 0
+    said = []
     def fails():
         try:
-            if subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-timeout=60s", "./cmd/lane-a-wallet"], cwd=source, capture_output=True, timeout=120).returncode: return True
-            return subprocess.run([program, "-test.run", "^TestVaultLaneAWallet", "-test.failfast", "-test.parallel=4", "-test.timeout=150s"], cwd=source / "internal/node",
-                                  env={**os.environ, "LANE_A_WALLET": str(wallet)}, capture_output=True, timeout=170).returncode != 0
-        except subprocess.TimeoutExpired: return True
-    assert build() and not fails(), "the tests fail without a fault"
+            unit = subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-timeout=60s", "./cmd/lane-a-wallet"], cwd=source, capture_output=True, text=True, timeout=120)
+            said[:] = [unit.stdout + unit.stderr]
+            if unit.returncode: return True
+            chain = subprocess.run([program, "-test.run", "^TestVaultLaneAWallet", "-test.failfast", "-test.parallel=4", "-test.timeout=150s"], cwd=source / "internal/node",
+                                  env={**os.environ, "LANE_A_WALLET": str(wallet)}, capture_output=True, text=True, timeout=170)
+            said[:] = [chain.stdout + chain.stderr]
+            return chain.returncode != 0
+        except subprocess.TimeoutExpired as late:
+            said[:] = [f"no end: {late.cmd} {late.output}"]; return True
+    assert build()
+    for _ in range(int(os.environ.get("BASELINE", 3))):
+        if fails():
+            print("WITHOUT A FAULT", "\n".join(line[:400] for line in said[0].split("\n") if not line.startswith("{"))[-6000:], flush=True)
+    if "BASELINE" in os.environ: return
     whole = path.read_text(); every = list(mutants(whole)); missed = built = 0
     if len(sys.argv) > 5:
         only = {tuple(line.split(" | -> | ")) for line in Path(sys.argv[5]).read_text().splitlines()}

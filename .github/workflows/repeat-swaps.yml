@@ -1,0 +1,67 @@
+name: Repeat the swaps
+
+on:
+  push:
+    branches: [claude/mutate-try]
+
+permissions:
+  contents: read
+
+jobs:
+  swaps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zenon-network/go-zenon
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - working-directory: research/lane-a-adaptor
+        run: |
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - run: |
+          work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
+      - working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh --daemon
+      - run: bash .github/scripts/lane-a-peer-host.sh
+      - working-directory: zenon-source
+        shell: bash
+        run: |
+          umask 077
+          for name in node operators wallet; do
+            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
+          done
+          go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
+          cd internal/node
+          export LANE_A_REPO="$GITHUB_WORKSPACE"
+          failed=0
+          for round in $(seq 18); do
+            export LANE_A_TIMING_OBSERVATIONS="$RUNNER_TEMP/timing-$round.json" LANE_A_REORG_OBSERVATIONS="$RUNNER_TEMP/reorg-$round.json"
+            for tests in 'IsolatedNode|AbruptRecovery|UnlockReorg' Adaptor Operators; do
+              "$RUNNER_TEMP/node.test" -test.run "^TestVaultLaneA($tests)\$" -test.parallel=4 -test.v -test.timeout=240s > "$RUNNER_TEMP/out" 2>&1 ||
+                { failed=1; echo "ROUND $round $tests"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 120; }
+            done
+          done
+          echo "ROUNDS done"
+          exit $failed
