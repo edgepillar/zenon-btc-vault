@@ -17,7 +17,7 @@ import time
 from types import SimpleNamespace
 
 from lane_a.depositor import WALLET, Depositor
-from lane_a.swap import connect, open_wallet, require_in_step
+from lane_a.swap import NO_BLOCK, connect, open_wallet, require_in_step
 from lane_a.timing import NotYet
 from regtest import BitcoinRPC, RegtestError, bitcoin_amount, require
 from tests.lane_a_counterparty import Operator
@@ -115,7 +115,12 @@ def run(bitcoind, directory):
                 "Expected a funding that only the party's node has")
         outpoint = {"txid": txid, "vout": 0}
         program = SimpleNamespace(rpc=own, outpoint=outpoint, record={"funding_tx": raw})
-        require(Depositor.funding_block(program) is None, "The funding is in a block already")
+        try:
+            Depositor.funding_block(program)
+        except NotYet as error:
+            require(str(error) == NO_BLOCK, str(error))
+        else:
+            raise RegtestError("The funding is in a block already")
         wait_until(lambda: txid in chain.call("getrawmempool"), time.monotonic() + 40, 0.1,
                    "The peer did not hear of the funding")
         network.mine()
