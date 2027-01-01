@@ -49,7 +49,7 @@ type fake struct {
 	refuses []error
 	given   []*nom.AccountBlock
 	givenAt []uint64
-	// With holds a Momentum comes whenever a block waits for one.
+	// With holds a Momentum comes whenever a block waits for one, with the contract's answer to it.
 	holds bool
 }
 
@@ -65,6 +65,8 @@ func (f *fake) answer(method string, params []json.RawMessage) (any, error) {
 		if last := len(f.blocks) - 1; f.holds && last >= 0 && f.blocks[last].Confirmation == nil {
 			f.height++
 			confirm(&f.blocks[last], f.height)
+			f.blocks[last].Counterpart = &remote{}
+			confirm(f.blocks[last].Counterpart, f.height)
 		}
 		last := f.prices
 		last.Chain, last.Hash, last.Height = testChain, name("momentum", f.height), f.height
