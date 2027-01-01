@@ -1,0 +1,71 @@
+MISSED main.rs:19 | const MAX_LINE: u64 = 8192; | -> | const MAX_LINE: u64 = 8193;
+MISSED main.rs:23 | const MAX_VAULT_SATS: u64 = 100_000_000; | -> | const MAX_VAULT_SATS: u64 = 100000001;
+MISSED main.rs:43 | let mut buf = [0; N]; | -> | let mut buf = [1; N];
+MISSED main.rs:55 | if raw.len() > 2048 { | -> | if raw.len() > 2049 {
+MISSED main.rs:55 | if raw.len() > 2048 { | -> | if raw.len() >= 2048 {
+MISSED main.rs:72 | || tx.lock_time.to_consensus_u32() != 0 | -> | && tx.lock_time.to_consensus_u32() != 0
+MISSED main.rs:73 | || tx.input.len() != 1 | -> | && tx.input.len() != 1
+MISSED main.rs:76 | || !tx.input[0].witness.is_empty() | -> | && !tx.input[0].witness.is_empty()
+MISSED main.rs:77 | || tx.input[0].sequence.0 != 0xfffffffd | -> | && tx.input[0].sequence.0 != 0xfffffffd
+MISSED main.rs:78 | || !(1..=MAX_VAULT_SATS).contains(&self.vault_sats) | -> | && !(1..=MAX_VAULT_SATS).contains(&self.vault_sats)
+MISSED main.rs:78 | || !(1..=MAX_VAULT_SATS).contains(&self.vault_sats) | -> | || !(1..MAX_VAULT_SATS).contains(&self.vault_sats)
+MISSED main.rs:78 | || !(1..=MAX_VAULT_SATS).contains(&self.vault_sats) | -> | || !(2..=MAX_VAULT_SATS).contains(&self.vault_sats)
+MISSED main.rs:79 | || !tx.output[0].script_pubkey.is_p2tr() | -> | && !tx.output[0].script_pubkey.is_p2tr()
+MISSED main.rs:80 | || tx.output[0].value.to_sat() != self.vault_sats | -> | && tx.output[0].value.to_sat() != self.vault_sats
+MISSED main.rs:90 | 0, | -> | 1,
+MISSED main.rs:227 | if confirmed.input.len() != 1 || confirmed.input[0].witness.len() != 1 { | -> | if confirmed.input.len() != 1 && confirmed.input[0].witness.len() != 1 {
+MISSED main.rs:252 | let mut args = std::env::args_os().skip(1); | -> | let mut args = std::env::args_os().skip(2);
+MISSED main.rs:260 | (None, None, None) if role.is_none() => Ok(None), | -> | (None, None, None) if role.is_some() => Ok(None),
+MISSED main.rs:262 | let role = if role.as_deref().and_then(|r| r.to_str()) == Some("depositor") { | -> | let role = if role.as_deref().and_then(|r| r.to_str()) != Some("depositor") {
+MISSED main.rs:284 | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0 { | -> | if !((&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0) {
+MISSED main.rs:284 | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0 { | -> | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? != 0 {
+MISSED main.rs:284 | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0 { | -> | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 1 {
+MISSED main.rs:284 | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0 { | -> | if (&mut input).take(MAX_LINE + 2).read_line(&mut line)? == 0 {
+MISSED main.rs:284 | if (&mut input).take(MAX_LINE + 1).read_line(&mut line)? == 0 { | -> | if (&mut input).take(MAX_LINE - 1).read_line(&mut line)? == 0 {
+MISSED main.rs:287 | if line.len() as u64 > MAX_LINE || !line.ends_with('\n') { | -> | if !(line.len() as u64 > MAX_LINE || !line.ends_with('\n')) {
+MISSED main.rs:287 | if line.len() as u64 > MAX_LINE || !line.ends_with('\n') { | -> | if line.len() as u64 > MAX_LINE && !line.ends_with('\n') {
+MISSED main.rs:287 | if line.len() as u64 > MAX_LINE || !line.ends_with('\n') { | -> | if line.len() as u64 >= MAX_LINE || !line.ends_with('\n') {
+MISSED main.rs:300 | writeln!(output, "{response}")?; | -> | 
+MISSED main.rs:301 | output.flush()?; | -> | 
+MISSED party.rs:62 | let mut random = Zeroizing::new([0; 32]); | -> | let mut random = Zeroizing::new([1; 32]);
+MISSED party.rs:72 | for _ in 0..64 { | -> | for _ in 0..=64 {
+MISSED party.rs:72 | for _ in 0..64 { | -> | for _ in 1..64 {
+MISSED party.rs:91 | file.sync_all()?; | -> | 
+MISSED party.rs:101 | commit_file(file, directory, &key[..]).map_err(|_| "key_write_failed")?; | -> | 
+MISSED party.rs:104 | Err(error) if error.kind() == io::ErrorKind::AlreadyExists => { | -> | Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !(!info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0) {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() && info.len() != 32 || info.permissions().mode() & 0o077 != 0 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() != 32 && info.permissions().mode() & 0o077 != 0 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 1 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 == 0 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() != 32 || info.permissions().mode() | 0o077 != 0 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() != 33 || info.permissions().mode() & 0o077 != 0 {
+MISSED party.rs:106 | if !info.is_file() || info.len() != 32 || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_file() || info.len() == 32 || info.permissions().mode() & 0o077 != 0 {
+MISSED party.rs:109 | let mut key = Zeroizing::new([0; 32]); | -> | let mut key = Zeroizing::new([1; 32]);
+MISSED party.rs:153 | if !info.is_file() || info.len() > 512 || info.permissions().mode() & 0o022 != 0 { | -> | if !info.is_file() && info.len() > 512 || info.permissions().mode() & 0o022 != 0 {
+MISSED party.rs:153 | if !info.is_file() || info.len() > 512 || info.permissions().mode() & 0o022 != 0 { | -> | if !info.is_file() || info.len() > 513 || info.permissions().mode() & 0o022 != 0 {
+MISSED party.rs:153 | if !info.is_file() || info.len() > 512 || info.permissions().mode() & 0o022 != 0 { | -> | if !info.is_file() || info.len() >= 512 || info.permissions().mode() & 0o022 != 0 {
+MISSED party.rs:164 | || script.len() > 42 | -> | || script.len() >= 42
+MISSED party.rs:165 | || !(1..=MAX_VAULT_SATS).contains(&file.sats) | -> | || !(2..=MAX_VAULT_SATS).contains(&file.sats)
+MISSED party.rs:239 | if error.kind() == io::ErrorKind::AlreadyExists { | -> | if !(error.kind() == io::ErrorKind::AlreadyExists) {
+MISSED party.rs:239 | if error.kind() == io::ErrorKind::AlreadyExists { | -> | if error.kind() != io::ErrorKind::AlreadyExists {
+MISSED party.rs:280 | if !info.is_dir() || info.permissions().mode() & 0o077 != 0 { | -> | if !info.is_dir() && info.permissions().mode() & 0o077 != 0 {
+MISSED party.rs:305 | if self.secret.is_some() || self.phase.is_some() { | -> | if self.secret.is_some() && self.phase.is_some() {
+MISSED party.rs:309 | for _ in 0..64 { | -> | for _ in 0..=64 {
+MISSED party.rs:309 | for _ in 0..64 { | -> | for _ in 1..64 {
+MISSED party.rs:347 | self.phase = None; | -> | 
+MISSED party.rs:348 | self.secret = None; | -> | 
+MISSED party.rs:349 | json!({"aborted": true}) | -> | json!({"aborted": false})
+MISSED party.rs:364 | check_payout(&spend, &policy)?; | -> | 
+MISSED party.rs:402 | reserve_nonce(&self.private_dir, "nonce", &public_nonce)?; | -> | 
+MISSED party.rs:423 | self.require_nonce(nonce)?; | -> | 
+MISSED party.rs:435 | reserve_nonce(&self.private_dir, "peer-nonce", &peer_nonce)?; | -> | 
+MISSED party.rs:439 | drop(local_nonce); | -> | 
+MISSED party.rs:463 | self.require_nonce(nonce)?; | -> | 
+MISSED party.rs:489 | let adjusted = (nonce + round.adaptor_point) | -> | let adjusted = (nonce - round.adaptor_point)
+MISSED party.rs:492 | let mut unfinished = [0; 64]; | -> | let mut unfinished = [1; 64];
+MISSED party.rs:493 | unfinished[..32].copy_from_slice(&adjusted.serialize_xonly()); | -> | 
+MISSED party.rs:494 | unfinished[32..].copy_from_slice(&partial); | -> | 
+MISSED party.rs:537 | self.require_nonce(nonce)?; | -> | 
+MISSED party.rs:538 | self.phase = None; | -> | 
+MISSED party.rs:539 | Ok(json!({"discarded": true})) | -> | Ok(json!({"discarded": false}))

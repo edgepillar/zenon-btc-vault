@@ -1,4 +1,4 @@
-name: Try faults in the signer
+name: Try the signer's missed faults in whole swaps
 
 on:
   push:
@@ -8,19 +8,60 @@ permissions:
   contents: read
 
 jobs:
-  signer:
+  swaps:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 70
+    env:
+      ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zenon-network/go-zenon
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BlockstreamResearch/secp256k1-zkp
+          ref: a2c9ab39ce6125a707bba7a69aac66da275b344e
+          path: zkp-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - working-directory: research/lane-a-adaptor
+        run: |
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
           rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+          printf 'LANE_A_CARGO=%s\n' "$work" >> "$GITHUB_ENV"
+      - run: |
+          work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
+      - working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh --daemon
+      - run: bash .github/scripts/lane-a-peer-host.sh
+      - working-directory: zenon-source
+        shell: bash
+        run: |
+          umask 077
+          for name in node operators wallet; do
+            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
+          done
+          go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
+          export LANE_A_REPO="$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          export CARGO_HOME="$LANE_A_CARGO/cargo" CARGO_TARGET_DIR="$LANE_A_CARGO/target" LANE_A_ZKP_SOURCE="$GITHUB_WORKSPACE/zkp-source"
           rustup default 1.96.0
-          cargo test --locked --no-run --manifest-path research/lane-a-adaptor/Cargo.toml
-          python3 -B mutate_signer.py ${{ matrix.part }} 8
+          python3 -B mutate_signer2.py ${{ matrix.part }} 10 "$RUNNER_TEMP/node.test" "$GITHUB_WORKSPACE/zenon-source/internal/node"
