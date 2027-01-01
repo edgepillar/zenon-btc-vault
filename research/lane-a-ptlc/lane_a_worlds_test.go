@@ -155,10 +155,12 @@ func (c *laneAWorlds) momentums(count int, skip uint64) {
 		skip = 0
 		for home, away := range c.homes {
 			switch {
+			case c.rough && away > 0:
+				c.homes[home]--
+			case !home.online && !c.behind(home):
+				// It would bring its own chain to the network.
 			case !c.rough:
 				home.follow(c.chain)
-			case away > 0:
-				c.homes[home]--
 			default:
 				home.online = true
 				home.dial(c.chain)
@@ -168,6 +170,11 @@ func (c *laneAWorlds) momentums(count int, skip uint64) {
 			}
 		}
 	}
+}
+
+// behind tells whether a party's node has fewer Momentums than the network.
+func (c *laneAWorlds) behind(home *operatorsNode) bool {
+	return home.MomentumPool().Height() < c.chain.MomentumPool().Height()
 }
 
 // reach gives a node a moment for the last Momentum.
@@ -235,6 +242,13 @@ func (c *laneAWorlds) fork(depth int, longer bool) {
 	c.deep = c.deep || c.peak-(height-uint64(depth)) >= worldsDepth
 	c.note("  the chain loses %d of %d Momentums, longer %v", depth, height, longer)
 	c.count("forks")
+	if len(c.homes) > 0 {
+		// The parties' nodes learn of the other chain once it is longer.
+		for home := range c.homes {
+			home.online = false
+		}
+		c.chain.restart()
+	}
 	if err := c.chain.MomentumPool().RollbackTo(height - uint64(depth)); err != nil {
 		c.t.Fatal(err)
 	}
@@ -709,6 +723,11 @@ func (c *laneAWorlds) swap(seed uint64) {
 	c.rough = true
 	c.run(func() { c.counterparty(swaps[0], swaps[1]) }, func() { c.depositor(swaps[0]) })
 	c.rough, c.most = false, 0
+	for home := range c.homes {
+		for !home.online && !c.behind(home) {
+			c.momentums(1, 0)
+		}
+	}
 	if swaps[1] == nil {
 		swaps = swaps[:1]
 	}
