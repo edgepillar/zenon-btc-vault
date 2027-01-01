@@ -1032,6 +1032,18 @@ swaps of CI and one between two machines, with the new wallet.
 [2026-12-31 crowded zenon manifest](manifests/evidence-archive-manifest-2026-12-31-crowded-zenon.json) ·
 [2026-12-31 crowded zenon checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-31-crowded-zenon)
 
+A one-hundred-and-fourth added eleven logs. Two put 1,374 small faults into the
+programs of a Lane A swap and their Zenon wallet. 381 of them went unnoticed,
+and the first new tests found 93 of those. Three logs are of the same trial with
+the signer. Its own tests missed 71 of 215 faults at first, and 25 once it had
+more of them. Whole swaps notice the ones that matter. Three repeat the wallet's
+tests without a fault. One test failed in 32 of 168 rounds there, which led to
+two changes of the wallet. None failed in the 180 and the 600 rounds after that.
+One log is of 216 rounds of the swaps, and none failed. The last two are of all
+swaps of CI and of one between two machines, at `c00ce938`.
+[2027-01-01 swap trials manifest](manifests/evidence-archive-manifest-2027-01-01-swap-trials.json) ·
+[2027-01-01 swap trials checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-swap-trials)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

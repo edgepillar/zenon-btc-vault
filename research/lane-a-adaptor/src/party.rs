@@ -832,6 +832,21 @@ mod tests {
             json!({"verified": true})
         );
         record["op"] = json!("extract");
+        let confirmed = crate::tx_from_hex(&completed).unwrap();
+        let changes: [fn(&mut Transaction); 3] = [
+            |tx| tx.input[0].witness.push([1]),
+            |tx| tx.input[0].witness.clear(),
+            |tx| tx.input.push(tx.input[0].clone()),
+        ];
+        for change in changes {
+            let mut other = confirmed.clone();
+            change(&mut other);
+            record["confirmed_tx"] = json!(hex::encode(serialize(&other)));
+            assert_eq!(
+                crate::handle(&mut None, serde_json::from_value(record.clone()).unwrap()),
+                Err("unexpected_confirmed_witness")
+            );
+        }
         record["confirmed_tx"] = json!(completed);
         let extract = serde_json::from_value(record).unwrap();
         let secret = crate::handle(&mut None, extract).unwrap()["secret"]
@@ -842,6 +857,158 @@ mod tests {
             .unwrap()
             .base_point_mul();
         assert_eq!(hex::encode(revealed.serialize_xonly()), swap.point);
+    }
+
+    #[test]
+    fn a_round_answers_to_its_own_nonce_alone() {
+        const STALE: Result<Value> = Err("stale_nonce_session");
+        let mut swap = Swap::new("stale", refund_root(&refund_key(), DELAY).unwrap());
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        assert_eq!(swap.depositor.sign(&peer, &peer), STALE);
+        assert_eq!(swap.depositor.discard(&peer), STALE);
+        swap.depositor.sign(&local, &peer).unwrap();
+        // A second signature with the same nonce would give the key away.
+        assert_eq!(swap.depositor.sign(&local, &peer), STALE);
+        let theirs = swap.counterparty.sign(&peer, &local).unwrap();
+        let theirs = theirs["partial_adaptor_sig"].as_str().unwrap();
+        assert_eq!(swap.depositor.combine(&peer, theirs), STALE);
+        assert!(swap.journal().is_empty());
+        assert_eq!(swap.depositor.discard(&peer), STALE);
+        assert_eq!(
+            swap.depositor.discard(&local),
+            Ok(json!({"discarded": true}))
+        );
+        assert_eq!(swap.depositor.combine(&local, theirs), STALE);
+    }
+
+    /// Two signatures for one nonce give the key away, and a copy of the process could make the second one.
+    #[test]
+    fn a_nonce_serves_once_also_after_a_restart() {
+        let mut swap = Swap::new("nonce", refund_root(&refund_key(), DELAY).unwrap());
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        swap.depositor.sign(&local, &peer).unwrap();
+        swap.depositor = Party::open(Role::Depositor, swap.directories[0].clone()).unwrap();
+        swap.counterparty.discard(&peer).unwrap();
+        let [again, fresh] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        assert_ne!(again, local);
+        assert_eq!(
+            swap.depositor.sign(&again, &peer),
+            Err("nonce_already_used")
+        );
+        // The refused round is over, and a new one goes through.
+        assert_eq!(
+            swap.depositor.sign(&again, &fresh),
+            Err("stale_nonce_session")
+        );
+        swap.counterparty.discard(&fresh).unwrap();
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        assert!(swap.depositor.sign(&local, &peer).is_ok());
+        // Each nonce of its own and each one of the other party has a file.
+        let names = |prefix: &str| {
+            fs::read_dir(&swap.directories[0])
+                .unwrap()
+                .filter(|entry| {
+                    let name = entry.as_ref().unwrap().file_name();
+                    name.to_string_lossy().starts_with(prefix)
+                })
+                .count()
+        };
+        assert_eq!((names("nonce-"), names("peer-nonce-")), (3, 2));
+    }
+
+    #[test]
+    fn a_round_begins_only_for_the_payout_that_the_operator_allows() {
+        let mut swap = Swap::new("allowed", refund_root(&refund_key(), DELAY).unwrap());
+        let allowed = fs::read_to_string(swap.directories[0].join("payout-policy")).unwrap();
+        for directory in &swap.directories {
+            write_policy(directory, &allowed.replace("1000000", "1000001"));
+        }
+        for begun in swap.begin(&refund_key()) {
+            assert_eq!(begun, Err("amount_not_allowed"));
+        }
+        for directory in &swap.directories {
+            write_policy(directory, &allowed);
+        }
+        for begun in swap.begin(&refund_key()) {
+            assert!(begun.is_ok());
+        }
+    }
+
+    /// The counterparty's program aborts before it takes its ZNN back. From then on nothing may complete the payout.
+    #[test]
+    fn an_abort_forgets_the_secret_and_the_signatures() {
+        let mut swap = Swap::new("abort", refund_root(&refund_key(), DELAY).unwrap());
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        swap.depositor.sign(&local, &peer).unwrap();
+        let theirs = swap.counterparty.sign(&peer, &local).unwrap();
+        let theirs = theirs["partial_adaptor_sig"].as_str().unwrap();
+        let combined = swap.depositor.combine(&local, theirs).unwrap();
+        let ours = combined["partial_adaptor_sig"].as_str().unwrap();
+        swap.counterparty.combine(&peer, ours).unwrap();
+        let depositor = hex::encode(swap.depositor.point.serialize());
+        assert_eq!(
+            swap.counterparty.new_secret(&depositor),
+            Err("session_already_initialized")
+        );
+
+        assert_eq!(swap.counterparty.abort(), json!({"aborted": true}));
+        assert_eq!(
+            swap.counterparty.adapt(&peer),
+            Err("unavailable_presignature")
+        );
+        let spend = swap.spend();
+        assert_eq!(
+            swap.counterparty
+                .begin(&depositor, &refund_key(), &swap.base_point, spend),
+            Err("unavailable_secret")
+        );
+        let secret = swap.counterparty.new_secret(&depositor).unwrap();
+        assert_ne!(secret["point"], json!(swap.point));
+        // Also before a round.
+        assert_eq!(
+            swap.counterparty.new_secret(&depositor),
+            Err("session_already_initialized")
+        );
+    }
+
+    #[test]
+    fn a_private_state_that_others_can_reach_is_refused() {
+        let directory = private_dir("state");
+        let open =
+            || Party::open(Role::Depositor, directory.clone()).map(|party| party.public_key());
+        let allow = |path: &Path, mode: u32| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let key = open();
+        assert!(key.is_ok());
+        assert_eq!(open(), key);
+        let (file, elsewhere) = (directory.join("signing-key"), directory.join("elsewhere"));
+        for mode in [0o640, 0o604, 0o601] {
+            allow(&file, mode);
+            assert_eq!(open(), Err("unsafe_signing_key"), "{mode:o}");
+        }
+        allow(&file, 0o600);
+        fs::rename(&file, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert_eq!(open(), Err("unsafe_signing_key"));
+        fs::remove_file(&file).unwrap();
+        for length in [31, 33] {
+            fs::write(&file, vec![1; length]).unwrap();
+            allow(&file, 0o600);
+            assert_eq!(open(), Err("unsafe_signing_key"), "{length} bytes");
+        }
+        fs::rename(&elsewhere, &file).unwrap();
+        for mode in [0o750, 0o705] {
+            allow(&directory, mode);
+            assert_eq!(open(), Err("unsafe_private_state"), "{mode:o}");
+        }
+        allow(&directory, 0o700);
+        assert_eq!(open(), key);
+        assert_eq!(
+            Party::open(Role::Depositor, file).err(),
+            Some("unsafe_private_state")
+        );
+        fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
@@ -903,6 +1070,75 @@ mod tests {
         }
         let odd = hex::encode(odd[0].serialize());
         assert_eq!(of(&swap.depositor, &odd), Err("odd_adaptor_point"));
+    }
+
+    #[test]
+    fn a_payout_of_any_other_form_is_refused() {
+        let swap = Swap::new("form", refund_root(&refund_key(), DELAY).unwrap());
+        let refused = |change: fn(&mut Transaction), vault_sats: u64| {
+            let mut tx = crate::tx_from_hex(&swap.unsigned_tx).unwrap();
+            change(&mut tx);
+            let spend = Spend {
+                unsigned_tx: hex::encode(serialize(&tx)),
+                vault_sats,
+                ..swap.spend()
+            };
+            spend.check().err()
+        };
+        let accepted: [(fn(&mut Transaction), u64); 3] = [
+            (|_| (), 1_000_000),
+            (|tx| tx.output[0].value = Amount::from_sat(1), 1),
+            (
+                |tx| tx.output[0].value = Amount::from_sat(MAX_VAULT_SATS),
+                MAX_VAULT_SATS,
+            ),
+        ];
+        for (change, sats) in accepted {
+            assert_eq!(refused(change, sats), None, "{sats}");
+        }
+        let others: [(fn(&mut Transaction), u64); 13] = [
+            (|tx| tx.version = Version(2), 1_000_000),
+            (|tx| tx.lock_time = LockTime::from_consensus(1), 1_000_000),
+            (|tx| tx.input.push(tx.input[0].clone()), 1_000_000),
+            (|tx| tx.output.push(tx.output[0].clone()), 1_000_000),
+            (|tx| tx.output.clear(), 1_000_000),
+            (
+                |tx| tx.input[0].script_sig = ScriptBuf::from_bytes(vec![0x51]),
+                1_000_000,
+            ),
+            (|tx| tx.input[0].witness.push([1; 64]), 1_000_000),
+            (|tx| tx.input[0].sequence = Sequence(0xfffffffe), 1_000_000),
+            (
+                |tx| {
+                    tx.output[0].script_pubkey =
+                        ScriptBuf::from_bytes([&[0x00, 0x20][..], &[0x11; 32]].concat())
+                },
+                1_000_000,
+            ),
+            (
+                |tx| tx.output[0].value = Amount::from_sat(999_999),
+                1_000_000,
+            ),
+            (|_| (), 999_999),
+            (|tx| tx.output[0].value = Amount::ZERO, 0),
+            (
+                |tx| tx.output[0].value = Amount::from_sat(MAX_VAULT_SATS + 1),
+                MAX_VAULT_SATS + 1,
+            ),
+        ];
+        for (index, (change, sats)) in others.into_iter().enumerate() {
+            assert_eq!(
+                refused(change, sats),
+                Some("unexpected_release_profile"),
+                "{index}"
+            );
+        }
+        let vault_script = swap.spend().vault_script.replacen("5120", "0020", 1);
+        let spend = Spend {
+            vault_script,
+            ..swap.spend()
+        };
+        assert_eq!(spend.check().err(), Some("invalid_vault_script"));
     }
 
     #[test]
