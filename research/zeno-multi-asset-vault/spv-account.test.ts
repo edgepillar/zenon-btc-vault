@@ -283,6 +283,27 @@ test("does the proof of work only if the account lacks QSR at the lowest price",
   assert.deepEqual([network.proofs, network.taken.length], [1, 1])
 })
 
+test("does the proof of work again if the price has risen meanwhile", async () => {
+  const seen = async (refusals: string[], plasma = 0) => {
+    const network = new Network(plasma)
+    const { publish } = network
+    network.publish = async (block) => {
+      const refusal = refusals.shift()
+      if (refusal !== undefined) throw new Error(refusal)
+      await publish(block)
+    }
+    const said = await publisher(network).publish(call("poor")).then(() => "landed", String)
+    return [said, network.proofs, network.taken.length, refusals.length]
+  }
+  const cheap = "block price is too small"
+  assert.deepEqual(await seen([cheap, cheap]), ["landed", 3, 1, 0])
+  assert.deepEqual(await seen(Array<string>(6).fill(cheap)),
+    ["Error: The price of plasma has risen during each of 5 proofs of work. Fuse QSR for the account", 5, 0, 1])
+  // No other refusal goes away with more work, and with QSR there is none to do.
+  assert.deepEqual(await seen(["insufficient balance for transfer", cheap]), ["Error: insufficient balance for transfer", 1, 0, 1])
+  assert.deepEqual(await seen([cheap], 1_000_000), [`Error: ${cheap}`, 0, 0, 0])
+})
+
 test("lets a block that an earlier run left behind land first", async () => {
   // The run before signed it at the lowest price, which has doubled since.
   const network = new Network(1_000_000, () => 2_000)
@@ -406,18 +427,23 @@ test("signs nothing again that an earlier run has left and the node has let go o
 // A node and a network that go wrong at random, always in the same way for a seed. Every answer can be lost, also that to a
 // block which the node has taken. The price moves, a Momentum may take an older version of a block, and another program of the
 // account makes one or outbids this one's. A longer chain replaces the last Momentums, and then no node keeps or takes a block
-// that names one of those. The program is killed and started again. `WORLDS=<n>` plays more of them.
+// that names one of those. The program is killed and started again. Some accounts have no QSR and do proof of work, which takes
+// a while. `WORLDS=<n>` plays more of them.
 class Killed extends Error {}
 
 async function world(seed: number) {
   const { chance, below } = draws(seed)
   // In whole units, as the node counts it.
-  const plasma = chance(0.2) ? 110_000 : BASE * (chance(0.3) ? 3 : 10)
+  const poor = chance(0.15)
+  const plasma = poor ? BASE - 1 : chance(0.2) ? 110_000 : BASE * (chance(0.3) ? 3 : 10)
   const [lost, busy, kills, strange] = [chance(0.5) ? 0.2 : 0, chance(0.5) ? 0.6 : 0.1, chance(0.5) ? 0.03 : 0, chance(0.3) ? 0.02 : 0]
   const forks = chance(0.4) ? 0.05 : 0
   let price = 1_000
   const network = new Network(plasma, () => price)
   const older = new Map<number, AccountBlockTemplate>()
+  // What a block with proof of work pays: the price when the work began.
+  const worked = new Map<string, number>()
+  const pays = ({ hash, fusedPlasma }: AccountBlockTemplate) => worked.get(hash.toString()) ?? fusedPlasma
   const momentums = new Map<number, string>()
   let [made, voids] = [0, 0]
   const momentum = (height: number) => momentums.set(height, (made += 1).toString(16).padStart(64, "0"))
@@ -445,7 +471,7 @@ async function world(seed: number) {
     const before = older.get(height)
     const fits = before?.previousHash.toString() === last.previousHash.toString()
     const block = before !== undefined && fits && chance(0.3) ? before : last
-    if (block.difficulty === 0 && block.fusedPlasma < BASE * price / 1_000) return
+    if (pays(block) < BASE * price / 1_000) return
     if (block !== last) network.pool.delete(height + 1)
     network.pool.delete(height)
     network.taken.push(block)
@@ -478,7 +504,15 @@ async function world(seed: number) {
   }
   const node: AccountNode = {
     quote: flaky(network.quote), most: flaky(network.most), momentum: flaky(network.momentum),
-    pending: flaky(network.pending), confirmed: flaky(network.confirmed), made: flaky(network.made), prove: flaky(network.prove),
+    pending: flaky(network.pending), confirmed: flaky(network.confirmed), made: flaky(network.made),
+    prove: flaky(async (tx) => {
+      const paid = BASE * price / 1_000
+      const block = new AccountBlockTemplate({ ...await network.prove(tx), momentumAcknowledged: newest() })
+      block.hash = computeAccountBlockHash({ ...block, nonce: "00".repeat(8) })
+      worked.set(block.hash.toString(), paid)
+      for (let left = below(4); left > 0; left -= 1) pass()
+      return block
+    }),
     next: flaky(async () => ({ ...await network.next(), momentumAcknowledged: newest() })),
     // A block can also stand on one of another program that no Momentum has yet.
     publish: flaky(async (block) => {
@@ -489,6 +523,7 @@ async function world(seed: number) {
       if (block.difficulty === 0 && fusedPlasma > left || !stands(block) || network.taken.length >= height ||
         before !== undefined && fusedPlasma <= before.fusedPlasma ||
         previousHash.toString() !== (at(height - 1)?.hash ?? EMPTY_HASH).toString()) throw new Error("The node refuses the block")
+      if (block.difficulty > 0 && pays(block) < BASE * price / 1_000) throw new Error("block price is too small")
       network.pool.set(height, block)
       if (before !== undefined) older.set(height, before)
     }),
@@ -522,7 +557,9 @@ async function world(seed: number) {
     const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
       "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
     const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
-    assert.ok(usual || strange > 0 && beside.test(why), `world ${seed}: ${why}`)
+    // A block with proof of work is not made anew when the node has let go of it.
+    const unpaid = /^Error: (The node refuses the block|The node no longer has the account's block \d+\. .*|The price of plasma has .*)$/
+    assert.ok(usual || strange > 0 && beside.test(why) || poor && unpaid.test(why), `world ${seed}: ${why}`)
   }
   const wanted = Array.from({ length: 8 }, (_, at) => `call ${at}`)
   for (const payload of wanted) {
@@ -546,16 +583,17 @@ async function world(seed: number) {
   }
   while (network.pool.size > 0) pass()
   assert.deepEqual(payloads(), wanted, `world ${seed}`)
-  return { ...seen, voids }
+  return { ...seen, voids, proofs: network.proofs }
 }
 
 test("in random networks each call lands once, in its order", async () => {
-  const seen = { killed: 0, failed: 0, voids: 0 }
+  const seen = { killed: 0, failed: 0, voids: 0, proofs: 0 }
   for (const seed of seeds(200)) {
-    const { killed, failed, voids } = await world(seed)
+    const { killed, failed, voids, proofs } = await world(seed)
     seen.killed += killed
     seen.failed += failed
     seen.voids += voids
+    seen.proofs += proofs
   }
-  assert.ok(seen.killed > 20 && seen.failed > 5 && seen.voids > 20, JSON.stringify(seen))
+  assert.ok(seen.killed > 20 && seen.failed > 5 && seen.voids > 20 && seen.proofs > 200, JSON.stringify(seen))
 })

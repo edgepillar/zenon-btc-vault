@@ -26,6 +26,10 @@
 // Another program that signs for the same account can take the place of a block.
 // The node then says no more than that a hash is wrong, so the publisher looks
 // whose block the account has at that height.
+//
+// An account without enough QSR does proof of work, for minutes, and that gives
+// a block at the lowest price of its beginning. If others raise the price
+// meanwhile, the node refuses the block, and the work starts again.
 import {
   AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
   type KeyPair, type Zenon,
@@ -44,6 +48,9 @@ export interface Quote {
 const MARGIN = 1.25
 // The Momentums that a block may miss before it pays more.
 const MISSED = 2n
+
+// How often the price may rise during the proof of work for one block.
+const PROOFS = 5
 
 // The plasma that a block pays.
 export const offer = (asked: number, available: number): number => Math.min(available, Math.ceil(asked * MARGIN))
@@ -79,6 +86,7 @@ export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Pr
 const among = (hash: Hash, blocks: AccountBlockTemplate[]) => blocks.some((block) => block.hash.toString() === hash.toString())
 const taken = (height: number) => new Error(`Another program of the same account has made its block ${height}`)
 const moved = () => new Error("The account has another last block than the program has seen")
+const tooCheap = (error: unknown) => /price is too small/.test(String(error))
 const dropped = (height: number) => new Error(`The node no longer has the account's block ${height}. A longer chain may have ` +
   "replaced the Momentum that it names")
 
@@ -112,13 +120,21 @@ export class AccountPublisher {
     const fits = ({ previousHash }: { previousHash: Hash }) => {
       if (after !== undefined && previousHash.toString() !== after.toString()) throw moved()
     }
-    const place = await this.node.next()
-    // Before minutes of proof of work, and after them.
-    fits(place)
-    const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, place, pays)
-    fits(block)
-    await this.hand(block)
-    return await this.land(block, pays > 0)
+    for (let proofs = 1; ; proofs += 1) {
+      const place = await this.node.next()
+      // Before minutes of proof of work, and after them.
+      fits(place)
+      const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, place, pays)
+      fits(block)
+      try {
+        await this.hand(block)
+      } catch (error) {
+        if (pays > 0 || !tooCheap(error)) throw error
+        if (proofs < PROOFS) continue
+        throw new Error(`The price of plasma has risen during each of ${PROOFS} proofs of work. Fuse QSR for the account`, { cause: error })
+      }
+      return await this.land(block, pays > 0)
+    }
   }
 
   // Waits for a block that an earlier run left behind, which goes first. Only
