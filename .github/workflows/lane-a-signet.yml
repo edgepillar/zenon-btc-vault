@@ -37,7 +37,7 @@ jobs:
       # The runner's second disk has room for the blocks that the node keeps
       # until it prunes them.
       SIGNET_DATA: /mnt/signet-node
-      ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e # v1.0.0-rc1
+      ZENON_SOURCE: b8b3abdb9f724dbffa00768713166159c633076a # v1.0.0-rc2
       GOTOOLCHAIN: local
       GOWORK: 'off'
     steps:
