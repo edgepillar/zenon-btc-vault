@@ -31,7 +31,7 @@ jobs:
           cd "$RUNNER_TEMP/programs/devnet"
           # Four at once, each with seeds of its own.
           play() {
-            first=$((40000001 + (PART * 4 + $1) * 50000))
+            first=$((50000001 + (PART * 4 + $1) * 50000))
             if FIRST=$first WORLDS=50000 npm exec --offline -- tsx --test --test-name-pattern="in random networks" \
               flows/spv-account.test.ts > "$1.log" 2>&1; then echo "PASS 50000 worlds from $first"; return; fi
             echo "FAILED"; grep -m 3 -A 14 "world [0-9]" "$1.log"; return 1
