@@ -603,9 +603,11 @@ jobs:
             (cd "$work/sdk" && ZENO_EXEC="$work/zeno-exec-today" timeout 10m target/debug/cargo-zeno build)
           fi
           first=$((FIRST_WORLD + PART * number))
-          seq "$first" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 20m \
-            python3 -B -m tests.light_vault_world \
-            "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first SEED ${sizes[@]+"${sizes[@]}"}
+          each=$((number / 20))
+          seq "$first" "$each" "$((first + number - 1))" | xargs -P 4 -I SEED timeout --kill-after=10s 60m \
+            python3 -B world_paths.py play "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" SEED "$each" \
+            "$work/SEED.json" ${sizes[@]+"${sizes[@]}"}
+          python3 -B world_paths.py sum 20 "$work"/*.json
 
   mainnet-blocks:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.mainnet_blocks
