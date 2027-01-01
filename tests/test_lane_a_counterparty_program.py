@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
-from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, Vault, WalletUnavailable
+from lane_a.swap import FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, Vault, WalletUnavailable
 from regtest import RegtestError
 from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import (
@@ -283,6 +283,12 @@ class SwapTests(CounterpartyTestCase):
                     with self.assertRaisesRegex(RegtestError, "The payout could not confirm before the refund"):
                         self.swap()
                     self.assertEqual((self.zenon.lock.call_count, self.opened.get("expiry")), (0, None))
+
+    def test_until_a_block_holds_the_funding_it_says_so(self):
+        self.bitcoin.reorganize(1, ())
+        self.steps = [None, None, lambda: self.bitcoin.mine(OUTPOINT["txid"]), self.zenon.expire,
+                      lambda: self.zenon.advance(30)]
+        self.assertEqual((self.swap()["status"], self.reasons("WAITING")[0]), ("reclaimed", NO_BLOCK))
 
     def test_a_funding_that_leaves_the_chain_does_not_hold_the_znn_for_ever(self):
         self.steps = [lambda: self.bitcoin.reorganize(1, ()), self.zenon.expire, lambda: self.zenon.advance(30)]

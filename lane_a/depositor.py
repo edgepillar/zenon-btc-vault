@@ -26,10 +26,10 @@ import time
 from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
-    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
-    WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
-    failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
-    require_in_step, require_key, set_fee_delta, taproot_script, transaction_id, version_to_send,
+    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms,
+    Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect,
+    current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
+    replace_private, require_in_step, require_key, set_fee_delta, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -161,11 +161,12 @@ class Depositor:
         self.watch = ChainWatch(self.rpc, self.record["funded_at"])
 
     def funding_block(self):
-        """The block that holds the funding, or None. Until then each look gives the funding to the node again: one
-        that crashed has it back from its wallet, but does not tell its peers."""
+        """The block that holds the funding. Until then each look gives the funding to the node again: one that crashed
+        has it back from its wallet, but does not tell its peers."""
         block = confirmed_output(self.rpc, self.outpoint)
         if block is None:
             self.rpc.call("sendrawtransaction", self.record["funding_tx"])
+            raise NotYet(NO_BLOCK)
         return block
 
     def require_funding(self):

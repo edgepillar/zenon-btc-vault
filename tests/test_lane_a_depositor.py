@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.depositor import Depositor
-from lane_a.swap import LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, Vault, WalletClosed, ZenonRefusal
+from lane_a.swap import LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, Vault, WalletClosed, ZenonRefusal
 from regtest import RegtestError
 from regtest_taproot import current_funding_tip
 from tests.lane_a_fakes import (
@@ -745,14 +745,16 @@ class FundingTests(DepositorTestCase):
         self.steps = [self.zenon.come_back, lambda: self.assertEqual(self.asked, []),
                       lambda: self.zenon.advance(100), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
-        self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
+        self.assertEqual(self.reasons("WAITING"),
+                         ["The Zenon node is down", "The Zenon node is behind its chain", NO_BLOCK])
 
     def test_while_it_would_not_sign_it_does_not_fund_a_vault(self):
         self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.001"}
         self.steps = [None, self.bitcoin.feerates.clear, self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.answers["hello"] = lambda: self.assertEqual(self.bitcoin.feerates, {}) or HELLO
         self.assertEqual(self.start(self.record()).run()["status"], "claimed")
-        self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
+        self.assertEqual(self.reasons("WAITING"),
+                         ["A place in the next blocks costs too much for this vault", NO_BLOCK])
 
     def test_an_operator_can_ask_for_more_plasma_than_a_claim_costs_now(self):
         """The account has the plasma of three claims."""
@@ -765,7 +767,7 @@ class FundingTests(DepositorTestCase):
                 self.steps = [*[fuse] * waits, self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
                 self.assertEqual(self.start(self.record(), plasma_margin=margin).run()["status"], "claimed")
                 self.assertEqual(self.reasons("WAITING"),
-                                 ["The Zenon account has too little plasma for the claim"] * waits)
+                                 [*["The Zenon account has too little plasma for the claim"] * waits, NO_BLOCK])
 
     def test_an_invalid_introduction_costs_nothing(self):
         for name, value, reason in (
