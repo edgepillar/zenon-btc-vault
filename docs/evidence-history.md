@@ -1073,6 +1073,21 @@ two operators' programs at `400e806d`, 40,000 of each kind, which passed too.
 [2027-01-01 new year rehearsal manifest](manifests/evidence-archive-manifest-2027-01-01-new-year-rehearsal.json) ·
 [2027-01-01 new year rehearsal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-new-year-rehearsal)
 
+A one-hundred-and-eighth added seven logs. Six are of random swaps on real
+Bitcoin Core nodes with the parties' real signers, 57,607 in all, and 57,499 of
+them ended as the rules say. The other 108 stopped over faults of the test
+itself, such as a block made again just like one that the node had refused, a
+slow disk, or a wallet that nobody had restored yet when the swap was over. Two
+swaps among them showed that no test had followed the guide's advice for a
+longer chain that drops the block of a finished swap; the fifth and the sixth
+run do so. In the sixth a node also loses its disk in every sixth swap. Five of
+these six runs count as failed, and the third one also over a swap of the other
+world, in which blocks came so quickly that the counterparty locked nothing. The
+last log is of 4.9 million random worlds of the vault's programs on main of 1
+January, which all passed.
+[2027-01-01 real bitcoin nodes manifest](manifests/evidence-archive-manifest-2027-01-01-real-bitcoin-nodes.json) ·
+[2027-01-01 real bitcoin nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-real-bitcoin-nodes)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
