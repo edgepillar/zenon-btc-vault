@@ -1,0 +1,40 @@
+name: Random swaps on real Bitcoin nodes
+
+on:
+  push:
+    branches: [claude/core-worlds]
+
+permissions:
+  contents: read
+
+jobs:
+  swaps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - working-directory: research/lane-a-adaptor
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo +1.96.0 build --locked
+      - run: |
+          work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
+      - env:
+          PART: ${{ matrix.part }}
+        run: |
+          failed=0 pids=
+          for each in 0 1 2 3; do
+            timeout --kill-after=10s 60m python3 -B -m tests.regtest_lane_a_swaps "$RUNNER_TEMP/target/debug/lane-a-adaptor" \
+              "$LANE_A_BITCOIND" --swaps "$((1000 * (4 * PART + each) + 1)):100" > "swaps-$each.log" 2>&1 & pids="$pids $!"
+          done
+          for each in $pids; do wait "$each" || failed=1; done
+          for each in 0 1 2 3; do echo "PROCESS $each"; grep -v "^swap " "swaps-$each.log"; grep -c "^swap " "swaps-$each.log"; tail -n 2 "swaps-$each.log"; done
+          exit "$failed"
