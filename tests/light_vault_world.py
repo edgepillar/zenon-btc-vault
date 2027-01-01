@@ -59,6 +59,8 @@ class Sizes:
     # The most gas that the relayer uses in a day, and what it gives a call. With regtest's sizes some operators give so
     # little that a full piece does not always fit. A tick does, and a block right after one.
     gas: int
+    # What a day may cost: as the page says, or so little that it is spent again and again.
+    budgets: tuple
     limits: tuple = (INPUT_GAS,)
     # How many times longer and rarer than on regtest pauses and outages are, and how much rarer programs start again.
     scale: int = 1
@@ -66,7 +68,8 @@ class Sizes:
 
 # The fixture's, in contract-light-client/src/regtest.rs.
 REGTEST = Sizes(Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96), light_owner.REFUND,
-                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6, (INPUT_GAS, INPUT_GAS, 1_400_000))
+                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6, (10**12, 10**12, 200 * 10**6, 500 * 10**6),
+                (INPUT_GAS, INPUT_GAS, 1_400_000))
 # Every how many blocks above its root the client keeps a hash once the root has passed.
 KEPT = 8
 # A block comes every ten minutes.
@@ -101,12 +104,12 @@ def documented():
     """Mainnet's sizes, and the margin that the page gives. A branch has to lead for a day there, so the miner is
     stronger."""
     shown = [json.loads(text) for text in re.findall(r"```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)]
-    margin = next(config["margin"] for config in shown if "margin" in config)
+    margin, budget = next((config["margin"], config["budget"]["gasPerDay"]) for config in shown if "margin" in config)
     rules = mainnet_rules()
     # The world has one size for both.
     assert rules["funding"] == rules["refund"], rules
     return Sizes(followed(rules, margin), light_owner.Settled(**rules["refund"]),
-                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, scale=10)
+                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, (budget, budget, 15 * 10**6, 40 * 10**6), scale=10)
 
 
 class LightVault(Vault):
@@ -420,7 +423,7 @@ class Relayer(Program):
     @property
     def options(self):
         return {"intervalMs": 1_000 * MOMENTUM * self.interval,
-                "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
+                "budget": {"limit": self.world.budget, "windowMs": 86_400_000, "spent": []}}
 
     def start(self):
         # What this process has sent, and what it has not heard of yet. While the executor is down: the blocks on which
@@ -596,6 +599,10 @@ class World(Domain):
         # In a third of the worlds somebody has used up the storage quota before the first deposit, but for the room for
         # blocks to come. The operator buys a little more now and then.
         self.scarce = seed % 3 == 0
+        # The gas that each relayer may use in a day. An answer to the miner's branch never waits for more.
+        self.budget = Random(f"budget {seed}").choice(sizes.budgets)
+        self.first, self.thrifty = self.budget, self.budget < max(sizes.budgets)
+        self.tight = self.thrifty
         storage = rules.most_room + BESIDE if self.scarce else 1 << 20
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
@@ -830,7 +837,8 @@ class World(Domain):
         # Either way it takes the relayer one piece after another.
         for name, off in (("on a lighter chain", not self.public.holds(client.tip.hash, client.tip.height) and
                            self.seen > client.tip.height),
-                          ("behind", self.seen > client.tip.height + self.sizes.rules.steps)):
+                          # The blocks that no clock waits for stay behind while a small budget is spent.
+                          ("behind", not self.tight and self.seen > client.tip.height + self.sizes.rules.steps)):
             if not off:
                 self.off.pop(name, None)
                 continue
@@ -898,6 +906,13 @@ class World(Domain):
             return
         # The miner gives up, and the public chain confirms the owner's refund.
         self.pause, self.mining = 0, False
+        if self.tight:
+            # The operator has heard of the spent budget.
+            self.tight, self.budget = False, max(self.sizes.budgets)
+            for relayer in filter(None, (self.relayer, self.helper)):
+                if relayer.process is not None:
+                    relayer.stop()
+                    relayer.start()
         refund, coinbase = self.fixture.refunds[0], b""
         length = self.random.choice([None, 5_000, 70_000, 200_000])
         if length is not None:
@@ -963,21 +978,24 @@ def main():
         # Nothing else than a pause or a private branch asks for its operator. A call can still fail when a pause has
         # just begun.
         alerts = world.relayer.alerts
-        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused"}, alerts
+        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused",
+                                 *(["budget"] if world.thrifty else [])}, alerts
         assert alerts["unsettled"] <= world.outages + world.relayer.starts, alerts
         assert alerts["refused"] <= world.relayer.blind + world.relayer.unheard, alerts
         assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
-        # To somebody outside all is well most of the time, unless the miner's branch won. A deep one can lead for long.
+        # To somebody outside all is well most of the time, unless the miner's branch won or the relayer has spent its
+        # budget. A deep one can lead for long.
         watched = world.watched
-        if not (world.forged or sizes.scale > 1 and world.share >= 0.9):
+        if not (world.forged or world.thrifty or sizes.scale > 1 and world.share >= 0.9):
             assert 2 * watched["well"] >= watched.total() - 20, watched
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < sizes.gas * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
+        spent = f"{world.first // 10**6} M gas a day spent {alerts['budget']} times, " if world.thrifty else ""
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
-              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
+              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, {spent}"
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas, default=0) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "
