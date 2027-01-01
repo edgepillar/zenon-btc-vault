@@ -576,7 +576,9 @@ async function world(seed: number) {
     const why = error instanceof Killed ? "Killed" : String(error)
     const beside = new RegExp("^Error: (The node refuses the block|Another program of the same account has made its block \\d+|" +
       "The node no longer has the account's block \\d+\\. .*|The account has another last block than the program has seen)$")
-    const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why)
+    // Where many answers get lost, whatever went wrong last ends a long silence.
+    const usual = ["Killed", "Error: Connection closed before the node replied"].includes(why) ||
+      lost > 0 && why === "Error: account-block momentum-acknowledged points to missing momentum"
     // A block with proof of work is not made anew when the node has let go of it.
     const unpaid = new RegExp("^Error: (The node refuses the block|The node no longer has the account's block \\d+\\. .*|" +
       "The price of plasma has .*|account-block momentum-acknowledged points to missing momentum)$")
