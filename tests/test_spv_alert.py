@@ -3,6 +3,7 @@ import functools
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,12 @@ class ConfigTest(unittest.TestCase):
             ({"url": "https://a.example/x"}, "needs a URL and a source"),
             ({"url": "http://alerts.example/x", "source": "s"}, "must use HTTPS off the loopback"),
             ({"url": "ftp://a.example/x", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://a.example:https/x", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://a.example:65536/x", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://[::1/x", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://a.example/x y", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://a.example/ü", "source": "s"}, "is not an HTTP URL"),
+            ({"url": "https://a.example/x\n", "source": "s"}, "is not an HTTP URL"),
             ({"url": "https://user:pass@a.example/x", "source": "s"}, "cannot hold credentials"),
             ({"url": "https://a.example/x", "source": "s", "tokenCredential": "a", "tokenFile": "/t"}, "both"),
             ({"url": "https://a.example/x", "source": "s", "tokenCredential": "a/b"}, "cannot be empty or hold"),
@@ -117,8 +124,9 @@ class TokenTest(unittest.TestCase):
             spv_alert.read_token({"tokenCredential": "other"}, env)
 
     def test_refuses_an_empty_or_multi_word_token(self):
-        for text in ("", "\n", "two words", "one\ntwo"):
-            path = self.write("token", text, 0o600)
+        for text in (b"", b"\n", b"two words", b"one\ntwo", b"\xfcber", "über".encode()):
+            path = self.write("token", "", 0o600)
+            path.write_bytes(text)
             with self.subTest(text=text), self.assertRaisesRegex(spv_alert.ConfigError, "printable ASCII"):
                 spv_alert.read_token({"tokenFile": str(path)}, {})
 
@@ -191,6 +199,22 @@ class PostTest(unittest.TestCase):
             spv_alert.post(url, b"{}", None, timeout=5, sleep=self.sleeps.append)
         self.assertEqual(self.sleeps, [1, 2])
 
+    def test_retries_when_something_else_than_a_web_server_answers(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def answer():
+                for _ in range(3):
+                    with server.accept()[0] as connection:
+                        connection.recv(4096)
+                        connection.sendall(b"220 ready\r\n")
+            thread = threading.Thread(target=answer, daemon=True)
+            thread.start()
+            self.sleeps = []
+            with self.assertRaisesRegex(spv_alert.DeliveryError, "in 3 attempts; the last failed: 220 ready"):
+                spv_alert.post(f"http://127.0.0.1:{server.getsockname()[1]}/", b"{}", None, timeout=5,
+                               sleep=self.sleeps.append)
+            thread.join(5)
+        self.assertEqual(self.sleeps, [1, 2])
+
 
 class MainTest(unittest.TestCase):
     def setUp(self):
@@ -233,6 +257,11 @@ class MainTest(unittest.TestCase):
             self.assertIn("needs CREDENTIALS_DIRECTORY", stderr)
             self.assertEqual(webhook.requests, [])
         self.assertEqual(self.main([str(self.root / "missing.json")], json.dumps(ALERT))[0], 78)
+        other = self.root / "other.json"
+        other.write_bytes('{"url": "https://a.example/x", "source": "Zürich"}'.encode("latin-1"))
+        code, stderr = self.main([str(other)], json.dumps(ALERT))
+        self.assertEqual(code, 78)
+        self.assertIn("is not UTF-8", stderr)
         with Webhook([502]) as webhook:
             code, stderr = self.main([self.config(webhook.url)], json.dumps(ALERT))
         self.assertEqual(code, 1)
