@@ -1,4 +1,4 @@
-name: Try faults in the signer
+name: Repeat the Bitcoin tests
 
 on:
   push:
@@ -8,19 +8,44 @@ permissions:
   contents: read
 
 jobs:
-  signer:
+  regtest:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup default 1.96.0
-          cargo test --locked --no-run --manifest-path research/lane-a-adaptor/Cargo.toml
-          python3 -B mutate_signer.py ${{ matrix.part }} 8
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/zenon-btc-vault.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          failed=0 rounds=0 started=$SECONDS
+          try() {
+            local name="$1" begun=$SECONDS; shift
+            timeout --kill-after=10s 9m "$@" > "$work/out" 2>&1 || { failed=1; echo "ROUND $rounds FAILED $name"; tail -n 60 "$work/out"; }
+            echo "ROUND $rounds $name took $((SECONDS - begun)) s"
+            rm -rf "$work/data"; mkdir "$work/data"
+          }
+          mkdir "$work/data"
+          while (( SECONDS - started < 2700 )); do
+            rounds=$((rounds + 1))
+            try unit python3 -B -m unittest discover -s tests
+            try regtest python3 -B regtest.py --bitcoind "$work/bitcoind" --datadir "$work/data"
+            try fees python3 -B regtest_fee_paths.py --bitcoind "$work/bitcoind" --datadir "$work/data"
+            try taproot python3 -B regtest_taproot.py --bitcoind "$work/bitcoind" --datadir "$work/data" --vault-sats 1250000
+            for name in staged_taproot spv_deposit signet_light_vault light_release light_wallet pruned_node; do
+              try $name python3 -B -m tests.regtest_$name "$work/data" "$work/bitcoind"
+            done
+            try world python3 -B -m tests.light_wallet_world "$work/data" "$work/bitcoind" --worlds 3
+          done
+          echo "ROUNDS $rounds"
+          exit $failed
