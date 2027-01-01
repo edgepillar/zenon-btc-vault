@@ -1,8 +1,8 @@
-name: Random worlds of the Zenon wallets
+name: Faults that the wallets' worlds notice
 
 on:
   push:
-    branches: [claude/wallet-worlds]
+    branches: [claude/wallet-faults]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,12 +41,4 @@ jobs:
           done
           go vet -mod=readonly ./internal/node
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          cd internal/node
-          failed=0
-          for round in $(seq 0 19); do
-            LANE_A_WORLDS="$((${{ matrix.part }} * 100000 + round * 100)):20" timeout 600 "$RUNNER_TEMP/node.test" \
-              -test.run '^TestVaultLaneAWalletWorlds$' -test.timeout=580s -test.v > "$RUNNER_TEMP/out" 2>&1 ||
-              { failed=1; echo "ROUND $round"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 400; }
-            grep -E 'worlds:|world [0-9]+ took|PASS|FAIL' "$RUNNER_TEMP/out"
-          done
-          exit $failed
+          WORLDS=500:15 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
