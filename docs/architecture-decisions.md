@@ -634,7 +634,7 @@ one gets the
 now and then only once the program runs again. At the end the wallet of the
 party that has the BTC must be able to spend it. CI plays 60 of these swaps with
 each change and 9,000 others on request. Of the first
-[75,607](evidence-history.md) all but 109 ended as the rules say, and those 109
+[74,707](evidence-history.md) all but 109 ended as the rules say, and those 109
 stopped over faults of the test itself. They also showed that a node which gave
 no answer for a moment could end a program, that a depositor which died after
 its first request could not begin again, and that a signer which died while it
