@@ -233,6 +233,29 @@ class SwapTests(CounterpartyTestCase):
                     self.swap()
                 self.assertFalse(self.zenon.open)
 
+    def test_a_vault_is_worth_a_lock_while_its_next_block_can_hold_the_payout_in_time(self):
+        for blocks, status in ((2, "reclaimed"), (3, None)):
+            with self.subTest(confirmations=blocks + 1):
+                self.again()
+                self.bitcoin.mine_empty(blocks)
+                # The depositor does not sign.
+                self.steps = [self.bitcoin.mine, self.zenon.expire, lambda: self.zenon.advance(30)]
+                if status is None:
+                    self.assertRaises(RegtestError, self.swap)
+                else:
+                    self.assertEqual(self.swap()["status"], status)
+                self.assertEqual(self.reasons("LOCKED"), [] if status is None else [None])
+
+    def test_it_makes_its_wallet_only_before_that_has_a_key(self):
+        """An empty one would take the name that a copy of the lost one needs."""
+        for known in ({}, {"depositor": DEPOSITOR}):
+            with self.subTest(known=known):
+                self.again()
+                opened = Mock()
+                self.replace(open_wallet=opened)
+                self.program(**known)
+                opened.assert_called_once_with(self.bitcoin, "counterparty", make=not known)
+
     def test_without_the_depositors_signature_the_znn_comes_back(self):
         self.steps = [lambda: self.bitcoin.mine_empty(2), self.bitcoin.mine, self.zenon.expire,
                       lambda: self.zenon.advance(30)]
