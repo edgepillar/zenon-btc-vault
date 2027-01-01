@@ -1,4 +1,4 @@
-name: Repeat the wallet's tests as the trial does
+name: Try faults in the signer
 
 on:
   push:
@@ -8,36 +8,19 @@ permissions:
   contents: read
 
 jobs:
-  wallet:
+  signer:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      ZENON_SOURCE: 4afd4209ddbaa46c6305c7c531cc5d06de05cd3e
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: zenon-network/go-zenon
-          ref: ${{ env.ZENON_SOURCE }}
-          path: zenon-source
-          persist-credentials: false
-      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
-        with:
-          go-version: '1.26.12'
-          cache: false
-      - working-directory: zenon-source
-        run: bash ../.github/scripts/lane-a-wallet.sh
-      - working-directory: zenon-source
-        shell: bash
-        run: |
-          for name in node operators wallet; do
-            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
-          done
-          go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          BASELINE=50 python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
+      - run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+          cargo test --locked --no-run --manifest-path research/lane-a-adaptor/Cargo.toml
+          python3 -B mutate_signer.py ${{ matrix.part }} 8
