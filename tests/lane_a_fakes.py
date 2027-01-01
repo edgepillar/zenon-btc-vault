@@ -269,9 +269,9 @@ class FakeZenon:
         self.open, self.lock_height, self.ptlc_id = True, self.height, PTLC_ID
         return self.ptlc_id
 
-    def find_lock(self, point):
+    def find_lock(self, point, confirmations):
         self.timestamp()
-        return self.ptlc_id if point == POINT else None
+        return self.ptlc_id if (point, confirmations) == (POINT, TERMS.refund.lock_confirmations) else None
 
     def close(self, allowed, op):
         if self.block is None:

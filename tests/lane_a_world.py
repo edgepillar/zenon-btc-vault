@@ -384,7 +384,7 @@ class Account:
             self.require_node()
         return PTLC_ID
 
-    def find_lock(self, point):
+    def find_lock(self, point, confirmations):
         self.require_node()
         while self.contract.creating:
             Process.current.sleep(10)

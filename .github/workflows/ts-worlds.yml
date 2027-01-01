@@ -29,14 +29,17 @@ jobs:
         run: |
           bash research/zeno-multi-asset-vault/check-relayer.sh "$RUNNER_TEMP/programs" > check.log 2>&1 || { tail -n 30 check.log; exit 1; }
           cd "$RUNNER_TEMP/programs/devnet"
-          # Four at once, each with seeds of its own.
+          # Two kinds at once, each process with seeds of its own.
           play() {
-            first=$((50000001 + (PART * 4 + $1) * 50000))
-            if FIRST=$first WORLDS=50000 npm exec --offline -- tsx --test --test-name-pattern="in random networks" \
-              flows/spv-account.test.ts > "$1.log" 2>&1; then echo "PASS 50000 worlds from $first"; return; fi
-            echo "FAILED"; grep -m 3 -A 14 "world [0-9]" "$1.log"; return 1
+            first=$(($1 + PART * $2))
+            if FIRST=$first WORLDS=$2 npm exec --offline -- tsx --test --test-name-pattern="$4" \
+              "flows/$3" > "$3-$1.log" 2>&1; then echo "PASS $2 worlds of $3 from $first"; return; fi
+            echo "FAILED $3"; grep -m 3 -A 14 "world [0-9]" "$3-$1.log"; return 1
           }
           failed=0 pids=
-          for each in 0 1 2 3; do play "$each" & pids="$pids $!"; done
+          (play 70000001 150000 spv-account.test.ts "in random networks" && play 6000001 80000 vault-withdraw.test.ts "in random domains") & pids="$pids $!"
+          play 7000001 50000 light-account.test.ts "in random networks" & pids="$pids $!"
+          play 8000001 50000 light-account.test.ts "in random networks" & pids="$pids $!"
+          (play 6000001 80000 light-owner.test.ts "in random domains" && play 3000001 1500 light-deploy.test.ts "in random domains") & pids="$pids $!"
           for each in $pids; do wait "$each" || failed=1; done
           exit $failed

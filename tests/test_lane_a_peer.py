@@ -1,4 +1,5 @@
 import argparse
+from contextlib import suppress
 import errno
 import json
 import os
@@ -136,13 +137,10 @@ class PartyTests(unittest.TestCase):
         # A request without its newline never reaches the signer.
         stalled.sendall(b'{"op":"public_key"')
         started = time.monotonic()
-        # The party closes the stalled connection and then serves the next one.
-        self.assertEqual(self.connect()(b'{"op":"public_key"}\n')["result"]["seen"], 1)
-        self.assertGreaterEqual(time.monotonic() - started, 0.4)
-        try:
+        with suppress(ConnectionResetError):
             self.assertEqual(stalled.recv(1), b"")
-        except ConnectionResetError:
-            pass
+        self.assertTrue(0.4 <= time.monotonic() - started < 5)
+        self.assertEqual(self.connect()(b'{"op":"public_key"}\n')["result"]["seen"], 1)
 
     def test_a_peer_cannot_spread_one_request_over_many_timeouts(self):
         self.stop(self.party)
@@ -324,11 +322,25 @@ class MutualTlsTests(PartyTests):
         self.assertEqual(json.loads(self.ask(self.identity("peer")))["result"]["seen"], 1)
         self.assertLess(time.monotonic() - started, 5)
 
-    def test_the_peer_cannot_open_any_number_of_connections(self):
-        for connection in [self.dial() for _ in range(MAX_CONNECTIONS)]:
-            self.addCleanup(connection.close)
+    def test_nobody_can_open_any_number_of_connections(self):
+        for _ in range(MAX_CONNECTIONS):
+            silent = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            self.addCleanup(silent.close)
         with self.assertRaises(OSError):
             self.dial()
+
+    def test_a_newer_connection_of_the_peer_ends_the_one_before(self):
+        # Their network breaks off within a request, and nothing tells the party so.
+        dead = [self.dial() for _ in range(MAX_CONNECTIONS + 4)]
+        for connection in dead:
+            self.addCleanup(connection.close)
+        dead[-1].sendall(b'{"op":')
+        started = time.monotonic()
+        self.assertEqual(json.loads(self.ask(self.identity("peer")))["result"]["seen"], 1)
+        self.assertLess(time.monotonic() - started, 5)
+        for connection in dead:
+            with suppress(ConnectionResetError):
+                self.assertEqual(connection.recv(1), b"")
 
     def test_a_closed_connection_leaves_its_place_to_the_next(self):
         for _ in range(MAX_CONNECTIONS + 1):

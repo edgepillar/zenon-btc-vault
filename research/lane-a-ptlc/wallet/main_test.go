@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -430,8 +432,40 @@ func TestSurelyNone(t *testing.T) {
 		node := &fake{blocks: blocks(each.held, 3-each.held), gone: map[types.Hash]bool{name("seen", each.gone): true}}
 		p := party(t, node)
 		at := place{before: node.blocks, after: types.HashHeight{Hash: name("block", 3), Height: 3}}
-		if err := p.surelyNone(each.blocks, at); (err == nil) != each.none || err != nil && !errors.As(err, new(later)) {
+		err := p.surelyNone(each.blocks, at, 100, 0)
+		if (err == nil) != each.none || err != nil && !errors.As(err, new(later)) {
 			t.Errorf("%s: %v", each.reason, err)
+		}
+	}
+}
+
+// What rules a block out is the Momentum with another one in its place, or the one in the place of the Momentum that
+// the block needs. Both have to be deep enough.
+func TestNoneIsSureOnlyOnceItIsDeep(t *testing.T) {
+	node := &fake{blocks: blocks(3, 0), gone: map[types.Hash]bool{name("seen", 0): true}}
+	p := party(t, node)
+	at := place{before: node.blocks, after: types.HashHeight{Hash: name("block", 3), Height: 3}}
+	for i := range node.blocks {
+		confirm(&node.blocks[i], uint64(20+10*i))
+	}
+	kept := func(height, seen uint64) *nom.AccountBlock {
+		return &nom.AccountBlock{Height: height, MomentumAcknowledged: types.HashHeight{Hash: name("seen", 0), Height: seen}}
+	}
+	for _, each := range []struct {
+		blocks []*nom.AccountBlock
+		since  uint64
+	}{
+		{[]*nom.AccountBlock{kept(1, 5)}, 20}, {[]*nom.AccountBlock{kept(2, 5)}, 30}, {[]*nom.AccountBlock{kept(3, 5)}, 40},
+		{[]*nom.AccountBlock{kept(5, 5)}, 40}, {[]*nom.AccountBlock{kept(5, 50)}, 50}, {[]*nom.AccountBlock{kept(1, 50)}, 50},
+		{[]*nom.AccountBlock{kept(3, 5), kept(1, 5)}, 40}, {nil, 0},
+	} {
+		for depth := range uint64(8) {
+			for height := uint64(15); height < 60; height++ {
+				err := p.surelyNone(each.blocks, at, height, depth)
+				if deep := len(each.blocks) == 0 || height+1 >= each.since+depth; (err == nil) != deep {
+					t.Fatalf("since %d, at %d and for a depth of %d: %v", each.since, height, depth, err)
+				}
+			}
 		}
 	}
 }
@@ -513,24 +547,78 @@ func TestThePriceRisesAgainAndAgain(t *testing.T) {
 }
 
 // After a crash the wallet may have signed a block that the node does not have. Only a refusal of the block itself
-// means that it will never come, since the price can fall again.
-func TestABlockThatIsTooCheapNowCanStillCome(t *testing.T) {
+// means that it will never come, since the price can fall again. Until then it could take for ever, so the wallet signs
+// the same for a higher price.
+func TestABlockThatIsTooCheapNowGetsADearerOneInItsPlace(t *testing.T) {
 	refused := errors.New("no")
 	for _, each := range []struct {
 		refuses []error
-		none    bool
-	}{{[]error{refused, refused}, true}, {[]error{pow.ErrBlockPriceTooSmall}, false}, {nil, false}} {
-		node := &fake{height: 100, blocks: blocks(3, 0), refuses: each.refuses, holds: true}
+		given   int
+	}{
+		{[]error{refused, refused}, 2}, {[]error{pow.ErrBlockPriceTooSmall}, 2},
+		// It gets the old one, a new one, both again, and then another.
+		{slices.Repeat([]error{pow.ErrBlockPriceTooSmall}, 4), 5}, {nil, 1},
+	} {
+		node := &fake{height: 100, blocks: blocks(3, 0), refuses: slices.Clone(each.refuses), holds: true}
 		p := party(t, node)
-		if err := p.keep("receipt", []*nom.AccountBlock{{BlockType: nom.BlockTypeUserReceive, Hash: name("signed", 0),
-			Height: 4, PreviousHash: name("block", 3)}}); err != nil {
+		signed := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("signed", 0), Height: 4,
+			PreviousHash: name("block", 3), FromBlockHash: name("payment", 9)}
+		if err := p.keep("receipt", []*nom.AccountBlock{signed}); err != nil {
 			t.Fatal(err)
 		}
 		held, err := p.carryOut(job{name: "receipt"})
+		if err != nil || len(node.given) != each.given {
+			t.Fatalf("after %v: %v, and the node got %d blocks", each.refuses, err, len(node.given))
+		}
+		last := node.given[each.given-1]
 		switch {
-		case each.none && (held != nil || err != nil), len(each.refuses) == 1 && !errors.As(err, new(later)),
-			each.refuses == nil && (err != nil || held.Hash != name("signed", 0)):
-			t.Errorf("after %v: %v, %v", each.refuses, held, err)
+		case len(each.refuses) > 0 && each.refuses[0] == refused:
+			if held != nil {
+				t.Errorf("the node refuses the block, and the wallet waits for %v", held)
+			}
+		case held == nil || held.Hash != last.Hash || last.Height != 4 || last.PreviousHash != signed.PreviousHash ||
+			last.FromBlockHash != signed.FromBlockHash || (last.Hash == signed.Hash) != (each.refuses == nil):
+			t.Errorf("after %v: %v with the block %+v", each.refuses, held, last)
+		}
+	}
+}
+
+// The chain has lost two blocks of the wallet. A request about the upper one brings the lower one back first, though
+// that belongs to something else. If the lower one has become too cheap, another one comes in its place, however often
+// the price rises meanwhile, and then the upper one can never appear.
+func TestALostBlockComesBackWithTheOneBelowIt(t *testing.T) {
+	cheap := pow.ErrBlockPriceTooSmall
+	for _, each := range []struct {
+		refuses []error
+		given   int
+	}{{nil, 2}, {[]error{cheap}, 2}, {[]error{cheap, cheap}, 3}} {
+		node := &fake{height: 100, blocks: blocks(3, 0), holds: true, refuses: slices.Clone(each.refuses)}
+		p := party(t, node)
+		seen := types.HashHeight{Hash: name("momentum", 90), Height: 90}
+		lower := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("lower", 0), Height: 4,
+			PreviousHash: name("block", 3), MomentumAcknowledged: seen}
+		upper := &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, Hash: name("upper", 0), Height: 5,
+			PreviousHash: lower.Hash, MomentumAcknowledged: seen}
+		if err := p.keep("lock-2", []*nom.AccountBlock{upper}); err != nil {
+			t.Fatal(err)
+		}
+		// Without the lower one the wallet can only wait.
+		if held, err := p.carryOut(job{name: "lock-2"}); held != nil || err != errBelow || len(node.given) > 0 {
+			t.Errorf("without the lower one: %v, %v", held, err)
+		}
+		err := errors.Join(p.keep("receive-1", []*nom.AccountBlock{lower}),
+			os.WriteFile(filepath.Join(p.state, "password"), []byte("no block"), 0o600))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, err := p.carryOut(job{name: "lock-2"})
+		if err != nil || len(node.given) != each.given || node.given[0].Hash != lower.Hash {
+			t.Fatalf("after %v: %v, and the node got %v", each.refuses, err, node.given)
+		}
+		last := node.given[each.given-1]
+		if dear := len(each.refuses) > 0; dear && (held != nil || last.Height != 4 || last.Hash == lower.Hash) ||
+			!dear && (held == nil || held.Hash != upper.Hash || last.Hash != upper.Hash) {
+			t.Errorf("after %v: %v, and the last block is %+v", each.refuses, held, last)
 		}
 	}
 }
@@ -670,6 +758,15 @@ func TestALockAndWhatClosedIt(t *testing.T) {
 	confirm(made, 42)
 	if entry, err := p.entry(id); err != nil || entry["lock_height"] != uint64(42) || entry["amount"] != "7" {
 		t.Errorf("%v, %v", entry, err)
+	}
+	// The chain can go on and come back while the wallet looks. Then the lock is from a Momentum that is no more.
+	p.patience = 50 * time.Millisecond
+	for height, fits := range map[uint64]bool{99: true, 100: true, 101: false} {
+		confirm(made, height)
+		view, err := p.observe(request{PtlcID: id})
+		if errors.As(err, new(later)) == fits || fits && view["lock_height"] != height {
+			t.Errorf("a lock from Momentum %d, and the last one is 100: %v, %v", height, view, err)
+		}
 	}
 	data := func(id types.Hash) []byte { return append([]byte("name"), id[:]...) }
 	// The node shows the contract with its pending blocks, and the wallet what the Momentums hold.
