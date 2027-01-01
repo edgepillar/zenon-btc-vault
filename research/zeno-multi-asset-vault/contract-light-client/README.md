@@ -859,13 +859,13 @@ and go on while either that one or the domain's gateway is down.
 `from` is the height from which the node looks for the owner's transactions. The
 node may be pruned and needs no transaction index, but it has to keep the block
 of the payment or the refund until the vault has taken its proof. If it no
-longer has that block, the program says so, and Core's `getblockfrompeer` can
-fetch it again for about a month. A node finds a transaction at once while
-nobody has spent its first output. After that, as when the wallet has paid with
-what came back, it reads every block from its tip down. A program gives it an
-hour for that, which is enough for the blocks of a year on most machines and of
-months on a small one. A node with `txindex=1` in its `bitcoin.conf`, which none
-that is pruned can have, never has to search.
+longer has that block, the program says so, and Core's `getblockfrompeer`
+fetches it again from a peer that keeps all blocks. A node finds a transaction
+at once while nobody has spent its first output. After that, as when the wallet
+has paid with what came back, it reads every block from its tip down. A program
+gives it an hour for that, which is enough for the blocks of a year on most
+machines and of months on a small one. A node with `txindex=1` in its
+`bitcoin.conf`, which none that is pruned can have, never has to search.
 
 The vault takes the deposit only if its output is the first one of the payment.
 A wallet that raises the fee of the payment makes another transaction, and
