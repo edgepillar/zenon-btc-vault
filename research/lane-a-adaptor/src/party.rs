@@ -546,6 +546,7 @@ mod tests {
     use bitcoin::absolute::LockTime;
     use bitcoin::transaction::Version;
     use bitcoin::{Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+    use std::collections::{HashMap, HashSet};
 
     fn private_dir(name: &str) -> PathBuf {
         let path =
@@ -1199,5 +1200,292 @@ mod tests {
         for begun in swap.begin(&"ff".repeat(32)) {
             assert_eq!(begun, Err("invalid_refund_key"));
         }
+    }
+
+    /// A source of numbers that gives the same ones again for the same seed.
+    struct Draw(u64);
+
+    impl Draw {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut mixed = self.0;
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((mixed ^ (mixed >> 31)) % limit as u64) as usize
+        }
+
+        fn one_of(&mut self, texts: &[String]) -> String {
+            texts[self.below(texts.len())].clone()
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Step {
+        Begun,
+        Signed,
+        Combined,
+    }
+
+    /// A round as the rules see it: the two nonces, and the base point of the secret that it is for.
+    #[derive(Clone, Debug)]
+    struct KnownRound {
+        step: Step,
+        own: String,
+        peer: String,
+        base: String,
+    }
+
+    /// What the rules say of one party.
+    #[derive(Default)]
+    struct Known {
+        round: Option<KnownRound>,
+        /// The base point of its secret.
+        secret: Option<String>,
+        /// The nonces of the other party that it has signed for, which a restart does not change.
+        served: HashSet<String>,
+    }
+
+    impl Known {
+        /// Whether the party has a round with this nonce.
+        fn has(&self, nonce: &str) -> bool {
+            self.round.as_ref().is_some_and(|round| round.own == nonce)
+        }
+
+        fn at(&self, step: Step) -> bool {
+            self.round.as_ref().is_some_and(|round| round.step == step)
+        }
+    }
+
+    /// Two signers get requests in any order, many of them stale, for the other party or with somebody else's values,
+    /// and start again now and then. A few rules tell what each request has to lead to. The most important follow from
+    /// them: no nonce signs twice, the depositor's signature leaves only after its file is there, and after an abort or
+    /// a payout the secret is gone. `LANE_A_ROUNDS` gives the first seed and the number of worlds, such as `1000:500`.
+    #[test]
+    fn in_any_order_each_request_gets_what_the_rules_say() {
+        const STALE: Result<Value> = Err("stale_nonce_session");
+        let worlds = std::env::var("LANE_A_ROUNDS").unwrap_or("1:12".to_string());
+        let (first, count) = worlds.split_once(':').unwrap();
+        let (first, count): (u64, u64) = (first.parse().unwrap(), count.parse().unwrap());
+        let root = refund_root(&refund_key(), DELAY).unwrap();
+        let mut payouts = 0;
+        for seed in first..first + count {
+            let mut draw = Draw(seed);
+            let mut swap = Swap::new("random", root);
+            let keys = [&swap.depositor, &swap.counterparty]
+                .map(|party| hex::encode(party.point.serialize()));
+            let mut points = HashMap::from([(swap.base_point.clone(), swap.point.clone())]);
+            let mut bases = vec![swap.base_point.clone()];
+            let mut known = [Known::default(), Known::default()];
+            known[1].secret = Some(swap.base_point.clone());
+            let mut nonces: Vec<String> = Vec::new();
+            // Each partial signature that has left a signer, with the signer and its round.
+            let mut partials: HashMap<(usize, String, String, String), String> = HashMap::new();
+            let forged = format!("{}01", "00".repeat(31));
+            for turn in 0..160 {
+                let (side, sensible) = (draw.below(2), draw.below(4) > 0);
+                let peer = known[1 - side].round.clone();
+                let spend = swap.spend();
+                let party = [&mut swap.depositor, &mut swap.counterparty]
+                    .into_iter()
+                    .nth(side)
+                    .unwrap();
+                let rules = &mut known[side];
+                let own = match &rules.round {
+                    Some(round) if sensible => round.own.clone(),
+                    _ if nonces.is_empty() => "02".repeat(66),
+                    _ => draw.one_of(&nonces),
+                };
+                // What comes next in a round, or anything.
+                let request = match &rules.round {
+                    None if sensible => 0,
+                    Some(round) if sensible => 1 + round.step as usize,
+                    _ => draw.below(9),
+                };
+                let about = format!("world {seed}, turn {turn}, party {side}, request {request}");
+                match request {
+                    0 => {
+                        let base = if sensible {
+                            bases[bases.len() - 1].clone()
+                        } else {
+                            draw.one_of(&bases)
+                        };
+                        let begun = party.begin(&keys[1 - side], &refund_key(), &base, spend);
+                        let refused = match &rules.secret {
+                            _ if rules.round.is_some() => Some("session_already_active"),
+                            None if side == 1 => Some("unavailable_secret"),
+                            Some(secret) if *secret != base => Some("wrong_adaptor_point"),
+                            _ => None,
+                        };
+                        if let Some(reason) = refused {
+                            assert_eq!(begun, Err(reason), "{about}");
+                            continue;
+                        }
+                        let nonce = begun.expect(&about)["pubnonce"]
+                            .as_str()
+                            .unwrap()
+                            .to_string();
+                        assert!(!nonces.contains(&nonce), "{about}");
+                        nonces.push(nonce.clone());
+                        rules.round = Some(KnownRound {
+                            step: Step::Begun,
+                            own: nonce,
+                            peer: String::new(),
+                            base,
+                        });
+                    }
+                    1 => {
+                        let theirs = match peer {
+                            Some(round) if sensible => round.own,
+                            _ if nonces.is_empty() => continue,
+                            _ => draw.one_of(&nonces),
+                        };
+                        let signed = party.sign(&own, &theirs);
+                        if !rules.has(&own) || !rules.at(Step::Begun) {
+                            assert_eq!(signed, STALE, "{about}");
+                            continue;
+                        }
+                        // Whatever comes of it, the nonce has served.
+                        let mut round = rules.round.take().unwrap();
+                        if theirs == own {
+                            assert_eq!(signed, Err("invalid_nonce_contribution"), "{about}");
+                            continue;
+                        }
+                        if !rules.served.insert(theirs.clone()) {
+                            assert_eq!(signed, Err("nonce_already_used"), "{about}");
+                            continue;
+                        }
+                        let signed = signed.expect(&about);
+                        (round.step, round.peer) = (Step::Signed, theirs);
+                        if side == 0 {
+                            assert_eq!(signed, json!({"partial_withheld": true}), "{about}");
+                        } else {
+                            let of = (side, own, round.peer.clone(), round.base.clone());
+                            let partial = signed["partial_adaptor_sig"].as_str().unwrap();
+                            assert_eq!(partials.insert(of, partial.to_string()), None, "{about}");
+                        }
+                        rules.round = Some(round);
+                    }
+                    2 => {
+                        let wanted = rules.round.as_ref().and_then(|round| {
+                            let (own, peer) = (round.own.clone(), round.peer.clone());
+                            partials
+                                .get(&(1 - side, peer, own, round.base.clone()))
+                                .cloned()
+                        });
+                        let given = match (&wanted, partials.values().nth(draw.below(8))) {
+                            (Some(partial), _) if sensible => partial.clone(),
+                            (_, Some(partial)) => partial.clone(),
+                            _ => forged.clone(),
+                        };
+                        let combined = party.combine(&own, &given);
+                        if !rules.has(&own) {
+                            assert_eq!(combined, STALE, "{about}");
+                        } else if !rules.at(Step::Signed) {
+                            assert_eq!(combined, Err("partial_signature_unavailable"), "{about}");
+                        } else if wanted != Some(given) {
+                            // The round waits for the right one.
+                            assert_eq!(combined, Err("invalid_partial_signature"), "{about}");
+                        } else {
+                            let combined = combined.expect(&about);
+                            let round = rules.round.as_mut().unwrap();
+                            round.step = Step::Combined;
+                            let partial = combined.get("partial_adaptor_sig");
+                            assert_eq!(partial.is_some(), side == 0, "{about}");
+                            if let Some(partial) = partial {
+                                let of = (side, own, round.peer.clone(), round.base.clone());
+                                let partial = partial.as_str().unwrap().to_string();
+                                assert_eq!(partials.insert(of, partial), None, "{about}");
+                            }
+                        }
+                    }
+                    3 if side == 0 && sensible => {
+                        // The depositor's part is done. It waits for the payout, and now and then for a new round.
+                        if draw.below(4) == 0 {
+                            assert_eq!(party.discard(&own), Ok(json!({"discarded": true})));
+                            rules.round = None;
+                        }
+                    }
+                    3 => {
+                        let adapted = party.adapt(&own);
+                        if side == 0 {
+                            assert_eq!(adapted, Err("wrong_party"), "{about}");
+                            continue;
+                        }
+                        if !rules.has(&own) || !rules.at(Step::Combined) {
+                            assert_eq!(adapted, Err("unavailable_presignature"), "{about}");
+                            continue;
+                        }
+                        let round = rules.round.take().unwrap();
+                        assert_eq!(rules.secret.take(), Some(round.base.clone()), "{about}");
+                        // The depositor has what it needs to extract the secret.
+                        let nonce = sha256::Hash::hash(&hex::decode(&round.peer).unwrap());
+                        let file = swap.directories[0].join(format!("presignature-{nonce}"));
+                        let mut record: Value =
+                            serde_json::from_str(&fs::read_to_string(file).expect(&about)).unwrap();
+                        record["op"] = json!("extract");
+                        record["confirmed_tx"] = adapted.expect(&about)["tx"].clone();
+                        let extract = serde_json::from_value(record).unwrap();
+                        let secret = crate::handle(&mut None, extract).expect(&about);
+                        let secret = hex::decode(secret["secret"].as_str().unwrap()).unwrap();
+                        let point = Scalar::from_slice(&secret).unwrap().base_point_mul();
+                        let named = hex::encode(point.serialize_xonly());
+                        assert_eq!(named, points[&round.base], "{about}");
+                        payouts += 1;
+                    }
+                    4 => {
+                        let discarded = party.discard(&own);
+                        if rules.has(&own) {
+                            assert_eq!(discarded, Ok(json!({"discarded": true})), "{about}");
+                            rules.round = None;
+                        } else {
+                            assert_eq!(discarded, STALE, "{about}");
+                        }
+                    }
+                    5 if draw.below(3) == 0 => {
+                        assert_eq!(party.abort(), json!({"aborted": true}), "{about}");
+                        (rules.round, rules.secret) = (None, None);
+                    }
+                    6 if draw.below(3) == 0 => {
+                        let role = [Role::Depositor, Role::Counterparty][side];
+                        *party = Party::open(role, swap.directories[side].clone()).expect(&about);
+                        assert_eq!(party.public_key(), json!({"pubkey": keys[side]}), "{about}");
+                        (rules.round, rules.secret) = (None, None);
+                    }
+                    5..=7 => {
+                        let made = party.new_secret(&keys[0]);
+                        let refused = match side {
+                            0 => Some("wrong_party"),
+                            _ if rules.round.is_some() || rules.secret.is_some() => {
+                                Some("session_already_initialized")
+                            }
+                            _ => None,
+                        };
+                        if let Some(reason) = refused {
+                            assert_eq!(made, Err(reason), "{about}");
+                            continue;
+                        }
+                        let made = made.expect(&about);
+                        let [base, point] = ["base_point", "point"]
+                            .map(|name| made[name].as_str().unwrap().to_string());
+                        assert_eq!(points.insert(base.clone(), point), None, "{about}");
+                        rules.secret = Some(base.clone());
+                        bases.push(base);
+                    }
+                    _ => {
+                        let base = draw.one_of(&bases);
+                        let expected = match side {
+                            0 => Ok(json!({"point": points[&base]})),
+                            _ => Err("wrong_party"),
+                        };
+                        assert_eq!(party.swap_point(&base), expected, "{about}");
+                    }
+                }
+            }
+        }
+        // Most worlds come to a payout, or the test would say little.
+        assert!(
+            payouts as u64 >= count,
+            "{payouts} payouts in {count} worlds"
+        );
     }
 }
