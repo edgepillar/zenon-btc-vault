@@ -18,6 +18,7 @@ import signal
 import socket
 import subprocess
 import time
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
@@ -26,7 +27,7 @@ from lane_a.signer import SignerProcess
 from lane_a.swap import OwnNode, SwapRecord, payout_transaction, transaction_id
 from lane_a.timing import ZenonLockObservation
 from regtest import COIN, RegtestError, require
-from tests.lane_a_fakes import TERMS
+from tests.lane_a_fakes import PAYOUT_TXID, TERMS
 from tests.lane_a_world import START, Account, BitcoinNode, Contract, Party, Process, World
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -54,8 +55,8 @@ class Bitcoind:
         port = free_port()
         self.process = subprocess.Popen(
             [str(self._bitcoind), "-regtest", f"-datadir={self.datadir}", "-server", "-networkactive=0", "-listen=0",
-             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0", "-persistmempool=0",
-             f"-mocktime={int(now)}"],
+             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0",
+             "-persistmempool=0", f"-mocktime={int(now)}"],
             cwd=self.datadir, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.rpc = OwnNode(port, self.datadir / "regtest" / ".cookie")
         deadline = real_monotonic() + 60
@@ -238,7 +239,7 @@ class CoreWorld(World):
         self.holds_back = lambda op: False
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         self.downtimes = [5, 60, 600, 1_800]
-        self.past_prices = []
+        self.past_prices, self.dropped, self.waited_until = [], [], 0
         # The transactions of each block since the template's chain, and what the world has carried.
         self.blocks, self.nodes = [{"time": START, "tx": []}] * TEMPLATE_BLOCKS, {}
         self.stack = ExitStack()
@@ -290,6 +291,8 @@ class CoreWorld(World):
     # The chain.
 
     def find(self, txid):
+        """The height of the block that holds a transaction. The tests name the payout as the other world does."""
+        txid = self.payout_txid if txid == PAYOUT_TXID else txid
         return next((height for height, block in enumerate(self.blocks) if txid in block["tx"]), None)
 
     @property
@@ -313,11 +316,21 @@ class CoreWorld(World):
         for height in range(self.funded_at(), self.height + 1):
             if len(self.blocks[height]["tx"]) < 2:
                 continue
-            for transaction in self.outside.rpc.call("getblock", self.outside.rpc.call("getblockhash", height), 2)["tx"]:
+            for transaction in self.outside.rpc.call("getblock", self.blocks[height]["hash"], 2)["tx"]:
                 if any((spent.get("txid"), spent.get("vout")) == (outpoint["txid"], outpoint["vout"])
                        for spent in transaction["vin"]):
                     return transaction
         return None
+
+    def fee(self):
+        """What the transaction that has the vault pays, with its child, and the most that its places ever cost."""
+        spender = self.spender()
+        height = self.find(spender["txid"])
+        block = self.outside.rpc.call("getblock", self.blocks[height]["hash"], 2)["tx"]
+        paid = [spender, *(
+            each for each in block if any(spent.get("txid") == spender["txid"] for spent in each["vin"]))]
+        cost = self.highest_price * sum(each["vsize"] for each in paid)
+        return round(sum(each["fee"] for each in paid) * COIN), cost
 
     def btc(self):
         spender = self.spender()
@@ -350,6 +363,8 @@ class CoreWorld(World):
         for node in self.nodes.values():
             if node.up and node is not self.outside:
                 node.rpc.call("submitblock", raw)
+        if self.find(PAYOUT_TXID) is None:
+            self.waited_until = max(self.waited_until, self.height)
         if again:
             self.at(self.random.expovariate(1 / 600), self.mine)
 
@@ -358,7 +373,10 @@ class CoreWorld(World):
             return
         depth = min(self.random.choice([1, 1, 2]), self.height - TEMPLATE_BLOCKS)
         self.notes.append((self.now, "a longer chain lacks the last blocks", depth))
-        self.outside.rpc.call("invalidateblock", self.outside.rpc.call("getblockhash", self.height - depth + 1))
+        owner, lost = self.btc(), self.blocks[-depth:]
+        if owner is not None and any(self.spender()["txid"] in block["tx"] for block in lost):
+            self.dropped.append(SimpleNamespace(is_refund=owner == "depositor"))
+        self.outside.rpc.call("invalidateblock", lost[0]["hash"])
         del self.blocks[-depth:]
         for _ in range(depth + 1):
             self.mine(again=False)
