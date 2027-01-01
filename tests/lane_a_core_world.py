@@ -19,7 +19,6 @@ import socket
 import struct
 import subprocess
 import time
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
@@ -263,7 +262,7 @@ class CoreWorld(World):
         self.holds_back = lambda op: False
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         self.downtimes = [5, 60, 600, 1_800]
-        self.past_prices, self.dropped, self.waited_until, self.made = [], [], 0, 0
+        self.past_prices, self.waited_until, self.made = [], 0, 0
         # Each block since the template's chain: its time, its name, its transactions and the whole block.
         self.blocks, self.nodes = [{"time": START, "tx": []}] * TEMPLATE_BLOCKS, {}
         self.stack = ExitStack()
@@ -417,13 +416,15 @@ class CoreWorld(World):
             return
         depth = min(self.random.choice([1, 1, 2]), self.height - TEMPLATE_BLOCKS)
         self.notes.append((self.now, "a longer chain lacks the last blocks", depth))
-        owner, lost = self.btc(), self.blocks[-depth:]
-        if owner is not None and any(self.spender()["txid"] in block["tx"] for block in lost):
-            self.dropped.append(SimpleNamespace(is_refund=owner == "depositor"))
-        self.outside.rpc.call("invalidateblock", lost[0]["hash"])
+        self.outside.rpc.call("invalidateblock", self.blocks[-depth]["hash"])
+        funded = self.funded_at() is not None
         del self.blocks[-depth:]
         for _ in range(depth + 1):
             self.mine(again=False)
+        if funded and self.funded_at() is None:
+            # Once the depositor has the ZNN, nobody raises the fee of the funding. It waits for a cheaper time.
+            self.at(self.random.uniform(600, 14_400), lambda: self.set_price(1.0))
+        self.recall()
 
     def surroundings(self):
         stack = ExitStack()
