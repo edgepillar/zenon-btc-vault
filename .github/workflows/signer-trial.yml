@@ -1,0 +1,27 @@
+name: Try faults in the signer
+
+on:
+  push:
+    branches: [claude/signer-faults]
+
+permissions:
+  contents: read
+
+jobs:
+  signer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+          cargo test --locked --no-run --manifest-path research/lane-a-adaptor/Cargo.toml
+          if (( ${{ matrix.part }} < 6 )); then FILTER=in_any_order python3 -B mutate_signer.py ${{ matrix.part }} 6
+          else python3 -B mutate_signer.py $(( ${{ matrix.part }} - 6 )) 6; fi
