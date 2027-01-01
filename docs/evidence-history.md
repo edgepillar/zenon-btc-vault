@@ -1088,6 +1088,20 @@ January, which all passed.
 [2027-01-01 real bitcoin nodes manifest](manifests/evidence-archive-manifest-2027-01-01-real-bitcoin-nodes.json) ·
 [2027-01-01 real bitcoin nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-real-bitcoin-nodes)
 
+A one-hundred-and-ninth added seven logs. Three are of the Zenon node's
+candidates: all of CI's swaps of Lane A on v1.0.0-rc2, and a swap between two
+machines on each of the two. Two are of 400,000 random swaps in the small world
+and of 18,000 on real Bitcoin nodes, where some 1,500 of each 9,000 lose a
+node's disk. The first of them ended as the rules say, all of it. Two swaps in
+it had a signer that died while it wrote its key, and could not start again. The
+second one is after the fix for that. One swap in it stopped over a fault of the
+test, which had forgotten a program that waited for its wallet. The last two
+logs are of 2,500 random worlds of the vault with regtest's sizes and of 300
+with mainnet's. They all passed, and count how many worlds run each line of the
+vault's programs.
+[2027-01-01 second candidate manifest](manifests/evidence-archive-manifest-2027-01-01-second-candidate.json) ·
+[2027-01-01 second candidate checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-second-candidate)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
