@@ -32,16 +32,19 @@ test("takes ZNN and QSR, and leaves dust and other tokens", () => {
 test("receives what is worth a block, once each, and says what it has left and what the account holds", async () => {
   const from = (id: string, tokenStandard: Payment["tokenStandard"], amount: bigint) =>
     ({ ...payment(tokenStandard, amount), hash: Hash.parse(id.repeat(32)) })
-  const run = async (list: Payment[], known: boolean) => {
+  // `behind` is the payment whose block an earlier run has left on its way.
+  const run = async (list: Payment[], known: boolean, behind?: Payment) => {
     const [received, lines]: [string[], [string, object][]] = [[], []]
     const ledger = {
       getUnreceivedBlocksByAddress: async () => ({ list, count: list.length, more: false }),
       getAccountInfoByAddress: async () => known ? { balanceInfoMap: { [ZNN_ZTS.toString()]: { balance: 7n } } } : null,
     } as unknown as Parameters<typeof receiveAll>[0]
-    await receiveAll(ledger, "z1me" as unknown as Parameters<typeof receiveAll>[1], async (block) => {
+    const finish = async () => { list = list.filter((each) => each !== behind) }
+    await receiveAll(ledger, "z1me" as unknown as Parameters<typeof receiveAll>[1], { finish, publish: async (block) => {
+      if (block.fromBlockHash.toString() === behind?.hash.toString()) throw new Error("account-block from-block already received")
       received.push(block.fromBlockHash.toString().slice(0, 2))
       return Hash.parse("ee".repeat(32))
-    }, (line, what) => lines.push([line, what]))
+    } }, (line, what) => lines.push([line, what]))
     return [received, lines]
   }
   const [znn, qsr] = [from("0a", ZNN_ZTS, 1_000_000n), from("0b", QSR_ZTS, 5_000_000n)]
@@ -51,6 +54,7 @@ test("receives what is worth a block, once each, and says what it has left and w
   assert.deepEqual(await run([from("0c", ZNN_ZTS, 5n), znn, from("0d", "zts1other", 5_000_000n), qsr], true), [["0a", "0b"], [
     said("ZNN", "1000000", "0a"), said("QSR", "5000000", "0b"), ["HOLDS", { address: "z1me", ZNN: "7", QSR: "0", left: 2 }],
   ]])
+  assert.deepEqual((await run([znn, qsr], true, znn))[0], ["0b"])
   // An account that has never had a block is none that the node knows.
   assert.deepEqual(await run([], false), [[], [["HOLDS", { address: "z1me", ZNN: "0", QSR: "0", left: 0 }]]])
 })

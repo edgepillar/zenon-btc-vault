@@ -50,12 +50,14 @@ export function worth({ amount, tokenStandard }: Pick<Payment, "amount" | "token
   return BigInt(amount.toString()) >= LEAST ? NAMES.get(tokenStandard.toString()) : undefined
 }
 
-// Takes every payment that is worth a block, and says each and what the account holds then. `publish` gives the block to the
-// network and returns its hash.
+// Takes every payment that is worth a block, and says each and what the account holds then. An earlier run can have left a
+// block behind that is still on its way. The node lists that one's payment until a Momentum holds the block, and it takes no
+// second block for the same payment.
 export async function receiveAll(
   ledger: Pick<Zenon["ledger"], "getUnreceivedBlocksByAddress" | "getAccountInfoByAddress">, address: Address,
-  publish: (block: AccountBlockTemplate) => Promise<Hash>, say: (line: string, what: object) => void,
+  publisher: Pick<AccountPublisher, "finish" | "publish">, say: (line: string, what: object) => void,
 ): Promise<void> {
+  await publisher.finish()
   let left = 0
   for (const payment of await waiting(async (index) => await ledger.getUnreceivedBlocksByAddress(address, index), PAGES)) {
     const token = worth(payment)
@@ -63,7 +65,7 @@ export async function receiveAll(
       left += 1
       continue
     }
-    const received = await publish(AccountBlockTemplate.receive(payment.hash))
+    const received = await publisher.publish(AccountBlockTemplate.receive(payment.hash))
     say("RECEIVED", {
       token, amount: payment.amount.toString(), from: payment.address.toString(), sendHash: payment.hash.toString(),
       receiveHash: received.toString(),
@@ -84,8 +86,7 @@ async function main(configPath: string): Promise<void> {
   // A node that lags does not know every payment yet.
   await frontier(zenon)
   const publisher = new AccountPublisher(accountNode(zenon, key), key, settle)
-  await receiveAll(zenon.ledger, key.address, async (block) => await publisher.publish(block), (line, what) =>
-    console.log(`VAULT_${line}`, JSON.stringify(what)))
+  await receiveAll(zenon.ledger, key.address, publisher, (line, what) => console.log(`VAULT_${line}`, JSON.stringify(what)))
 }
 
 runProgram(import.meta.url, "VAULT_RECEIVE", main)
