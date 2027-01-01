@@ -673,7 +673,8 @@ func TestALockAndWhatClosedIt(t *testing.T) {
 	}
 	data := func(id types.Hash) []byte { return append([]byte("name"), id[:]...) }
 	// The node shows the contract with its pending blocks, and the wallet what the Momentums hold.
-	another, closes := remote{Counterpart: &remote{Data: data(name("lock", 1))}}, remote{Counterpart: &remote{Data: data(id)}}
+	another := remote{Counterpart: &remote{Data: data(name("lock", 1))}}
+	closes := remote{Counterpart: &remote{Data: data(id)}}
 	for _, each := range []struct {
 		calls []remote
 		waits bool

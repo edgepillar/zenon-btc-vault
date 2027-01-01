@@ -1,4 +1,4 @@
-name: Repeat the wallet's tests
+name: Try faults in the wallet again
 
 on:
   push:
@@ -40,17 +40,4 @@ jobs:
             cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
           done
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          cd internal/node
-          failed=0
-          for round in $(seq 15); do
-            (cd ../.. && go test -mod=readonly -count=1 -timeout=60s ./cmd/lane-a-wallet > "$RUNNER_TEMP/out" 2>&1) ||
-              { failed=1; echo "ROUND $round unit"; cat "$RUNNER_TEMP/out"; }
-            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWallet' -test.parallel=4 -test.v -test.timeout=300s > "$RUNNER_TEMP/out" 2>&1 ||
-              { failed=1; echo "ROUND $round chain"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 90; }
-            grep -h -o "[a-z]*lock took [0-9]* Momentums" "$RUNNER_TEMP/out" || true
-          done
-          for round in $(seq 120); do
-            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWalletView$' -test.v -test.timeout=100s > "$RUNNER_TEMP/out" 2>&1 ||
-              { failed=1; echo "ROUND $round view"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 20; }
-          done
-          exit $failed
+          python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 12
