@@ -91,15 +91,22 @@ class Counterparty:
                      "refund_key": compressed_key(refund_key, "refund key"), "zenon_address": zenon_address}
         require(type(zenon_address) is str and len(zenon_address) == 40 and zenon_address.startswith("z1"),
                 "Invalid Zenon address")
-        if "depositor" not in self.record:
+        known = self.record.get("depositor")
+        if known is None:
             payout_address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
+            payout_script = self.rpc.call("validateaddress", payout_address)["scriptPubKey"]
+            # An earlier attempt may have failed after this, and then nobody has heard of its secret.
+            self.signer("abort")
             secret = self.signer("new_secret", peer_pubkey=depositor["depositor_key"])
             self.record.update(
                 depositor=depositor, own_key=self.signer("public_key")["pubkey"],
-                base_point=secret["base_point"], point=secret["point"],
-                payout_script=self.rpc.call("validateaddress", payout_address)["scriptPubKey"])
-        elif self.record["depositor"] != depositor:
-            raise Refused("another_depositor")
+                base_point=secret["base_point"], point=secret["point"], payout_script=payout_script)
+        elif known != depositor:
+            # If its program died before it had written the answer down, it asks again with a new refund key. Until it
+            # names a vault, nothing depends on the old one.
+            if {**known, "refund_key": depositor["refund_key"]} != depositor or "outpoint" in self.record:
+                raise Refused("another_depositor")
+            self.record.update(depositor=depositor)
         return {"counterparty_key": self.record["own_key"], "base_point": self.record["base_point"],
                 "payout_script": self.record["payout_script"]}
 

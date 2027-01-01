@@ -138,10 +138,29 @@ class RequestTests(CounterpartyTestCase):
         answer = {"counterparty_key": COUNTERPARTY_KEY, "base_point": BASE_POINT, "payout_script": PAYOUT_SCRIPT}
         # The first answer can get lost, so the same question has the same answer and no second secret.
         self.assertEqual((self.hello(), self.hello(), self.signer.requests.count("new_secret")), (answer, answer, 1))
-        self.assertEqual(self.hello(refund_key="03" + "e1" * 32), "another_depositor")
         self.assertEqual((self.ask("funded", **OUTPOINT), self.ask("funded", **OUTPOINT)), ({"noted": True},) * 2)
         self.assertEqual(self.ask("funded", txid=OUTPOINT["txid"], vout=0), "another_vault")
         self.assertEqual(self.ask("lock"), {"ptlc_id": None})
+
+    def test_a_depositor_that_starts_again_can_bring_a_new_refund_key_until_it_names_a_vault(self):
+        first, other = self.hello(), "03" + "e1" * 32
+        self.assertEqual((self.hello(refund_key=other), self.hello(refund_key=other)), (first, first))
+        self.assertEqual(self.counterparty.record["depositor"], {**DEPOSITOR, "refund_key": other})
+        # The secret is for this signing key, and the lock for this account.
+        for name, value in (("depositor_key", "02" + "d1" * 32), ("zenon_address", "z1" + "p" * 38)):
+            self.assertEqual(self.hello(**{"refund_key": other, name: value}), "another_depositor")
+        self.ask("funded", **OUTPOINT)
+        self.assertEqual((self.hello(), self.hello(refund_key=other)), ("another_depositor", first))
+        self.assertEqual(self.counterparty.record["depositor"]["refund_key"], other)
+        self.assertEqual(self.signer.requests.count("new_secret"), 1)
+
+    def test_a_first_request_that_fails_half_way_can_be_made_again(self):
+        self.fill_the_disk()
+        with self.assertRaises(OSError):
+            self.hello()
+        self.assertIsNone(self.counterparty.record.get("depositor"))
+        self.empty_the_disk()
+        self.assertEqual(self.hello()["base_point"], BASE_POINT)
 
     def test_malformed_requests_are_refused_and_leave_no_trace(self):
         before = self.counterparty.record.get("depositor")
