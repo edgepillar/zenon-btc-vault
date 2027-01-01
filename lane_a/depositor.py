@@ -63,6 +63,9 @@ class Depositor:
         self.logged_refund = None
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
+        self.patience.through(self.open_wallets)
+
+    def open_wallets(self):
         open_wallet(self.rpc, WALLET)
         open_wallet(self.rpc, REFUND_WALLET, blank=True)
 
@@ -106,7 +109,7 @@ class Depositor:
         # Otherwise the BTC would only go into the vault to come back with the refund.
         self.patience.until(could_sign, (NotYet, OSError))
         refund_wif = synthetic_wif()
-        refund_key = public_key(self.rpc, refund_wif)
+        refund_key = self.patience.through(public_key, self.rpc, refund_wif)
         with self.signer() as signer:
             own_key = signer("public_key")["pubkey"]
         deadline = time.monotonic() + MEET_SECONDS
@@ -125,9 +128,9 @@ class Depositor:
         with self.signer() as signer:
             # It depends on this swap's own key, so that a lock for another swap does not fit.
             point = signer("swap_point", base_point=base_point)["point"]
-        vault = Vault.derive(self.rpc, own_key, counterparty_key, refund_key)
-        import_vault_descriptor(self.rpc, REFUND_WALLET, vault_descriptor(own_key, counterparty_key, refund_wif),
-                                vault.address)
+        vault = self.patience.through(Vault.derive, self.rpc, own_key, counterparty_key, refund_key)
+        self.patience.through(import_vault_descriptor, self.rpc, REFUND_WALLET,
+                              vault_descriptor(own_key, counterparty_key, refund_wif), vault.address)
         self.record.update(counterparty_key=counterparty_key, base_point=base_point, point=point,
                            payout_script=payout_script, refund_key=refund_key, vault_address=vault.address,
                            vault_script=vault.script)
@@ -135,30 +138,36 @@ class Depositor:
     def fund(self):
         """Pays the vault, and waits until a block holds the output."""
         if "outpoint" not in self.record:
-            address = self.record["vault_address"]
-            # A higher fee later would make another vault of it, so this one follows the node's estimate from the start.
-            fee = first_fee(self.rpc, ceil(2_000 * self.terms.feerate), 1_000,
-                            self.terms.refund.refund_inclusion_blocks)
-            funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 0,
-                                   {"fee_rate": fee / 1_000}, True, wallet=WALLET)
-            signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET)
-            require(signed["complete"], "The wallet could not sign the funding")
-            decoded = self.rpc.call("decoderawtransaction", signed["hex"])
-            vault, = [output for output in decoded["vout"] if output["scriptPubKey"].get("address") == address]
-            require(vault["value"] * COIN == self.terms.vault_sats, "The wallet changed the vault's amount")
-            # Recorded before it is sent, so that a crash cannot leave an unknown vault behind.
-            self.record.update(outpoint={"txid": decoded["txid"], "vout": vault["n"]}, funding_tx=signed["hex"])
+            self.patience.through(self.sign_funding)
         self.outpoint = self.record["outpoint"]
         self.payout_tx = payout_transaction(self.outpoint, self.terms.vault_sats, self.record["payout_script"])
         self.payout_txid = transaction_id(self.payout_tx)
         if "funded_at" not in self.record:
-            if self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], True) is None:
-                self.rpc.call("sendrawtransaction", self.record["funding_tx"])
+            self.patience.through(self.send_funding)
             log("depositor", "FUNDING_SENT", **self.outpoint)
             block = self.patience.until(self.funding_block, (OSError, RegtestError))
             self.record.update(funded_at=block.height)
             log("depositor", "FUNDED", height=block.height, block=block.block_hash)
         self.watch = ChainWatch(self.rpc, self.record["funded_at"])
+
+    def sign_funding(self):
+        address = self.record["vault_address"]
+        # A higher fee later would make another vault of it, so this one follows the node's estimate from the start.
+        fee = first_fee(self.rpc, ceil(2_000 * self.terms.feerate), 1_000,
+                        self.terms.refund.refund_inclusion_blocks)
+        funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 0,
+                               {"fee_rate": fee / 1_000}, True, wallet=WALLET)
+        signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET)
+        require(signed["complete"], "The wallet could not sign the funding")
+        decoded = self.rpc.call("decoderawtransaction", signed["hex"])
+        vault, = [output for output in decoded["vout"] if output["scriptPubKey"].get("address") == address]
+        require(vault["value"] * COIN == self.terms.vault_sats, "The wallet changed the vault's amount")
+        # Recorded before it is sent, so that a crash cannot leave an unknown vault behind.
+        self.record.update(outpoint={"txid": decoded["txid"], "vout": vault["n"]}, funding_tx=signed["hex"])
+
+    def send_funding(self):
+        if self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], True) is None:
+            self.rpc.call("sendrawtransaction", self.record["funding_tx"])
 
     def funding_block(self):
         """The block that holds the funding. Until then each look gives the funding to the node again: one that crashed
@@ -409,7 +418,7 @@ class Depositor:
     def run(self):
         self.meet()
         # Without it the counterparty would get the BTC once the lock has expired.
-        require_key(self.rpc, REFUND_WALLET, self.record["vault_address"], "this vault's refund")
+        self.patience.through(require_key, self.rpc, REFUND_WALLET, self.record["vault_address"], "this vault's refund")
         self.fund()
         # A refund that has been sent rules the signature out. It can be in a block by now.
         if "round" not in self.record and not self.record.get("refunds"):

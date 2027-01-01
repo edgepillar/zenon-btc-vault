@@ -722,6 +722,14 @@ class FundingTests(DepositorTestCase):
                 self.assertEqual(self.start(self.record()).run()["status"], "claimed")
                 self.assertEqual(create.call_args.args[3], {"fee_rate": rate})
 
+    def test_a_node_that_is_away_for_a_moment_only_holds_the_swap_up(self):
+        def play():
+            # After an outage at the end it counts the lock's Momentums anew.
+            self.steps = [self.confirm, self.pay_out, *[lambda: self.zenon.advance(30)] * 2]
+            self.assertEqual(self.start(self.record()).run()["status"], "claimed")
+            self.assertEqual(self.bitcoin.sent.count("raw-funding"), 1)
+        self.with_each_call_lost(play)
+
     def test_a_crash_before_the_funding_is_sent_does_not_fund_a_second_vault(self):
         with patch.object(self.bitcoin, "sendrawtransaction", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):

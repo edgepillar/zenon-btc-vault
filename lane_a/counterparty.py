@@ -52,7 +52,7 @@ class Counterparty:
         self.patience = Patience("counterparty", config.get("poll_seconds", 5))
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
-        open_wallet(self.rpc, WALLET)
+        self.patience.through(open_wallet, self.rpc, WALLET)
         self.signer = SignerProcess(config["signer"], "counterparty", self.state)
         # The depositor's requests run in the server's threads, the operator's work in the main one.
         self.lock = threading.RLock()
@@ -177,13 +177,14 @@ class Counterparty:
         that the signer accepts, is worth a lock."""
         def held():
             block = confirmed_output(self.rpc, self.outpoint)
-            require_by_now(block is not None, NO_BLOCK)
+            output = self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], False)
+            require_by_now(block is not None and output is not None, NO_BLOCK)
+            require(output["value"] * COIN == self.terms.vault_sats and block.vault_script == self.vault.script,
+                    "The funded output is not the agreed vault")
+            require(output["confirmations"] <= self.terms.payout_blocks,
+                    "The payout could not confirm before the refund")
             return block
         funding = self.patience.until(held, (NotYet, OSError))
-        output = self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], False)
-        require(output is not None and output["value"] * COIN == self.terms.vault_sats and
-                funding.vault_script == self.vault.script, "The funded output is not the agreed vault")
-        require(output["confirmations"] <= self.terms.payout_blocks, "The payout could not confirm before the refund")
         replace_private(self.state / "payout-policy",
                         payout_policy(self.outpoint, self.terms.vault_sats, self.record["payout_script"]))
         self.signer("discard", pubnonce=self.begin())
@@ -399,7 +400,7 @@ class Counterparty:
 
     def swap(self):
         self.patience.until(lambda: self.record.get("outpoint"))
-        self.prepare()
+        self.patience.through(self.prepare)
         self.check_vault()
         self.lock_znn()
         if not self.signed_in_time():
@@ -417,11 +418,14 @@ class Counterparty:
             self.record.update(ptlc_id=ptlc_id)
         if self.record.get("payout") is None:
             return self.reclaim(self.record.get("gave_up") or "The secret was lost in a restart")
-        self.prepare()
-        # The fee child spends the payout's output, whose key only this node's wallet has.
+        self.patience.through(self.prepare)
+        self.patience.through(self.require_payout_key)
+        return self.pay_out()
+
+    def require_payout_key(self):
+        """The fee child spends the payout's output, whose key only this node's wallet has."""
         address = self.rpc.call("decodescript", self.record["payout_script"])["address"]
         require_key(self.rpc, WALLET, address, "the payout's output")
-        return self.pay_out()
 
     def serve(self):
         self.check_znn()

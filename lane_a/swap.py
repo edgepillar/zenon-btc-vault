@@ -385,6 +385,10 @@ class Patience:
                 known = reason
             time.sleep(self._seconds)
 
+    def through(self, step, *arguments):
+        """The result of a step that a node holds up while it is down or slow, such as right after it has started."""
+        return self.until(lambda: (step(*arguments),), OSError)[0]
+
 
 def close_lock(zenon, ptlc_id, act, confirmations, patience):
     """Closes the lock with the wallet's `act`, again if the Zenon chain drops that, until the lock has been gone for

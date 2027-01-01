@@ -400,6 +400,37 @@ class ProgramTestCase(unittest.TestCase):
     def empty_the_disk(self):
         self.disk.stop()
 
+    def with_each_call_lost(self, play):
+        """Plays a swap once for each call to the Bitcoin node and to the Zenon wallet. That one gets no answer, and the
+        next look at the same gets one again."""
+        def lose(number):
+            """Has the call with this number fail. Returns how many calls there have been."""
+            made = 0
+
+            def unreliable(ask):
+                def call(*params, **options):
+                    nonlocal made
+                    made += 1
+                    if made == number:
+                        self.steps.insert(0, None)
+                        raise WalletUnavailable("No answer")
+                    return ask(*params, **options)
+                return call
+            self.bitcoin.call = unreliable(self.bitcoin.call)
+            for name in ("balance", "plasma", "timestamp", "observe", "lock", "find_lock", "unlock", "reclaim",
+                         "payment"):
+                setattr(self.zenon, name, unreliable(getattr(self.zenon, name)))
+            return lambda: made
+        number, calls = 0, lambda: 0
+        while number <= calls():
+            self.again()
+            calls = lose(number)
+            with self.subTest(lost=number):
+                play()
+            number += 1
+        # Without any of them lost, and then with each.
+        self.assertGreater(number, 10)
+
     def again(self):
         """The same test case as before its first program, for another variant."""
         self.doCleanups()
