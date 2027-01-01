@@ -110,24 +110,25 @@ def check_the_payouts_view(rpc, outpoint, payout, miner, depositor, recipient):
     print(f"PASS: a refund of {fee:,} sats with a child of {vsize:,} vB kept out every payout, and a block took it alone")
 
 
-def refunding(rpc, outpoint, state):
+def refunding(rpc, outpoint, vault, state):
     """The depositor's program once its refund is open."""
     program = Depositor.__new__(Depositor)
     state.mkdir(mode=0o700)
     program.terms, program.rpc, program.outpoint = TERMS, rpc, outpoint
     program.record, program.watch = SwapRecord(state, resume=False), ChainWatch(rpc, rpc.call("getblockcount"))
+    program.record.update(vault_address=vault)
     program.watch.find(outpoint["txid"])
     program.first_fee, program.logged_refund = lambda: REFUND_FEE, None
     return program
 
 
-def check_the_depositors_view(own, others, directory, outpoints, payout, recipient):
+def check_the_depositors_view(own, others, directory, outpoints, vault, payout, recipient):
     child = sign_large_child(others, payout, recipient, LARGEST_CHILD_VSIZE, TERMS.last_fee)
     payout_txid = others.call("decoderawtransaction", payout)["txid"]
     own.call("setnetworkactive", False)
     wait_until(lambda: not own.call("getpeerinfo"), time.monotonic() + 20, 0.1, "The depositor's node kept its peer")
 
-    first = refunding(own, outpoints[0], directory / "first")
+    first = refunding(own, outpoints[0], vault, directory / "first")
     own.call("sendrawtransaction", first.sign_refund(REFUND_FEE - 100), 0)
     require(not takes(own, payout, child, TERMS.last_fee), "The node took the payout in the refund's place")
     print(f"PASS: a node with a refund of {REFUND_FEE - 100:,} sats refused a payout that pays {TERMS.last_fee:,}")
@@ -147,7 +148,7 @@ def check_the_depositors_view(own, others, directory, outpoints, payout, recipie
     require(payout_txid not in own.call("getrawmempool"), "The node kept the payout")
     print("PASS: its node took the refund back when the program sent it again")
 
-    second = refunding(own, outpoints[1], directory / "second")
+    second = refunding(own, outpoints[1], vault, directory / "second")
     second.send_refund()
     txid = second.record["refunds"][-1]["txid"]
     require(own.call("getmempoolentry", txid)["fees"]["modified"] == 0, "The node counts the refund's fee")
@@ -191,7 +192,7 @@ def run(bitcoind, directory):
         check_the_payouts_view(others, outpoints[1], payouts[1], miner, depositor, recipient)
         wait_until(lambda: own.call("getbestblockhash") == others.call("getbestblockhash") != tip,
                    time.monotonic() + 40, 0.1, "The depositor's node did not follow")
-        check_the_depositors_view(own, others, directory, outpoints[2:], payouts[2], recipient)
+        check_the_depositors_view(own, others, directory, outpoints[2:], vault, payouts[2], recipient)
 
 
 def main():
