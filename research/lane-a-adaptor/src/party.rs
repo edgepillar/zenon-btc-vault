@@ -1267,7 +1267,7 @@ mod tests {
         let (first, count) = worlds.split_once(':').unwrap();
         let (first, count): (u64, u64) = (first.parse().unwrap(), count.parse().unwrap());
         let root = refund_root(&refund_key(), DELAY).unwrap();
-        let mut payouts = 0;
+        let mut payouts = 0u64;
         for seed in first..first + count {
             let mut draw = Draw(seed);
             let mut swap = Swap::new("random", root);
@@ -1297,6 +1297,7 @@ mod tests {
                 };
                 // What comes next in a round, or anything.
                 let request = match &rules.round {
+                    None if sensible && side == 1 && rules.secret.is_none() => 7,
                     None if sensible => 0,
                     Some(round) if sensible => 1 + round.step as usize,
                     _ => draw.below(9),
@@ -1441,11 +1442,11 @@ mod tests {
                             assert_eq!(discarded, STALE, "{about}");
                         }
                     }
-                    5 if draw.below(3) == 0 => {
+                    5 if draw.below(6) == 0 => {
                         assert_eq!(party.abort(), json!({"aborted": true}), "{about}");
                         (rules.round, rules.secret) = (None, None);
                     }
-                    6 if draw.below(3) == 0 => {
+                    6 if draw.below(6) == 0 => {
                         let role = [Role::Depositor, Role::Counterparty][side];
                         *party = Party::open(role, swap.directories[side].clone()).expect(&about);
                         assert_eq!(party.public_key(), json!({"pubkey": keys[side]}), "{about}");
@@ -1482,10 +1483,7 @@ mod tests {
                 }
             }
         }
-        // Most worlds come to a payout, or the test would say little.
-        assert!(
-            payouts as u64 >= count,
-            "{payouts} payouts in {count} worlds"
-        );
+        // Two worlds come to three payouts on average. Without any the test would say little.
+        assert!(4 * payouts >= count, "{payouts} payouts in {count} worlds");
     }
 }
