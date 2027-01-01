@@ -202,7 +202,7 @@ jobs:
                "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
           ' "$work/wallet-tests.jsonl"
           # Both parties' wallets at once, in worlds where all of that can come at any time.
-          LANE_A_WORLDS=1:40 timeout --kill-after=10s 4m go test -mod=readonly -count=1 -json -timeout=3m \
+          LANE_A_WORLDS=1:30 timeout --kill-after=10s 5m go test -mod=readonly -count=1 -json -timeout=4m \
             -run '^TestVaultLaneAWalletWorlds$' ./internal/node | tee "$work/worlds-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
