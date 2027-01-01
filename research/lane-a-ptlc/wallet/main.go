@@ -1205,6 +1205,7 @@ func run() error {
 	state := flag.String("state", "", "a private directory for the blocks that the wallet signs")
 	create := flag.Bool("create", false, "make the key file, print its address and stop")
 	payment := flag.String("receive", "", "add the payment with this hash to the account, however long that takes, and stop")
+	lock := flag.String("reclaim", "", "take the ZNN of the expired lock with this ID back, and stop")
 	poll := flag.Duration("poll", time.Second, "how often to look at the node")
 	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums, or work")
 	owner := flag.String("plasma-owner", "", "another address of this party, which has fused QSR for the account")
@@ -1256,18 +1257,31 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return p.await(hash)
+		return p.await(func() (types.Hash, error) { return p.receive(hash) })
+	}
+	if *lock != "" {
+		id, err := types.ParseHash(*lock)
+		if err != nil {
+			return err
+		}
+		return p.await(func() (types.Hash, error) {
+			closed, err := p.reclaim(request{PtlcID: id})
+			if err != nil {
+				return types.ZeroHash, err
+			}
+			return closed["block"].(types.Hash), nil
+		})
 	}
 	return p.serve(os.Stdin, os.Stdout)
 }
 
 // await receives a payment, however long that takes, and says what it waits
 // for. It prints the block that added the payment to the account.
-func (p *account) await(payment types.Hash) error {
+func (p *account) await(step func() (types.Hash, error)) error {
 	for reason := ""; ; time.Sleep(p.poll) {
-		received, err := p.receive(payment)
+		block, err := step()
 		if err == nil {
-			fmt.Println(received)
+			fmt.Println(block)
 		}
 		if !errors.As(err, new(later)) {
 			return err

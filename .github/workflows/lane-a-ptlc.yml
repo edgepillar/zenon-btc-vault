@@ -162,6 +162,9 @@ jobs:
           mkdir "$work/bitcoin-restart"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_own_node \
             "$LANE_A_BITCOIND" "$work/bitcoin-restart"
+          mkdir "$work/bitcoin-lost-state"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_lost_state \
+            "$LANE_A_BITCOIND" "$work/bitcoin-lost-state"
           mkdir "$work/bitcoin-shut-out"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_shut_out \
             "$LANE_A_BITCOIND" "$work/bitcoin-shut-out"
@@ -202,8 +205,8 @@ jobs:
                "TestVaultLaneAWallet/killed_before_the_nodes_answer", "TestVaultLaneAWallet/node_away",
                "TestVaultLaneAWalletCrowd", "TestVaultLaneAWalletCrowd/plasma", "TestVaultLaneAWalletCrowd/work",
                "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletPayment",
-               "TestVaultLaneAWalletPeers", "TestVaultLaneAWalletProxy", "TestVaultLaneAWalletRefusal",
-               "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
+               "TestVaultLaneAWalletPeers", "TestVaultLaneAWalletProxy", "TestVaultLaneAWalletReclaim",
+               "TestVaultLaneAWalletRefusal", "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
           ' "$work/wallet-tests.jsonl"
           # Both parties' wallets at once, in worlds where all of that can come at any time.
           LANE_A_WORLDS=1:30 timeout --kill-after=10s 5m go test -mod=readonly -count=1 -json -timeout=4m \

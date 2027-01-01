@@ -342,6 +342,41 @@ Both parties have a deadline once they have signed:
 - The depositor has to claim the ZNN before the lock expires, twelve hours after
   it was made.
 
+### If the private directory is lost
+
+Without `state` nobody can go on with the swap. What is left are the copies of
+the Bitcoin wallets. So keep copies of the Zenon key file, its password and the
+log as well. With them each party brings its own side back by hand, if the other
+one has not taken it.
+
+The depositor gives its wallets to a node, and waits until this shows the vault,
+which takes six confirmations:
+
+    bitcoin-cli -signet -rpcwallet=depositor-refund listunspent 6
+
+Then these commands make the refund and send it, with the `txid` and `vout` that
+it showed. The amount is the vault's less the fee for some 130 vB:
+
+    address=$(bitcoin-cli -signet -rpcwallet=depositor getnewaddress)
+    psbt=$(bitcoin-cli -signet createpsbt '[{"txid": "TXID", "vout": VOUT, "sequence": 6}]' "[{\"$address\": AMOUNT}]")
+    bitcoin-cli -signet -rpcwallet=depositor-refund walletprocesspsbt "$psbt"
+    bitcoin-cli -signet sendrawtransaction HEX
+
+`HEX` is in the answer of the third one. To raise the fee before a block has the
+refund, do the same with a smaller amount. If nothing shows the vault, something
+has spent it. If that was the payout, the BTC are the counterparty's, and the
+ZNN stay in the lock, since only `state` had what opens it.
+
+The counterparty finds `ptlc_id` and `expiry` in its log beside `LOCKED`. Once
+that time is over, which `date -d @EXPIRY` shows, its wallet takes the ZNN back:
+
+    ~/lane-a/bin/lane-a-wallet -rpc http://127.0.0.1:35997 -chain 1777 -keyfile ~/lane-a/zenon.key \
+      -password-file ~/lane-a/zenon.password -state ~/lane-a/zenon -reclaim PTLC_ID
+
+If the log also has `PAYOUT_SENT`, the payout can still come into a block, and
+its sats are then in `counterparty`. A counterparty that gets both sides owes the
+depositor the ZNN. The operators have to settle that between them.
+
 ## The outcome
 
 Each program ends with one line of JSON:
