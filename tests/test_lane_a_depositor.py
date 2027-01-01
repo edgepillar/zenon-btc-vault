@@ -2,7 +2,7 @@ from dataclasses import replace
 import json
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from lane_a.depositor import Depositor
 from lane_a.swap import LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, Vault, WalletClosed, ZenonRefusal
@@ -410,6 +410,18 @@ class DepositorTests(DepositorTestCase):
         with self.assertRaisesRegex(RegtestError, "lacks the key of this vault's refund"):
             self.program().run()
         self.assertEqual(self.asked, [])
+
+    def test_it_makes_the_refunds_wallet_only_before_that_has_a_key(self):
+        """An empty one would take the name that a copy of the lost one needs. The other one takes what comes back."""
+        for known in ({}, {"vault_address": "the-vault"}):
+            with self.subTest(known=known):
+                self.again()
+                opened = Mock()
+                self.replace(open_wallet=opened)
+                self.start(self.record(**known))
+                self.assertEqual(opened.call_args_list, [
+                    call(self.bitcoin, "depositor"),
+                    call(self.bitcoin, "depositor-refund", blank=True, make=not known)])
 
     def test_once_it_has_signed_it_goes_on_without_its_refunds_key(self):
         """The ZNN do not depend on that key, and a copy of the wallet can come at any time."""
