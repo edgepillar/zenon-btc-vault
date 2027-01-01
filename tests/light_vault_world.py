@@ -5,11 +5,12 @@ from a node that lags now and then, and from a proven state that can lie some mi
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
 deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. Where the state lies
-behind, the domain's executor is down now and then, and Settlement alone takes the calls. The forger may be paid
-only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
-the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
-with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
-The deposit and the owner's refund go out from the loop of the owner's programs, in a process as well, as
+behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the worlds a day's
+gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid only if, during
+the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the
+miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block with a long
+coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all. The deposit
+and the owner's refund go out from the loop of the owner's programs, in a process as well, as
 `vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
@@ -59,6 +60,8 @@ class Sizes:
     # The most gas that the relayer uses in a day, and what it gives a call. With regtest's sizes some operators give so
     # little that a full piece does not always fit. A tick does, and a block right after one.
     gas: int
+    # What a day may cost: as the page says, or so little that it is spent again and again.
+    budgets: tuple
     limits: tuple = (INPUT_GAS,)
     # How many times longer and rarer than on regtest pauses and outages are, and how much rarer programs start again.
     scale: int = 1
@@ -66,7 +69,8 @@ class Sizes:
 
 # The fixture's, in contract-light-client/src/regtest.rs.
 REGTEST = Sizes(Rules(depth=20, delay=60, patience=10, steps=4, margin=3, room=96), light_owner.REFUND,
-                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6, (INPUT_GAS, INPUT_GAS, 1_400_000))
+                (0.2, 0.35, 0.5, 0.9), 6_000, 3_000, 1_300 * 10**6, (10**12, 10**12, 200 * 10**6, 500 * 10**6),
+                (INPUT_GAS, INPUT_GAS, 1_400_000))
 # Every how many blocks above its root the client keeps a hash once the root has passed.
 KEPT = 8
 # A block comes every ten minutes.
@@ -101,12 +105,12 @@ def documented():
     """Mainnet's sizes, and the margin that the page gives. A branch has to lead for a day there, so the miner is
     stronger."""
     shown = [json.loads(text) for text in re.findall(r"```json\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)]
-    margin = next(config["margin"] for config in shown if "margin" in config)
+    margin, budget = next((config["margin"], config["budget"]["gasPerDay"]) for config in shown if "margin" in config)
     rules = mainnet_rules()
     # The world has one size for both.
     assert rules["funding"] == rules["refund"], rules
     return Sizes(followed(rules, margin), light_owner.Settled(**rules["refund"]),
-                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, scale=10)
+                 (0.5, 0.9, 1.0, 1.2), 60_000, 20_000, 150 * 10**6, (budget, budget, 15 * 10**6, 40 * 10**6), scale=10)
 
 
 class LightVault(Vault):
@@ -416,11 +420,13 @@ class Relayer(Program):
         self.began, self.blind, self.unheard = 0, 0, 0
         # Up to which Momentum the state holds the calls that its decision rests on.
         self.edge = 0
+        # What its calls have cost and when, as the program keeps it for the next process.
+        self.spent = []
 
     @property
     def options(self):
         return {"intervalMs": 1_000 * MOMENTUM * self.interval,
-                "budget": {"limit": 10**12, "windowMs": 86_400_000, "spent": []}}
+                "budget": {"limit": self.world.budget, "windowMs": 86_400_000, "spent": self.spent}}
 
     def start(self):
         # What this process has sent, and what it has not heard of yet. While the executor is down: the blocks on which
@@ -441,6 +447,7 @@ class Relayer(Program):
             _, number, method, arguments, blind = self.flying.popleft()
             receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
+            self.spent.append({"at": 1_000 * MOMENTUM * now, "gas": receipt["gasUsed"]})
             if receipt["status"] != "SUCCESS":
                 # Another relayer has taken the quota for more room, or the process before this one has.
                 if method == "fill" and receipt["status"] == "STORAGE_QUOTA_EXCEEDED":
@@ -596,6 +603,10 @@ class World(Domain):
         # In a third of the worlds somebody has used up the storage quota before the first deposit, but for the room for
         # blocks to come. The operator buys a little more now and then.
         self.scarce = seed % 3 == 0
+        # The gas that each relayer may use in a day. An answer to the miner's branch never waits for more.
+        self.budget = Random(f"budget {seed}").choice(sizes.budgets)
+        self.first, self.thrifty = self.budget, self.budget < max(sizes.budgets)
+        self.tight = self.thrifty
         storage = rules.most_room + BESIDE if self.scarce else 1 << 20
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
@@ -710,7 +721,9 @@ class World(Domain):
             self.call(STRANGER, "relay", Action("follow", "", place.height, place.hash, headers).arguments)
         height = branch.refund[0]
         client, settled = self.vault.client(), height + self.sizes.refund.depth - 1
-        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled:
+        # The deposit goes back once: to the forger, or to its owner just before the branch leads.
+        paid = self.forged or self.owner is not None and self.owner.paid
+        if branch.holds(client.tip.hash, client.tip.height) and client.tip.height >= settled and not paid:
             receipt = self.refund(branch)
             if receipt and receipt["status"] == "SUCCESS":
                 self.forged = True
@@ -830,7 +843,8 @@ class World(Domain):
         # Either way it takes the relayer one piece after another.
         for name, off in (("on a lighter chain", not self.public.holds(client.tip.hash, client.tip.height) and
                            self.seen > client.tip.height),
-                          ("behind", self.seen > client.tip.height + self.sizes.rules.steps)):
+                          # The blocks that no clock waits for stay behind while a small budget is spent.
+                          ("behind", not self.tight and self.seen > client.tip.height + self.sizes.rules.steps)):
             if not off:
                 self.off.pop(name, None)
                 continue
@@ -898,6 +912,13 @@ class World(Domain):
             return
         # The miner gives up, and the public chain confirms the owner's refund.
         self.pause, self.mining = 0, False
+        if self.tight:
+            # The operator has heard of the spent budget.
+            self.tight, self.budget = False, max(self.sizes.budgets)
+            for relayer in filter(None, (self.relayer, self.helper)):
+                if relayer.process is not None:
+                    relayer.stop()
+                    relayer.start()
         refund, coinbase = self.fixture.refunds[0], b""
         length = self.random.choice([None, 5_000, 70_000, 200_000])
         if length is not None:
@@ -920,7 +941,8 @@ class World(Domain):
                 # The pauses have left the branch so long that its refund lies below the client's root.
                 if not self.forged:
                     self.attack()
-                assert self.forged, "The client's root is on the miner's branch, and the forger was not paid"
+                assert self.forged or self.owner.paid, \
+                    "The client's root is on the miner's branch, and nobody was paid"
                 return
             if not coinbase and not self.owner.paid and self.now % 20 == 0:
                 self.refund(self.public, spare=True)
@@ -963,21 +985,24 @@ def main():
         # Nothing else than a pause or a private branch asks for its operator. A call can still fail when a pause has
         # just begun.
         alerts = world.relayer.alerts
-        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused"}, alerts
+        assert alerts.keys() <= {"behind", "paused", "failed", "disconnected", "unsettled", "refused",
+                                 *(["budget"] if world.thrifty else [])}, alerts
         assert alerts["unsettled"] <= world.outages + world.relayer.starts, alerts
         assert alerts["refused"] <= world.relayer.blind + world.relayer.unheard, alerts
         assert alerts["failed"] <= world.pauses and alerts["disconnected"] <= lost, alerts
         assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
-        # To somebody outside all is well most of the time, unless the miner's branch won. A deep one can lead for long.
+        # To somebody outside all is well most of the time, unless the miner's branch won or the relayer has spent its
+        # budget. A deep one can lead for long.
         watched = world.watched
-        if not (world.forged or sizes.scale > 1 and world.share >= 0.9):
+        if not (world.forged or world.thrifty or sizes.scale > 1 and world.share >= 0.9):
             assert 2 * watched["well"] >= watched.total() - 20, watched
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < sizes.gas * days + 20e6, "The relayer sends more than it has to"
         gas, helper = world.relayer.gas, world.helper
+        spent = f"{world.first // 10**6} M gas a day spent {alerts['budget']} times, " if world.thrifty else ""
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
-              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
+              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, {spent}"
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas, default=0) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "
