@@ -1,0 +1,274 @@
+MISSED counterparty.py:51 | self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=True) | -> | self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False)
+MISSED counterparty.py:52 | self.patience = Patience("counterparty", config.get("poll_seconds", 5)) | -> | self.patience = Patience("counterparty", config.get("poll_seconds", 6))
+MISSED counterparty.py:55 | open_wallet(self.rpc, WALLET) | -> | pass
+MISSED counterparty.py:61 | self.spent_at, self.dropped = None, False | -> | self.spent_at, self.dropped = None, True
+MISSED counterparty.py:92 | require(type(zenon_address) is str and len(zenon_address) == 40 and zenon_address.startswith("z1"), | -> | require(type(zenon_address) is str or len(zenon_address) == 40 and zenon_address.startswith("z1"),
+MISSED counterparty.py:121 | hexadecimal(pubnonce, 66, "public nonce") | -> | pass
+MISSED counterparty.py:150 | return self.signer("begin", peer_pubkey=depositor["depositor_key"], refund_key=depositor["refund_key"][2:], | -> | return self.signer("begin", peer_pubkey=depositor["depositor_key"], refund_key=depositor["refund_key"][3:],
+MISSED counterparty.py:179 | output = self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], False) | -> | output = self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], True)
+MISSED counterparty.py:182 | require(output["confirmations"] <= self.terms.payout_blocks, "The payout could not confirm before the refund") | -> | pass
+MISSED counterparty.py:182 | require(output["confirmations"] <= self.terms.payout_blocks, "The payout could not confirm before the refund") | -> | require(output["confirmations"] < self.terms.payout_blocks, "The payout could not confirm before the refund")
+MISSED counterparty.py:185 | self.signer("discard", pubnonce=self.begin()) | -> | pass
+MISSED counterparty.py:187 | log("counterparty", "VAULT_ACCEPTED", height=funding.height, **self.outpoint) | -> | pass
+MISSED counterparty.py:209 | return True | -> | return False
+MISSED counterparty.py:210 | if self.zenon.timestamp() >= self.record["expiry"]: | -> | if not (self.zenon.timestamp() >= self.record["expiry"]):
+MISSED counterparty.py:211 | return False | -> | return True
+MISSED counterparty.py:212 | confirmations = self.rpc.call("getblockcount") - current_funding(self.rpc, self.outpoint).height + 1 | -> | confirmations = self.rpc.call("getblockcount") + current_funding(self.rpc, self.outpoint).height + 1
+MISSED counterparty.py:212 | confirmations = self.rpc.call("getblockcount") - current_funding(self.rpc, self.outpoint).height + 1 | -> | confirmations = self.rpc.call("getblockcount") - current_funding(self.rpc, self.outpoint).height + 2
+MISSED counterparty.py:212 | confirmations = self.rpc.call("getblockcount") - current_funding(self.rpc, self.outpoint).height + 1 | -> | confirmations = self.rpc.call("getblockcount") - current_funding(self.rpc, self.outpoint).height - 1
+MISSED counterparty.py:213 | return False if confirmations > self.terms.payout_blocks else None | -> | return False if confirmations >= self.terms.payout_blocks else None
+MISSED counterparty.py:252 | if self.watch.tip - block[0] + 1 < self.terms.disclosure.payout_confirmations: | -> | if self.watch.tip + block[0] + 1 < self.terms.disclosure.payout_confirmations:
+MISSED counterparty.py:252 | if self.watch.tip - block[0] + 1 < self.terms.disclosure.payout_confirmations: | -> | if self.watch.tip - block[0] + 2 < self.terms.disclosure.payout_confirmations:
+MISSED counterparty.py:260 | log("counterparty", "PAID", **outcome) | -> | pass
+MISSED counterparty.py:300 | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"] | -> | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 6 * offers[-1]["fee"]
+MISSED counterparty.py:300 | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"] | -> | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) >= 5 * offers[-1]["fee"]
+MISSED counterparty.py:300 | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"] | -> | outpaced = bool(offers) and 4 * self.next_fee(vault, 1) > 5 * offers[-1]["fee"]
+MISSED counterparty.py:300 | outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"] | -> | outpaced = bool(offers) and 5 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"]
+MISSED counterparty.py:341 | return sign_fee_child(self.rpc, self.record["payout"], address, fee, wallet=WALLET, version=3) | -> | return sign_fee_child(self.rpc, self.record["payout"], address, fee, wallet=WALLET, version=4)
+MISSED counterparty.py:352 | self.patience.until(lambda: True if self.zenon.timestamp() >= expiry else None, OSError) | -> | self.patience.until(lambda: False if self.zenon.timestamp() >= expiry else None, OSError)
+MISSED counterparty.py:374 | log("counterparty", outcome["status"].upper(), **outcome) | -> | pass
+MISSED counterparty.py:399 | log("counterparty", "SIGNED", payout=self.payout_txid) | -> | pass
+MISSED counterparty.py:423 | kwargs={"tls": self.tls}, daemon=True).start() | -> | kwargs={"tls": self.tls}, daemon=False).start()
+MISSED counterparty.py:424 | log("counterparty", "LISTENING", port=listener.getsockname()[1]) | -> | log("counterparty", "LISTENING", port=listener.getsockname()[2])
+MISSED counterparty.py:424 | log("counterparty", "LISTENING", port=listener.getsockname()[1]) | -> | pass
+MISSED counterparty.py:435 | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0]) | -> | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+MISSED counterparty.py:446 | parser.exit(1, f"Lane A counterparty failed: {failure(error)}\n") | -> | parser.exit(2, f"Lane A counterparty failed: {failure(error)}\n")
+MISSED counterparty.py:447 | print(json.dumps(outcome), flush=True) | -> | pass
+MISSED counterparty.py:447 | print(json.dumps(outcome), flush=True) | -> | print(json.dumps(outcome), flush=False)
+MISSED counterparty.py:451 | main() | -> | pass
+MISSED depositor.py:41 | MEET_SECONDS = 300 | -> | MEET_SECONDS = 301
+MISSED depositor.py:43 | ZENON_LAG_SECONDS = 120 | -> | ZENON_LAG_SECONDS = 121
+MISSED depositor.py:61 | self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False) | -> | self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=True)
+MISSED depositor.py:62 | self.patience = Patience("depositor", config.get("poll_seconds", 5)) | -> | self.patience = Patience("depositor", config.get("poll_seconds", 6))
+MISSED depositor.py:66 | open_wallet(self.rpc, WALLET) | -> | pass
+MISSED depositor.py:67 | open_wallet(self.rpc, REFUND_WALLET, blank=True) | -> | open_wallet(self.rpc, REFUND_WALLET, blank=False)
+MISSED depositor.py:67 | open_wallet(self.rpc, REFUND_WALLET, blank=True) | -> | pass
+MISSED depositor.py:77 | raise OSError("The counterparty gave no answer") | -> | pass
+MISSED depositor.py:79 | require(isinstance(response, dict) and len(response) == 1, "The counterparty gave an invalid answer") | -> | pass
+MISSED depositor.py:79 | require(isinstance(response, dict) and len(response) == 1, "The counterparty gave an invalid answer") | -> | require(isinstance(response, dict) or len(response) == 1, "The counterparty gave an invalid answer")
+MISSED depositor.py:81 | raise PeerRefusal(f"The counterparty refused {op}: {response['error']}") | -> | pass
+MISSED depositor.py:87 | require_by_now(self.zenon_lag is None or time.time() - timestamp <= self.zenon_lag, | -> | require_by_now(self.zenon_lag is None or time.time() - timestamp < self.zenon_lag,
+MISSED depositor.py:89 | return True | -> | return False
+MISSED depositor.py:119 | require(time.monotonic() < deadline, "The counterparty did not answer") | -> | require(time.monotonic() <= deadline, "The counterparty did not answer")
+MISSED depositor.py:142 | funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 0, | -> | funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 1,
+MISSED depositor.py:143 | {"fee_rate": fee / 1_000}, True, wallet=WALLET) | -> | {"fee_rate": fee / 1_000}, False, wallet=WALLET)
+MISSED depositor.py:144 | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET) | -> | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], False, "DEFAULT", True, True, wallet=WALLET)
+MISSED depositor.py:144 | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET) | -> | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", False, True, wallet=WALLET)
+MISSED depositor.py:144 | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET) | -> | signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, False, wallet=WALLET)
+MISSED depositor.py:145 | require(signed["complete"], "The wallet could not sign the funding") | -> | pass
+MISSED depositor.py:148 | require(vault["value"] * COIN == self.terms.vault_sats, "The wallet changed the vault's amount") | -> | pass
+MISSED depositor.py:155 | if self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], True) is None: | -> | if self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], False) is None:
+MISSED depositor.py:157 | log("depositor", "FUNDING_SENT", **self.outpoint) | -> | pass
+MISSED depositor.py:160 | log("depositor", "FUNDED", height=block.height, block=block.block_hash) | -> | pass
+MISSED depositor.py:190 | require(self.rpc.call("getblockcount") + 1 < funding.height + REFUND_DELAY, "The refund can be sent") | -> | require(self.rpc.call("getblockcount") + 2 < funding.height + REFUND_DELAY, "The refund can be sent")
+MISSED depositor.py:205 | require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain") | -> | pass
+MISSED depositor.py:228 | fee = first_fee(self.rpc, 0, PAYOUT_VSIZE + LARGEST_CHILD_VSIZE, self.terms.refund.refund_inclusion_blocks) | -> | fee = first_fee(self.rpc, 1, PAYOUT_VSIZE + LARGEST_CHILD_VSIZE, self.terms.refund.refund_inclusion_blocks)
+MISSED depositor.py:235 | log("depositor", "LOCK_ACCEPTED", ptlc_id=lock.ptlc_id, expiry=lock.expiry, now=lock.timestamp) | -> | pass
+MISSED depositor.py:240 | refund_key=self.record["refund_key"][2:], base_point=self.record["base_point"], | -> | refund_key=self.record["refund_key"][3:], base_point=self.record["base_point"],
+MISSED depositor.py:257 | log("depositor", "SIGNED", payout=self.payout_txid) | -> | pass
+MISSED depositor.py:282 | if self.watch.tip - block[0] + 1 < self.terms.refund.refund_confirmations: | -> | if self.watch.tip + block[0] + 1 < self.terms.refund.refund_confirmations:
+MISSED depositor.py:282 | if self.watch.tip - block[0] + 1 < self.terms.refund.refund_confirmations: | -> | if self.watch.tip - block[0] + 2 < self.terms.refund.refund_confirmations:
+MISSED depositor.py:293 | log("depositor", "REFUNDED", **outcome) | -> | pass
+MISSED depositor.py:311 | elif self.watch.tip + 1 >= funding.height + REFUND_DELAY: | -> | elif self.watch.tip + 2 >= funding.height + REFUND_DELAY:
+MISSED depositor.py:337 | payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:])) | -> | payout = self.rpc.call("getrawtransaction", self.payout_txid, True, *(() if block is None else block[1:]))
+MISSED depositor.py:367 | log("depositor", outcome["status"].upper(), **outcome) | -> | pass
+MISSED depositor.py:387 | if 0 < self.record["expiry"] - time.time() <= budget.refund_inclusion_blocks * budget.bitcoin_block_seconds: | -> | if 1 < self.record["expiry"] - time.time() <= budget.refund_inclusion_blocks * budget.bitcoin_block_seconds:
+MISSED depositor.py:426 | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0]) | -> | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+MISSED depositor.py:435 | if args.address: | -> | if not (args.address):
+MISSED depositor.py:437 | open_wallet(rpc, WALLET) | -> | pass
+MISSED depositor.py:438 | print(rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)) | -> | pass
+MISSED depositor.py:444 | parser.exit(1, f"Lane A depositor failed: {failure(error)}\n") | -> | parser.exit(2, f"Lane A depositor failed: {failure(error)}\n")
+MISSED depositor.py:445 | print(json.dumps(outcome), flush=True) | -> | pass
+MISSED depositor.py:445 | print(json.dumps(outcome), flush=True) | -> | print(json.dumps(outcome), flush=False)
+MISSED depositor.py:449 | main() | -> | pass
+MISSED peer.py:46 | MAX_LINE = 8_192 | -> | MAX_LINE = 8193
+MISSED peer.py:49 | PEER_TIMEOUT = 300 | -> | PEER_TIMEOUT = 301
+MISSED peer.py:51 | HANDSHAKE_TIMEOUT = 10 | -> | HANDSHAKE_TIMEOUT = 11
+MISSED peer.py:54 | MAX_CONNECTIONS = 16 | -> | MAX_CONNECTIONS = 17
+MISSED peer.py:108 | self._closed = True | -> | self._closed = False
+MISSED peer.py:117 | raise SignerStopped | -> | pass
+MISSED peer.py:121 | response = self._process.stdout.readline(MAX_LINE + 1) | -> | response = self._process.stdout.readline(MAX_LINE + 2)
+MISSED peer.py:121 | response = self._process.stdout.readline(MAX_LINE + 1) | -> | response = self._process.stdout.readline(MAX_LINE - 1)
+MISSED peer.py:123 | raise SignerStopped from None | -> | pass
+MISSED peer.py:124 | if not 0 < len(response) <= MAX_LINE or not response.endswith(b"\n"): | -> | if not 0 < len(response) < MAX_LINE or not response.endswith(b"\n"):
+MISSED peer.py:124 | if not 0 < len(response) <= MAX_LINE or not response.endswith(b"\n"): | -> | if not 0 < len(response) <= MAX_LINE and not response.endswith(b"\n"):
+MISSED peer.py:124 | if not 0 < len(response) <= MAX_LINE or not response.endswith(b"\n"): | -> | if not 0 <= len(response) <= MAX_LINE or not response.endswith(b"\n"):
+MISSED peer.py:124 | if not 0 < len(response) <= MAX_LINE or not response.endswith(b"\n"): | -> | if not 1 < len(response) <= MAX_LINE or not response.endswith(b"\n"):
+MISSED peer.py:135 | return refusal(str(error)), len(line) <= MAX_LINE and line.endswith(b"\n") | -> | return refusal(str(error)), len(line) < MAX_LINE and line.endswith(b"\n")
+MISSED peer.py:146 | raise ValueError("this Python has no TLS 1.3") | -> | pass
+MISSED peer.py:165 | do_handshake_on_connect=False) | -> | do_handshake_on_connect=True)
+MISSED peer.py:171 | (channel or connection).close() | -> | (channel and connection).close()
+MISSED peer.py:172 | if isinstance(error, OSError): | -> | if not (isinstance(error, OSError)):
+MISSED peer.py:174 | raise OSError("the TLS handshake failed") from None | -> | pass
+MISSED peer.py:194 | while b"\n" not in self._pending and len(self._pending) <= MAX_LINE: | -> | while b"\n" not in self._pending and len(self._pending) < MAX_LINE:
+MISSED peer.py:196 | if remaining <= 0: | -> | if remaining < 0:
+MISSED peer.py:197 | raise socket.timeout("the request did not arrive in time") | -> | pass
+MISSED peer.py:199 | chunk = self._connection.recv(4_096) | -> | chunk = self._connection.recv(4097)
+MISSED peer.py:204 | end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 1, MAX_LINE + 1) | -> | end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 1, MAX_LINE + 2)
+MISSED peer.py:204 | end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 1, MAX_LINE + 1) | -> | end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 2, MAX_LINE + 1)
+MISSED peer.py:204 | end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 1, MAX_LINE + 1) | -> | end = min(self._pending.find(b"\n") + 1 or MAX_LINE - 1, MAX_LINE + 1)
+MISSED peer.py:209 | def linger(connection, limit=65_536, seconds=1): | -> | def linger(connection, limit=65537, seconds=1):
+MISSED peer.py:209 | def linger(connection, limit=65_536, seconds=1): | -> | def linger(connection, limit=65_536, seconds=2):
+MISSED peer.py:219 | while limit > 0: | -> | while limit > 1:
+MISSED peer.py:219 | while limit > 0: | -> | while limit >= 0:
+MISSED peer.py:220 | chunk = connection.recv(min(limit, 4_096)) | -> | chunk = connection.recv(max(limit, 4_096))
+MISSED peer.py:220 | chunk = connection.recv(min(limit, 4_096)) | -> | chunk = connection.recv(min(limit, 4097))
+MISSED peer.py:221 | if not chunk: | -> | if chunk:
+MISSED peer.py:242 | linger(connection) | -> | pass
+MISSED peer.py:283 | stopped.wait(1) | -> | stopped.wait(2)
+MISSED peer.py:287 | elif places.acquire(blocking=False): | -> | elif places.acquire(blocking=True):
+MISSED peer.py:309 | line = requests.readline(MAX_LINE + 1) | -> | line = requests.readline(MAX_LINE + 2)
+MISSED peer.py:309 | line = requests.readline(MAX_LINE + 1) | -> | line = requests.readline(MAX_LINE - 1)
+MISSED peer.py:315 | if not going_on: | -> | if going_on:
+MISSED peer.py:321 | if host.startswith("[") and host.endswith("]"): | -> | if host.startswith("[") or host.endswith("]"):
+MISSED peer.py:321 | if host.startswith("[") and host.endswith("]"): | -> | if not (host.startswith("[") and host.endswith("]")):
+MISSED peer.py:322 | host = host[1:-1] | -> | host = host[1:-2]
+MISSED peer.py:322 | host = host[1:-1] | -> | host = host[2:-1]
+MISSED peer.py:323 | if not separator or not host or not port.isdigit() or int(port) > 65_535: | -> | if not separator and not host or not port.isdigit() or int(port) > 65_535:
+MISSED peer.py:323 | if not separator or not host or not port.isdigit() or int(port) > 65_535: | -> | if not separator or not host and not port.isdigit() or int(port) > 65_535:
+MISSED peer.py:323 | if not separator or not host or not port.isdigit() or int(port) > 65_535: | -> | if not separator or not host or not port.isdigit() and int(port) > 65_535:
+MISSED peer.py:323 | if not separator or not host or not port.isdigit() or int(port) > 65_535: | -> | if not separator or not host or not port.isdigit() or int(port) > 65536:
+MISSED peer.py:323 | if not separator or not host or not port.isdigit() or int(port) > 65_535: | -> | if not separator or not host or not port.isdigit() or int(port) >= 65_535:
+MISSED peer.py:324 | raise argparse.ArgumentTypeError("expected HOST:PORT") | -> | pass
+MISSED peer.py:339 | raise argparse.ArgumentTypeError("expected a number of seconds") from None | -> | pass
+MISSED peer.py:340 | if not 0 < seconds <= 86_400: | -> | if not 0 < seconds < 86_400:
+MISSED peer.py:340 | if not 0 < seconds <= 86_400: | -> | if not 0 < seconds <= 86401:
+MISSED peer.py:340 | if not 0 < seconds <= 86_400: | -> | if not 0 <= seconds <= 86_400:
+MISSED peer.py:341 | raise argparse.ArgumentTypeError("expected more than 0 and at most 86400 seconds") | -> | pass
+MISSED peer.py:364 | return process.wait(timeout=5) | -> | return process.wait(timeout=6)
+MISSED peer.py:368 | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0]) | -> | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+MISSED private_zenon.py:30 | "PTLC": ("e59f1e97f1096a18c2bc8421345b2633b11b839adb153e96dc65034c95f83f8d", 1), | -> | "PTLC": ("e59f1e97f1096a18c2bc8421345b2633b11b839adb153e96dc65034c95f83f8d", 2),
+MISSED private_zenon.py:31 | "Accelerator": ("6d2b1e6cb4025f2f45533f0fe22e9b7ce2014d91cc960471045fa64eee5a6ba3", 0), | -> | "Accelerator": ("6d2b1e6cb4025f2f45533f0fe22e9b7ce2014d91cc960471045fa64eee5a6ba3", 1),
+MISSED private_zenon.py:32 | "HTLC": ("ceb7e3808ef17ea910adda2f3ab547be4cdfb54de8400ce3683258d06be1354b", 0), | -> | "HTLC": ("ceb7e3808ef17ea910adda2f3ab547be4cdfb54de8400ce3683258d06be1354b", 1),
+MISSED private_zenon.py:33 | "Bridge and Liquidity": ("ddd43466769461c5b5d109c639da0f50a7eeb96ad6e7274b1928a35c431d7b1b", 0), | -> | "Bridge and Liquidity": ("ddd43466769461c5b5d109c639da0f50a7eeb96ad6e7274b1928a35c431d7b1b", 1),
+MISSED private_zenon.py:34 | "Dynamic Plasma": (f"{2:064x}", 10), | -> | "Dynamic Plasma": (f"{2:064x}", 11),
+MISSED private_zenon.py:36 | UNIT = 10 ** 8 | -> | UNIT = 10 ** 9
+MISSED private_zenon.py:36 | UNIT = 10 ** 8 | -> | UNIT = 11 ** 8
+MISSED private_zenon.py:38 | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT | -> | PILLAR_ZNN, WALLET_QSR = 15001 * UNIT, 105 * UNIT
+MISSED private_zenon.py:38 | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT | -> | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 // UNIT
+MISSED private_zenon.py:38 | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT | -> | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 106 * UNIT
+MISSED private_zenon.py:38 | PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT | -> | PILLAR_ZNN, WALLET_QSR = 15_000 // UNIT, 105 * UNIT
+MISSED private_zenon.py:45 | timestamp = int(time.time()) - 10 | -> | timestamp = int(time.time()) + 10
+MISSED private_zenon.py:45 | timestamp = int(time.time()) - 10 | -> | timestamp = int(time.time()) - 11
+MISSED private_zenon.py:46 | fused = {pillar: 5_000 * UNIT, **dict.fromkeys(funds, WALLET_QSR)} | -> | fused = {pillar: 5001 * UNIT, **dict.fromkeys(funds, WALLET_QSR)}
+MISSED private_zenon.py:46 | fused = {pillar: 5_000 * UNIT, **dict.fromkeys(funds, WALLET_QSR)} | -> | fused = {pillar: 5_000 // UNIT, **dict.fromkeys(funds, WALLET_QSR)}
+MISSED private_zenon.py:54 | {"Id": spork, "Name": name, "Description": name, "Activated": True, "EnforcementHeight": height} | -> | {"Id": spork, "Name": name, "Description": name, "Activated": False, "EnforcementHeight": height}
+MISSED private_zenon.py:60 | "GiveDelegateRewardPercentage": 100, "PillarType": 1}], | -> | "GiveDelegateRewardPercentage": 100, "PillarType": 2}],
+MISSED private_zenon.py:60 | "GiveDelegateRewardPercentage": 100, "PillarType": 1}], | -> | "GiveDelegateRewardPercentage": 101, "PillarType": 1}],
+MISSED private_zenon.py:64 | {"Owner": address, "Id": f"{number:064x}", "Amount": amount, "withdrawHeight": 1, | -> | {"Owner": address, "Id": f"{number:064x}", "Amount": amount, "withdrawHeight": 2,
+MISSED private_zenon.py:65 | "beneficiaryAddress": address} for number, (address, amount) in enumerate(fused.items(), 1)]}, | -> | "beneficiaryAddress": address} for number, (address, amount) in enumerate(fused.items(), 2)]},
+MISSED private_zenon.py:69 | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT, | -> | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 10 * UNIT,
+MISSED private_zenon.py:69 | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT, | -> | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 // UNIT,
+MISSED private_zenon.py:69 | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT, | -> | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 11 ** 9 * UNIT,
+MISSED private_zenon.py:69 | "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT, | -> | "TotalSupply": sum(held.get(token, 1) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT,
+MISSED private_zenon.py:70 | "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token} | -> | "Decimals": 8, "IsMintable": False, "IsBurnable": True, "IsUtility": True, "TokenStandard": token}
+MISSED private_zenon.py:70 | "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token} | -> | "Decimals": 8, "IsMintable": True, "IsBurnable": False, "IsUtility": True, "TokenStandard": token}
+MISSED private_zenon.py:70 | "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token} | -> | "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": False, "TokenStandard": token}
+MISSED private_zenon.py:70 | "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token} | -> | "Decimals": 9, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token}
+MISSED private_zenon.py:76 | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0]) | -> | parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+MISSED private_zenon.py:84 | require(terms.znn_token == ZNN, "The network has no other token than ZNN to swap") | -> | pass
+MISSED private_zenon.py:84 | require(terms.znn_token == ZNN, "The network has no other token than ZNN to swap") | -> | require(terms.znn_token != ZNN, "The network has no other token than ZNN to swap")
+MISSED private_zenon.py:86 | require(len(accounts) == 3, "The pillar and the parties need an account each") | -> | pass
+MISSED private_zenon.py:86 | require(len(accounts) == 3, "The pillar and the parties need an account each") | -> | require(len(accounts) != 3, "The pillar and the parties need an account each")
+MISSED private_zenon.py:86 | require(len(accounts) == 3, "The pillar and the parties need an account each") | -> | require(len(accounts) == 4, "The pillar and the parties need an account each")
+MISSED private_zenon.py:90 | args.depositor: 0, args.counterparty: int(terms.znn_amount)}), indent=2)) | -> | args.depositor: 0, args.counterparty: int(terms.znn_amount)}), indent=3))
+MISSED private_zenon.py:90 | args.depositor: 0, args.counterparty: int(terms.znn_amount)}), indent=2)) | -> | args.depositor: 1, args.counterparty: int(terms.znn_amount)}), indent=2))
+MISSED private_zenon.py:94 | main() | -> | pass
+MISSED signer.py:14 | super().__init__(f"The signer refused {op}: {reason}") | -> | pass
+MISSED signer.py:22 | party = () if role is None else (role, str(state)) | -> | party = () if role is not None else (role, str(state))
+MISSED signer.py:28 | line = json.dumps({"op": op, **fields}, separators=(",", ":")).encode("ascii") + b"\n" | -> | line = json.dumps({"op": op, **fields}, separators=(",", ":")).encode("ascii") - b"\n"
+MISSED signer.py:29 | require(len(line) <= MAX_LINE, "Oversize signer request") | -> | pass
+MISSED signer.py:29 | require(len(line) <= MAX_LINE, "Oversize signer request") | -> | require(len(line) < MAX_LINE, "Oversize signer request")
+MISSED signer.py:31 | if set(response) == {"error"}: | -> | if not (set(response) == {"error"}):
+MISSED signer.py:31 | if set(response) == {"error"}: | -> | if set(response) != {"error"}:
+MISSED signer.py:32 | raise SignerRefusal(op, response["error"]) | -> | pass
+MISSED signer.py:36 | self._signer.close() | -> | pass
+MISSED signer.py:38 | self._process.wait(timeout=5) | -> | pass
+MISSED signer.py:38 | self._process.wait(timeout=5) | -> | self._process.wait(timeout=6)
+MISSED signer.py:40 | self._process.kill() | -> | pass
+MISSED signer.py:41 | self._process.wait() | -> | pass
+MISSED signer.py:47 | self.close() | -> | pass
+MISSED swap.py:34 | MAX_WALLET_LINE = 8_192 | -> | MAX_WALLET_LINE = 8193
+MISSED swap.py:37 | BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180 | -> | BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 181
+MISSED swap.py:37 | BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180 | -> | BITCOIN_PEERS, PEER_SILENCE_SECONDS = 4, 180
+MISSED swap.py:59 | require(all(type(value) is int and value > 0 for value in ( | -> | require(all(type(value) is int and value > 1 for value in (
+MISSED swap.py:65 | require(self.lock_seconds > max(self.refund.seconds(REFUND_DELAY), claim_seconds), | -> | require(self.lock_seconds >= max(self.refund.seconds(REFUND_DELAY), claim_seconds),
+MISSED swap.py:67 | require(self.disclosure.funding_confirmations <= self.payout_blocks, | -> | require(self.disclosure.funding_confirmations < self.payout_blocks,
+MISSED swap.py:70 | require(self.fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS), | -> | require(self.fee_limit > max(self.first_refund_fee, TAPROOT_DUST_SATS),
+MISSED swap.py:113 | return self.vault_sats // 3 ** blocks_left if blocks_left > 0 else 0 | -> | return self.vault_sats // 3 ** blocks_left if blocks_left > 0 else 1
+MISSED swap.py:130 | return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode("ascii")).hexdigest() | -> | return hashlib.sha256(json.dumps(asdict(self), sort_keys=False).encode("ascii")).hexdigest()
+MISSED swap.py:207 | self._owner.close() | -> | pass
+MISSED swap.py:210 | self._owner.close() | -> | pass
+MISSED swap.py:212 | self._owner.truncate(0) | -> | self._owner.truncate(1)
+MISSED swap.py:238 | replace_private(self._path, json.dumps(merged, sort_keys=True) + "\n") | -> | replace_private(self._path, json.dumps(merged, sort_keys=False) + "\n")
+MISSED swap.py:253 | require(type(value) is str and len(value) == 2 * size and set(value) <= set(string.hexdigits.lower()), | -> | require(type(value) is str and len(value) == 2 * size and set(value) < set(string.hexdigits.lower()),
+MISSED swap.py:304 | line = self._process.stdout.readline(MAX_WALLET_LINE + 1) | -> | line = self._process.stdout.readline(MAX_WALLET_LINE + 2)
+MISSED swap.py:304 | line = self._process.stdout.readline(MAX_WALLET_LINE + 1) | -> | line = self._process.stdout.readline(MAX_WALLET_LINE - 1)
+MISSED swap.py:305 | if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"): | -> | if not 0 < len(line) < MAX_WALLET_LINE or not line.endswith("\n"):
+MISSED swap.py:305 | if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"): | -> | if not 0 <= len(line) <= MAX_WALLET_LINE or not line.endswith("\n"):
+MISSED swap.py:305 | if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"): | -> | if not 1 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"):
+MISSED swap.py:313 | raise WalletClosed from None | -> | pass
+MISSED swap.py:337 | expiry=expiry)["ptlc_id"], 32, "PTLC ID") | -> | expiry=expiry)["ptlc_id"], 33, "PTLC ID")
+MISSED swap.py:354 | self._process.kill() | -> | pass
+MISSED swap.py:355 | self._process.communicate() | -> | pass
+MISSED swap.py:361 | self.close() | -> | pass
+MISSED swap.py:421 | def call(self, method, *params, wallet=False, **options): | -> | def call(self, method, *params, wallet=True, **options):
+MISSED swap.py:437 | def connect(config, terms, timeout=120): | -> | def connect(config, terms, timeout=121):
+MISSED swap.py:440 | deadline = time.monotonic() + timeout | -> | deadline = time.monotonic() - timeout
+MISSED swap.py:441 | while True: | -> | while False:
+MISSED swap.py:447 | require(time.monotonic() < deadline, "The Bitcoin node is not ready") | -> | pass
+MISSED swap.py:447 | require(time.monotonic() < deadline, "The Bitcoin node is not ready") | -> | require(time.monotonic() <= deadline, "The Bitcoin node is not ready")
+MISSED swap.py:448 | time.sleep(0.5) | -> | time.sleep(1.5)
+MISSED swap.py:449 | require(rpc.call("getblockhash", 0) == terms.bitcoin_genesis, "The Bitcoin node follows another chain") | -> | pass
+MISSED swap.py:449 | require(rpc.call("getblockhash", 0) == terms.bitcoin_genesis, "The Bitcoin node follows another chain") | -> | require(rpc.call("getblockhash", 1) == terms.bitcoin_genesis, "The Bitcoin node follows another chain")
+MISSED swap.py:462 | def open_wallet(rpc, name, *, blank=False): | -> | def open_wallet(rpc, name, *, blank=True):
+MISSED swap.py:484 | if not peer["inbound"] and now - peer["lastrecv"] <= PEER_SILENCE_SECONDS] | -> | if not peer["inbound"] and now - peer["lastrecv"] < PEER_SILENCE_SECONDS]
+MISSED swap.py:513 | self._rpc, self._start = rpc, max(0, height - REFUND_DELAY) | -> | self._rpc, self._start = rpc, max(1, height - REFUND_DELAY)
+MISSED swap.py:525 | return self.tip > version["sent_at"] and self._blocks[-1][2] > version["time"] | -> | return self.tip > version["sent_at"] and self._blocks[-1][2] >= version["time"]
+MISSED swap.py:529 | return self._rpc.call("getblockheader", block)["confirmations"] > 0 | -> | return self._rpc.call("getblockheader", block)["confirmations"] > 1
+MISSED swap.py:529 | return self._rpc.call("getblockheader", block)["confirmations"] > 0 | -> | return self._rpc.call("getblockheader", block)["confirmations"] >= 0
+MISSED swap.py:542 | self._blocks.pop() | -> | pass
+MISSED swap.py:550 | return self._rpc.call("getblock", name, 1) | -> | return self._rpc.call("getblock", name, 2)
+MISSED swap.py:601 | last = versions[-1]["fee"] if versions else 0 | -> | last = versions[-1]["fee"] if versions else 1
+MISSED swap.py:615 | known = rpc.call("getprioritisedtransactions").get(txid, {}).get("fee_delta", 0) | -> | known = rpc.call("getprioritisedtransactions").get(txid, {}).get("fee_delta", 1)
+MISSED swap.py:623 | if isinstance(error, RegtestError): | -> | if not (isinstance(error, RegtestError)):
+MISSED swap.py:633 | print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True) | -> | print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=False), file=sys.stderr, flush=True)
+MISSED swap.py:633 | print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True) | -> | print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=False)
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 < value < (1 << 64) - 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 < value <= (1 << 64) + 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 < value <= (1 << 64) - 2
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 < value <= (1 << 65) - 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 < value <= (2 << 64) - 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 0 <= value <= (1 << 64) - 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int and 1 < value <= (1 << 64) - 1
+MISSED timing.py:57 | require(all(type(value) is int and 0 < value <= (1 << 64) - 1 | -> | require(all(type(value) is int or 0 < value <= (1 << 64) - 1
+MISSED timing.py:64 | require(len({value is None for value in lock}) == 1, "Incomplete Zenon PTLC observation") | -> | require(len({value is not None for value in lock}) == 1, "Incomplete Zenon PTLC observation")
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 < self.expiry < (1 << 63) - 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) + 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 2,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 64) - 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 < self.expiry <= (2 << 63) - 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 0 <= self.expiry <= (1 << 63) - 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int and 1 < self.expiry <= (1 << 63) - 1,
+MISSED timing.py:66 | require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1, | -> | require(type(self.expiry) is int or 0 < self.expiry <= (1 << 63) - 1,
+MISSED timing.py:68 | require(type(self.lock_height) is int and 0 < self.lock_height <= self.height, | -> | require(type(self.lock_height) is int and 1 < self.lock_height <= self.height,
+MISSED timing.py:112 | low, high = 0, block_seconds | -> | low, high = 1, block_seconds
+MISSED timing.py:113 | while late_probability(blocks, high, block_seconds) > tolerance: | -> | while late_probability(blocks, high, block_seconds) >= tolerance:
+MISSED timing.py:114 | low, high = high, 2 * high | -> | low, high = high, 3 * high
+MISSED timing.py:117 | if late_probability(blocks, middle, block_seconds) > tolerance: | -> | if late_probability(blocks, middle, block_seconds) >= tolerance:
+MISSED timing.py:145 | require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3, | -> | require(type(self.tolerance) is float and 1e-12 < self.tolerance <= 1e-3,
+MISSED timing.py:145 | require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3, | -> | require(type(self.tolerance) is float and 1e-12 <= self.tolerance < 1e-3,
+MISSED timing.py:145 | require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3, | -> | require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-4,
+MISSED timing.py:145 | require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3, | -> | require(type(self.tolerance) is float and 1e-13 <= self.tolerance <= 1e-3,
+MISSED timing.py:156 | require(approved_lock.expiry is not None and withdrawal.source_network == f"zenon:{approved_lock.chain_id}" and | -> | require(approved_lock.expiry is not None and withdrawal.source_network == f"zenon:{approved_lock.chain_id}" or
+MISSED timing.py:156 | require(approved_lock.expiry is not None and withdrawal.source_network == f"zenon:{approved_lock.chain_id}" and | -> | require(approved_lock.expiry is not None or withdrawal.source_network == f"zenon:{approved_lock.chain_id}" and
+MISSED timing.py:161 | require(current.expiry is not None, "The Zenon PTLC is absent from the current frontier") | -> | pass
+MISSED timing.py:164 | require_current_lock() | -> | pass
+MISSED timing.py:169 | require_by_now(rpc.call("getbestblockhash") == best, "The Bitcoin tip moved during the check") | -> | pass
+MISSED timing.py:169 | require_by_now(rpc.call("getbestblockhash") == best, "The Bitcoin tip moved during the check") | -> | require_by_now(rpc.call("getbestblockhash") != best, "The Bitcoin tip moved during the check")
+MISSED timing.py:171 | require_current_lock() | -> | pass
+MISSED timing.py:216 | blocks_to_maturity = max(1, funding.height + REFUND_DELAY - tip_height) | -> | blocks_to_maturity = max(2, funding.height + REFUND_DELAY - tip_height)
+MISSED timing.py:239 | claim_ready_time = approved_lock.timestamp + budget.bitcoin_wait_seconds + budget.zenon_claim_seconds | -> | claim_ready_time = approved_lock.timestamp + budget.bitcoin_wait_seconds - budget.zenon_claim_seconds
+MISSED timing.py:239 | claim_ready_time = approved_lock.timestamp + budget.bitcoin_wait_seconds + budget.zenon_claim_seconds | -> | claim_ready_time = approved_lock.timestamp - budget.bitcoin_wait_seconds + budget.zenon_claim_seconds
+MISSED timing.py:240 | require(claim_ready_time < approved_lock.expiry, "Zenon claim budget reaches PTLC expiration") | -> | pass
+MISSED timing.py:240 | require(claim_ready_time < approved_lock.expiry, "Zenon claim budget reaches PTLC expiration") | -> | require(claim_ready_time <= approved_lock.expiry, "Zenon claim budget reaches PTLC expiration")

@@ -1,3 +1,4 @@
+import argparse
 import errno
 import json
 import os
@@ -13,7 +14,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from lane_a.peer import MAX_CONNECTIONS, MAX_LINE, PinnedTls, listen_for_peers, open_listener, request_peer
+from lane_a.peer import (
+    MAX_CONNECTIONS, MAX_LINE, PinnedTls, listen_for_peers, open_listener, parse_address, request_peer,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -205,6 +208,15 @@ class ListenTests(unittest.TestCase):
             status, output, error = refused_options("--listen", address)
             self.assertEqual((status, output), (2, ""), address)
             self.assertIn("outside loopback the party listens only with", error)
+
+    def test_an_address_has_a_host_and_a_port(self):
+        for text, address in (("192.0.2.1:9737", ("192.0.2.1", 9_737)), ("[2001:db8::1]:0", ("2001:db8::1", 0)),
+                              ("party.example:65535", ("party.example", 65_535))):
+            self.assertEqual(parse_address(text), address)
+        for text in ("9737", ":9737", "[]:9737", "party.example", "party.example:", "party.example:x",
+                     "party.example:65536"):
+            with self.subTest(text=text), self.assertRaisesRegex(argparse.ArgumentTypeError, "expected HOST:PORT"):
+                parse_address(text)
 
     def test_a_party_listens_on_either_kind_of_address(self):
         for host, family in (("192.0.2.1", socket.AF_INET), ("2001:db8::1", socket.AF_INET6)):

@@ -1,0 +1,107 @@
+MISSED main.go:53 | maxRequest          = 16 << 10 | -> | maxRequest          = 16 << 11
+MISSED main.go:53 | maxRequest          = 16 << 10 | -> | maxRequest          = 17 << 10
+MISSED main.go:54 | maxResponse         = 4 << 20 | -> | maxResponse         = 4 << 21
+MISSED main.go:54 | maxResponse         = 4 << 20 | -> | maxResponse         = 5 << 20
+MISSED main.go:56 | maxCalls            = 16 // how many of the contract's blocks to ask for at a time | -> | maxCalls            = 17
+MISSED main.go:57 | amountDigits        = 77 | -> | amountDigits        = 78
+MISSED main.go:58 | nodeTimeout         = 15 * time.Second | -> | nodeTimeout         = 15 / time.Second
+MISSED main.go:58 | nodeTimeout         = 15 * time.Second | -> | nodeTimeout         = 16 * time.Second
+MISSED main.go:59 | stopSeconds         = 5       // how long the last wallet may take to stop | -> | stopSeconds         = 6
+MISSED main.go:60 | maxWait             = 5       // how many Momentums may leave a block out, although the first one usually takes it | -> | maxWait             = 6
+MISSED main.go:61 | maxBelow            = 16      // how many blocks to look at below those of a job, as they may be pending too | -> | maxBelow            = 17
+MISSED main.go:62 | stretch      uint64 = 1 << 12 // how many nonces a processor tries before it looks up | -> | stretch      uint64 = 1 << 13
+MISSED main.go:62 | stretch      uint64 = 1 << 12 // how many nonces a processor tries before it looks up | -> | stretch      uint64 = 2 << 12
+MISSED main.go:91 | params = []any{} | -> | 
+MISSED main.go:93 | body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) | -> | body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 2, "method": method, "params": params})
+MISSED main.go:101 | defer response.Body.Close() | -> | 
+MISSED main.go:257 | if block.Height != from+uint64(i) || i > 0 && block.Previous != page.List[i-1].Hash { | -> | if block.Height != from+uint64(i) && i > 0 && block.Previous != page.List[i-1].Hash {
+MISSED main.go:257 | if block.Height != from+uint64(i) || i > 0 && block.Previous != page.List[i-1].Hash { | -> | if block.Height != from+uint64(i) || i > 1 && block.Previous != page.List[i-1].Hash {
+MISSED main.go:260 | if block.Confirmation == nil { | -> | if !(block.Confirmation == nil) {
+MISSED main.go:260 | if block.Confirmation == nil { | -> | if block.Confirmation != nil {
+MISSED main.go:264 | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height - 1}, &page.List[i] | -> | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height + 1}, &page.List[i]
+MISSED main.go:264 | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height - 1}, &page.List[i] | -> | at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height - 2}, &page.List[i]
+MISSED main.go:265 | break | -> | continue
+MISSED main.go:332 | from = min(from, block.Height) | -> | from = max(from, block.Height)
+MISSED main.go:334 | if n := len(blocks); n > 0 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height { | -> | if n := len(blocks); n > 1 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height {
+MISSED main.go:339 | continue | -> | break
+MISSED main.go:356 | delete(p.waiting, block.Hash) // Otherwise the next request goes on with it at once. | -> | 
+MISSED main.go:391 | continue | -> | break
+MISSED main.go:423 | if block.Height != after.Height+1 || block.PreviousHash != after.Hash { | -> | if block.Height != after.Height+1 && block.PreviousHash != after.Hash {
+MISSED main.go:424 | continue | -> | break
+MISSED main.go:431 | return types.ZeroHash, false, err | -> | return types.ZeroHash, true, err
+MISSED main.go:443 | if first := firstPending(at.before); first >= 0 { | -> | if first := firstPending(at.before); first > 0 {
+MISSED main.go:444 | taken = at.before[first].Height - 1 | -> | taken = at.before[first].Height - 2
+MISSED main.go:448 | continue | -> | break
+MISSED main.go:490 | return 0, 0, err | -> | return 0, 1, err
+MISSED main.go:490 | return 0, 0, err | -> | return 1, 0, err
+MISSED main.go:495 | held += block.Fused | -> | held -= block.Fused
+MISSED main.go:501 | spare := min(own, available) | -> | spare := max(own, available)
+MISSED main.go:502 | return max(min(asked.Fused, available), min(spare, 2*asked.Fused), spare-min(spare, asked.Fused)) | -> | return max(min(asked.Fused, available), min(spare, 3*asked.Fused), spare-min(spare, asked.Fused))
+MISSED main.go:513 | return 0, 0, err | -> | return 0, 1, err
+MISSED main.go:513 | return 0, 0, err | -> | return 1, 0, err
+MISSED main.go:515 | fused = offer(account.Plasma - min(account.Plasma, held)) | -> | fused = offer(account.Plasma + min(account.Plasma, held))
+MISSED main.go:517 | if now.Version < dynamic { | -> | if !(now.Version < dynamic) {
+MISSED main.go:522 | worked, work := at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused), uint64(1) | -> | worked, work := at.stuck.Plasma-max(at.stuck.Plasma, at.stuck.Fused), uint64(1)
+MISSED main.go:522 | worked, work := at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused), uint64(1) | -> | worked, work := at.stuck.Plasma-min(at.stuck.Plasma, at.stuck.Fused), uint64(2)
+MISSED main.go:523 | if worked > 0 { | -> | if worked > 1 {
+MISSED main.go:524 | work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8 | -> | 
+MISSED main.go:524 | work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8 | -> | work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/9
+MISSED main.go:524 | work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8 | -> | work = 2*worked - asked.Base*perWork/pow.PriceScaleFactor/8
+MISSED main.go:524 | work = 2*worked + asked.Base*perWork/pow.PriceScaleFactor/8 | -> | work = 3*worked + asked.Base*perWork/pow.PriceScaleFactor/8
+MISSED main.go:532 | stuck.Mul(stuck, product(asked.Base)).Div(stuck, product(max(1, at.stuck.BasePlasma))) | -> | stuck.Mul(stuck, product(asked.Base)).Div(stuck, product(max(2, at.stuck.BasePlasma)))
+MISSED main.go:534 | if lacks := least.Sub(least, worth(fused, 0)); lacks.Sign() >= 0 { | -> | if lacks := least.Sub(least, worth(fused, 0)); lacks.Sign() >= 1 {
+MISSED main.go:535 | if lacks.Div(lacks, product(max(1, perFused))); !lacks.IsUint64() { | -> | if lacks.Div(lacks, product(max(2, perFused))); !lacks.IsUint64() {
+MISSED main.go:535 | if lacks.Div(lacks, product(max(1, perFused))); !lacks.IsUint64() { | -> | if lacks.Div(lacks, product(min(1, perFused))); !lacks.IsUint64() {
+MISSED main.go:536 | return 0, 0, later{"a place in a Momentum costs too much"} | -> | return 0, 1, later{"a place in a Momentum costs too much"}
+MISSED main.go:536 | return 0, 0, later{"a place in a Momentum costs too much"} | -> | return 1, 0, later{"a place in a Momentum costs too much"}
+MISSED main.go:538 | work = max(work, lacks.Uint64()+1) | -> | 
+MISSED main.go:538 | work = max(work, lacks.Uint64()+1) | -> | work = max(work, lacks.Uint64()+2)
+MISSED main.go:538 | work = max(work, lacks.Uint64()+1) | -> | work = min(work, lacks.Uint64()+1)
+MISSED main.go:541 | work = min(work, pow.MaxPoWPlasmaForAccountBlock(now.Version >= dynamic)) | -> | 
+MISSED main.go:542 | fused = min(fused, pow.MaxPlasmaForAccountBlock(now.Version >= dynamic)-work) | -> | 
+MISSED main.go:542 | fused = min(fused, pow.MaxPlasmaForAccountBlock(now.Version >= dynamic)-work) | -> | fused = min(fused, pow.MaxPlasmaForAccountBlock(now.Version > dynamic)-work)
+MISSED main.go:547 | result := big.NewInt(1) | -> | result := big.NewInt(2)
+MISSED main.go:560 | if p.effort.previous != block.PreviousHash { | -> | if p.effort.previous == block.PreviousHash {
+MISSED main.go:561 | p.effort = effort{previous: block.PreviousHash} | -> | 
+MISSED main.go:572 | if value > p.effort.best { | -> | if value >= p.effort.best {
+MISSED main.go:575 | return p.effort.best >= target | -> | return p.effort.best > target
+MISSED main.go:579 | for range max(1, runtime.GOMAXPROCS(0)-1) { | -> | for range max(1, runtime.GOMAXPROCS(0)-2) {
+MISSED main.go:579 | for range max(1, runtime.GOMAXPROCS(0)-1) { | -> | for range max(1, runtime.GOMAXPROCS(1)-1) {
+MISSED main.go:579 | for range max(1, runtime.GOMAXPROCS(0)-1) { | -> | for range min(1, runtime.GOMAXPROCS(0)-1) {
+MISSED main.go:585 | for number := last - stretch; number < last && highest < target; number++ { | -> | for number := last - stretch; number < last && highest <= target; number++ {
+MISSED main.go:585 | for number := last - stretch; number < last && highest < target; number++ { | -> | for number := last - stretch; number <= last && highest < target; number++ {
+MISSED main.go:589 | if value := binary.LittleEndian.Uint64(digest[:8]); value > highest { | -> | if value := binary.LittleEndian.Uint64(digest[:8]); value >= highest {
+MISSED main.go:598 | if p.effort.best >= target { | -> | if p.effort.best > target {
+MISSED main.go:619 | block.Nonce = nom.Nonce{} | -> | 
+MISSED main.go:620 | if block.Difficulty > 0 { | -> | if block.Difficulty > 1 {
+MISSED main.go:620 | if block.Difficulty > 0 { | -> | if block.Difficulty >= 0 {
+MISSED main.go:724 | amount = "0" | -> | 
+MISSED main.go:743 | if fusion.Beneficiary != p.key.Address { | -> | if !(fusion.Beneficiary != p.key.Address) {
+MISSED main.go:743 | if fusion.Beneficiary != p.key.Address { | -> | if fusion.Beneficiary == p.key.Address {
+MISSED main.go:769 | unlock, err := call(types.ZnnTokenStandard, common.ZeroUint256(), "Unlock", types.ZeroHash, make([]byte, 64)) | -> | unlock, err := call(types.ZnnTokenStandard, common.ZeroUint256(), "Unlock", types.ZeroHash, make([]byte, 65))
+MISSED main.go:774 | return answer{"available": min(asked.Available, pow.FusionPlasmaForQsr(fused, true)), "unlock": asked.Fused}, err | -> | return answer{"available": min(asked.Available, pow.FusionPlasmaForQsr(fused, false)), "unlock": asked.Fused}, err
+MISSED main.go:801 | continue | -> | break
+MISSED main.go:841 | if created == nil || created.Counterpart == nil || created.Counterpart.Confirmation == nil { | -> | if created == nil && created.Counterpart == nil || created.Counterpart.Confirmation == nil {
+MISSED main.go:841 | if created == nil || created.Counterpart == nil || created.Counterpart.Confirmation == nil { | -> | if created == nil || created.Counterpart == nil && created.Counterpart.Confirmation == nil {
+MISSED main.go:901 | if !bytes.Equal(block.Data, draft.Data) || block.Amount != amount || block.TokenStandard != asked.Token { | -> | if !bytes.Equal(block.Data, draft.Data) && block.Amount != amount || block.TokenStandard != asked.Token {
+MISSED main.go:901 | if !bytes.Equal(block.Data, draft.Data) || block.Amount != amount || block.TokenStandard != asked.Token { | -> | if !bytes.Equal(block.Data, draft.Data) || block.Amount != amount && block.TokenStandard != asked.Token {
+MISSED main.go:999 | if err != nil || created == nil || created.Counterpart == nil { | -> | if err != nil && created == nil || created.Counterpart == nil {
+MISSED main.go:999 | if err != nil || created == nil || created.Counterpart == nil { | -> | if err != nil || created == nil && created.Counterpart == nil {
+MISSED main.go:1002 | for from := created.Counterpart.Height + 1; ; from += maxCalls { | -> | for from := created.Counterpart.Height + 2; ; from += maxCalls {
+MISSED main.go:1053 | if err != nil || len(value) != 32 { | -> | if err != nil && len(value) != 32 {
+MISSED main.go:1073 | os.Exit(0) | -> | os.Exit(1)
+MISSED main.go:1085 | chain := flag.Uint64("chain", 0, "the chain identifier that the node has to follow") | -> | chain := flag.Uint64("chain", 1, "the chain identifier that the node has to follow")
+MISSED main.go:1104 | if *chain == 0 || *chain == mainnet { | -> | if *chain == 1 || *chain == mainnet {
+MISSED main.go:1118 | defer owned.Close() | -> | 
+MISSED main.go:1119 | for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 * time.Millisecond) { | -> | for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 / time.Millisecond) {
+MISSED main.go:1119 | for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 * time.Millisecond) { | -> | for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(51 * time.Millisecond) {
+MISSED main.go:1119 | for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 * time.Millisecond) { | -> | for end := time.Now().Add(stopSeconds / time.Second); ; time.Sleep(50 * time.Millisecond) {
+MISSED main.go:1123 | if time.Now().After(end) { | -> | if !(time.Now().After(end)) {
+MISSED main.go:1152 | if err == nil { | -> | if !(err == nil) {
+MISSED main.go:1152 | if err == nil { | -> | if err != nil {
+MISSED main.go:1158 | if reason != err.Error() { | -> | if !(reason != err.Error()) {
+MISSED main.go:1158 | if reason != err.Error() { | -> | if reason == err.Error() {
+MISSED main.go:1159 | reason = err.Error() | -> | 
+MISSED main.go:1173 | defer keys.Zeroize() | -> | 
+MISSED main.go:1194 | defer keys.Zeroize() | -> | 
+MISSED main.go:1201 | os.Exit(1) | -> | os.Exit(2)

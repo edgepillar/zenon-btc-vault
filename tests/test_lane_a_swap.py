@@ -249,6 +249,30 @@ class ConnectTests(unittest.TestCase):
                         with self.assertRaisesRegex(RegtestError, refused):
                             connect({"rpc_port": 1, "cookie": "cookie"}, TERMS)
 
+    def test_it_waits_for_a_node_that_starts_and_refuses_one_on_another_chain(self):
+        waits = []
+        for genesis, answers, reason in (
+            (TERMS.bitcoin_genesis, [OSError("down"), RegtestError("RPC error -28"), True, False], None),
+            ("0f" * 32, [False], "follows another chain"), (TERMS.bitcoin_genesis, [True] * 300, "is not ready"),
+        ):
+            with self.subTest(reason=reason):
+                waits.clear()
+                chain = Mock(side_effect=[each if isinstance(each, Exception) else {"initialblockdownload": each}
+                                          for each in answers])
+                rpc = Mock()
+                rpc.call.side_effect = lambda method, *asked: {
+                    "getblockchaininfo": chain, "getblockhash": lambda: genesis if asked == (0,) else "0e" * 32,
+                    "getnetworkinfo": lambda: {"version": 320_100}}[method]()
+                with patch("lane_a.swap.OwnNode", return_value=rpc), patch("lane_a.swap.time.sleep", waits.append), \
+                        patch("lane_a.swap.time.monotonic", lambda: sum(waits)):
+                    if reason is None:
+                        self.assertIs(connect({"rpc_port": 1, "cookie": "cookie"}, TERMS), rpc)
+                        self.assertEqual(len(waits), 3)
+                    else:
+                        with self.assertRaisesRegex(RegtestError, reason):
+                            connect({"rpc_port": 1, "cookie": "cookie"}, TERMS)
+        self.assertEqual(sum(waits), 120)
+
 
 class OpenWalletTests(unittest.TestCase):
     def test_the_node_opens_the_wallet_at_each_start_from_then_on(self):
@@ -365,6 +389,20 @@ class ChainWatchTests(unittest.TestCase):
         self.assertEqual((watch.find("a")[0], watch.find("b"), watch.tip), (100, None, 103))
         bitcoin.reorganize(2)
         self.assertEqual((watch.find("a")[0], watch.tip), (100, 101))
+
+    def test_the_chain_can_change_while_it_reads(self):
+        bitcoin = FakeBitcoin()
+        bitcoin.mine("a")
+        watch = ChainWatch(bitcoin, 101)
+        self.assertEqual(watch.find("a")[0], 102)
+        count = bitcoin.getblockcount
+
+        def change():
+            bitcoin.getblockcount = count
+            bitcoin.reorganize(1, ("b",), ("a",))
+            return count()
+        bitcoin.getblockcount = change
+        self.assertEqual((watch.find("a")[0], watch.find("b")[0], watch.tip), (103, 102, 103))
 
     def test_a_node_that_crashed_gets_its_last_block_again(self):
         bitcoin = FakeBitcoin()

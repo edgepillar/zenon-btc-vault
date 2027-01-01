@@ -39,6 +39,8 @@ def fails():
     return False
 assert not fails(), "the tests fail without a fault"
 every = [(Path(n), *m) for n in FILES for m in mutants(Path(n))]
+only = {tuple(line.split(" | -> | ")[i] for i in (0, 1)) for line in Path(sys.argv[3]).read_text().splitlines()} if len(sys.argv) > 3 else None
+if only is not None: every = [m for m in every if (f"MISSED {m[0].name}:{m[1]} | {m[3].strip()[:160]}", m[2].strip()[:160]) in only]
 print("faults", len(every), flush=True); missed = 0
 for index, (path, number, new, old) in enumerate(every):
     if index % PARTS != PART: continue

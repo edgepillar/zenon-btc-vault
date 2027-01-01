@@ -27,11 +27,16 @@ def main():
     def build(): return subprocess.run(["go", "build", "-mod=readonly", "-o", str(wallet), "./cmd/lane-a-wallet"], cwd=source, capture_output=True).returncode == 0
     def fails():
         try:
+            if subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-timeout=60s", "./cmd/lane-a-wallet"], cwd=source, capture_output=True, timeout=120).returncode: return True
             return subprocess.run([program, "-test.run", "^TestVaultLaneAWallet", "-test.failfast", "-test.parallel=4", "-test.timeout=150s"], cwd=source / "internal/node",
                                   env={**os.environ, "LANE_A_WALLET": str(wallet)}, capture_output=True, timeout=170).returncode != 0
         except subprocess.TimeoutExpired: return True
     assert build() and not fails(), "the tests fail without a fault"
-    whole = path.read_text(); every = list(mutants(whole)); print("faults", len(every), flush=True); missed = built = 0
+    whole = path.read_text(); every = list(mutants(whole)); missed = built = 0
+    if len(sys.argv) > 5:
+        only = {tuple(line.split(" | -> | ")) for line in Path(sys.argv[5]).read_text().splitlines()}
+        every = [m for m in every if (f"MISSED main.go:{m[0]} | {m[2].strip()[:160]}", m[1].strip()[:160]) in only]
+    print("faults", len(every), flush=True)
     for index, (number, new, old) in enumerate(every):
         if index % parts != part: continue
         lines = whole.split("\n"); assert lines[number - 1] == old; lines[number - 1] = new; path.write_text("\n".join(lines))
