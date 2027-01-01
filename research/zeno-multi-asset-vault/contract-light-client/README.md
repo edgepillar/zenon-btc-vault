@@ -486,7 +486,7 @@ The account pays for each byte of the module and of the quota. At the devnet's
 prices of 0.00001 ZNN a byte that is 0.55 and 13.1 ZNN. The module goes out in
 four chunks, each of which needs the plasma of some 530 fused QSR at the lowest
 price. An account with less does proof of work for some 20 minutes for each of
-them.
+them, and starts again when others have raised the price meanwhile.
 
 The program prints the contract's ID. That follows from the place of the
 deployment among the domain's inputs, which a longer chain of Zenon's can
