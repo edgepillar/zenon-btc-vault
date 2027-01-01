@@ -156,18 +156,17 @@ Production signers need a constant-time backend and a version-matched audit of
 adaptor operations and nonce handling. A signer begins a payout only as its
 `payout-policy` file allows: the file, which its operator writes for the agreed
 swap, names the vault output, its value, the recipient's script and the delay of
-the depositor's refund, and without it the signer refuses to begin. Since the release spends the whole output, the
-value check also fixes the payout amount. No policy can allow more than 1 BTC.
-That limit is a constant of the signer, not a setting, because the prototype has
-neither a constant-time backend nor an audit; raising it is a code change to
-review with both. The Lane A regtest writes the file for
-both parties and checks that each refuses a spend of another value or to another
-address. The counterparty keeps the
-adaptor secret only in process memory. If its signer stops after the Zenon lock
-exists and before both have signed, the swap cannot complete, and both sides
-recover through the CSV refund and the PTLC reclaim after their timeouts. In the
-Lane A regtest the counterparty runs
-as its own [party process](../lane_a/peer.py), which the
+the depositor's refund, and without it the signer refuses to begin. Since the
+release spends the whole output, the value check also fixes the payout amount.
+No policy can allow more than 1 BTC. That limit is a constant of the signer, not
+a setting, because the prototype has neither a constant-time backend nor an
+audit; raising it is a code change to review with both. The Lane A regtest
+writes the file for both parties and checks that each refuses a spend of another
+value or to another address. The counterparty keeps the adaptor secret only in
+process memory. If its signer stops after the Zenon lock exists and before both
+have signed, the swap cannot complete, and both sides recover through the CSV
+refund and the PTLC reclaim after their timeouts. In the Lane A regtest the
+counterparty runs as its own [party process](../lane_a/peer.py), which the
 depositor reaches only over mutual TLS 1.3. The connection offers only the
 signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
 the counterparty's operator can create the secret, adapt or abort, and the
@@ -176,23 +175,24 @@ self-signed certificate and accepts only the other's exact certificate, and
 outside loopback a party refuses to listen without them. The party serves one
 peer connection at a time and closes one whose next request is not whole within
 five minutes, so neither a stalled peer nor one that drips single bytes can hold
-it for good. A connection authenticates beside the one being served, within ten
+it for good. A newer connection of the peer ends the older one, since a network
+that breaks off says nothing, and a party that gets no answer within a minute
+asks again. A connection authenticates beside the one being served, within ten
 seconds, so a stranger does not take the peer's turn. The party holds at most
-sixteen connections, since the peer could otherwise open so many that the party's
-program can no longer reach its own nodes. A flood of connections from strangers
-still needs a firewall. In CI the counterparty is
+sixteen connections, since the peer could otherwise open so many that the
+party's program can no longer reach its own nodes. A flood of connections from
+strangers still needs a firewall. In CI the counterparty is
 [another system user](../.github/scripts/lane-a-peer-host.sh) with its own copy
 of the signer, its own keys and its own network namespace, and the two parties
 meet over a virtual link. They exchange only their certificates, and each run
 checks that neither can read the other's private files. They still share a
 kernel, unlike in a [swap between two machines](lane-a-two-machines.md). The
-[Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
-Signet on 2026-12-21 and 2026-12-22, all but the first over this connection,
-against an isolated Zenon node; a public Zenon network remains
-open. Each signer writes a durable
-marker for every public nonce it publishes or accepts, and the prototype never
-deletes them. A long-running signer must keep the markers for as long as it uses
-the signing key.
+[Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public Signet
+on 2026-12-21 and 2026-12-22, all but the first over this connection, against an
+isolated Zenon node; a public Zenon network remains open. Each signer writes a
+durable marker for every public nonce it publishes or accepts, and the prototype
+never deletes them. A long-running signer must keep the markers for as long as
+it uses the signing key.
 
 The signer also enforces four things that a careless or hostile coordinator
 could otherwise get wrong:
