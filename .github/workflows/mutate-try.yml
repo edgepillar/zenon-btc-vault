@@ -1,4 +1,4 @@
-name: Try the missed faults in the Lane A programs again
+name: Repeat the wallet's tests
 
 on:
   push:
@@ -8,18 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  programs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: python3 -B mutate_lane.py ${{ matrix.part }} 8 missed_py.txt
   wallet:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -28,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,4 +40,12 @@ jobs:
             cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "internal/node/lane_a_vault_${name}_test.go"
           done
           go test -mod=readonly -c -o "$RUNNER_TEMP/node.test" ./internal/node
-          python3 -B ../mutate_go.py . "$RUNNER_TEMP/node.test" ${{ matrix.part }} 8 ../missed_go.txt
+          cd internal/node
+          failed=0
+          for round in $(seq 14); do
+            (cd ../.. && go test -mod=readonly -count=1 -timeout=60s ./cmd/lane-a-wallet > "$RUNNER_TEMP/out" 2>&1) ||
+              { failed=1; echo "ROUND $round unit"; cat "$RUNNER_TEMP/out"; }
+            "$RUNNER_TEMP/node.test" -test.run '^TestVaultLaneAWallet' -test.parallel=4 -test.timeout=150s > "$RUNNER_TEMP/out" 2>&1 ||
+              { failed=1; echo "ROUND $round chain"; grep -v '^{' "$RUNNER_TEMP/out" | tail -n 60; }
+          done
+          exit $failed
