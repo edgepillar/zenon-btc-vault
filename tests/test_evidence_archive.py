@@ -335,6 +335,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-random-worlds.json":
         ("23e0b08b8810b138c3b4219d9cfe0d306a3b40b6035dd605f3391eeff3660be3",
          "manifest-2027-01-01-random-worlds.json", "SHA256SUMS-2027-01-01-random-worlds"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-01-new-year-rehearsal.json":
+        ("835bd0262b53e471dff9bc7b593f526d31810c94d77c76ec922c660132a0433c",
+         "manifest-2027-01-01-new-year-rehearsal.json", "SHA256SUMS-2027-01-01-new-year-rehearsal"),
 }
 
 
