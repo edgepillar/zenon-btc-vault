@@ -73,8 +73,8 @@ def disturb(world, party, faults):
 
 
 def take_the_end_back(world):
-    """In a third of the swaps a longer chain drops the block with which a program has ended, just when places have become
-    dearer. What the other party has sent can then come first."""
+    """In a third of the swaps a longer chain drops the block with which a program has ended, just when places have
+    become dearer. What the other party has sent can then come first."""
     random = world.random
 
     def drop():

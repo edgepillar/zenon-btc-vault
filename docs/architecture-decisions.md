@@ -448,8 +448,12 @@ node again.
 The key of the refund is only in the depositor's Bitcoin wallet
 `depositor-refund`, and the key of the payout's output only in the
 counterparty's `counterparty`. Without it a program that starts again could not
-bring back the BTC or raise the payout's fee. So it stops if its node's wallet
-lacks the key, for one because the operator has named another node.
+bring back the BTC or raise the payout's fee, for one because the operator has
+named another node. A depositor that has not signed yet stops then. Later both
+programs say what is missing and go on, since the ZNN do not depend on that key:
+the depositor can still claim them, and the counterparty gets them back once the
+lock has expired. They never make such a wallet again, because an empty one
+would take the name from the copy that the operator restores.
 
 A program ends once its payout or its refund has the confirmations that the
 terms ask for, one and three in the [guide](lane-a-two-machines.md). A longer
@@ -597,16 +601,18 @@ nodes and connections fail, prices jump, mempools are full, and both chains drop
 their last blocks. A program can also die just before or after anything that it
 does with its node, wallet, signer or record, and so can the honest one against
 a hostile party. In the end both parties must have exchanged their sides or kept
-them. In another the machines are off for up to a day and a half, and nobody may
-pay miners much more than a place costs. In two others one party is hostile from
-the moment when both have signed. A counterparty gives what it can sign to whom
-it likes, when that hurts most, while the price rises up to fourfold, and up to
-tenfold where a miner's node is the depositor's peer. A depositor waits with its
-signature for a jump of up to sixtyfold, of which the nodes' estimators learn as
-late as real ones. The other party must keep one side. The programs from before
-the last of the rules above lose about one in 25 of the swaps with a hostile
-counterparty. CI plays 2,000 swaps of each kind, always the same ones. On
-request it plays 40,000 others of each. The first 600,000 of those showed two
+them. In a third of the swaps a longer chain drops the block with which a
+program had ended, just when places become dearer, and its operator starts it
+again. In another the machines are off for up to a day and a half, and nobody
+may pay miners much more than a place costs. In two others one party is hostile
+from the moment when both have signed. A counterparty gives what it can sign to
+whom it likes, when that hurts most, while the price rises up to fourfold, and
+up to tenfold where a miner's node is the depositor's peer. A depositor waits
+with its signature for a jump of up to sixtyfold, of which the nodes' estimators
+learn as late as real ones. The other party must keep one side. The programs
+from before the last of the rules above lose about one in 25 of the swaps with a
+hostile counterparty. CI plays 2,000 swaps of each kind, always the same ones.
+On request it plays 40,000 others of each. The first 600,000 of those showed two
 gaps: a depositor whose claim had come through while its Zenon node failed told
 only of its refund, and a counterparty left its ZNN in an expired lock when the
 depositor had been away. Nine more ended in a way that the tests had not
@@ -622,12 +628,16 @@ with two honest parties also run on [real nodes](../tests/lane_a_core_world.py)
 of Bitcoin Core with the parties' real signers: one node for each party and one
 outside that makes the blocks. The world carries transactions and blocks between
 them, sets their clocks and kills them, and it still sets the price of a place,
-for which regtest has no market. At the end the wallet of the party that has the
-BTC must be able to spend it. CI plays 60 of these swaps with each change and
-9,000 others on request. Of the first 23,407 all but 99 ended as the rules say,
-and those 99 stopped over faults of the test itself. They also showed that a
-node which gave no answer for a moment could end a program, and that a depositor
-which died after its first request could not begin again. Both are fixed.
+for which regtest has no market. Sometimes a node loses its disk, and another
+one gets the
+[copies of its wallets](lane-a-two-machines.md#if-a-program-or-a-machine-stops),
+now and then only once the program runs again. At the end the wallet of the
+party that has the BTC must be able to spend it. CI plays 60 of these swaps with
+each change and 9,000 others on request. Of the first 23,407 all but 99 ended as
+the rules say, and those 99 stopped over faults of the test itself. They also
+showed that a node which gave no answer for a moment could end a program, and
+that a depositor which died after its first request could not begin again. Both
+are fixed.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the

@@ -411,6 +411,22 @@ class DepositorTests(DepositorTestCase):
             self.program().run()
         self.assertEqual(self.asked, [])
 
+    def test_once_it_has_signed_it_goes_on_without_its_refunds_key(self):
+        """The ZNN do not depend on that key, and a copy of the wallet can come at any time."""
+        def restore():
+            self.assertEqual(self.bitcoin.sent, [])
+            self.bitcoin.lacks_keys = False
+        for steps, status in (([self.pay_out, lambda: self.zenon.advance(30)], "claimed"),
+                              ([self.mature, None, restore, lambda: self.bitcoin.mine(refund(FIRST_FEE))], "refunded")):
+            with self.subTest(status=status):
+                self.again()
+                self.signer.combine("0a" * 66, "b1" * 32)
+                self.bitcoin.lacks_keys = True
+                self.steps = steps
+                self.assertEqual(self.program(round="0a" * 66, ptlc_id=PTLC_ID).run()["status"], status)
+                self.assertEqual(self.reasons("KEY_MISSING"),
+                                 ["The Bitcoin node's wallet depositor-refund lacks the key of this vault's refund"])
+
     def test_a_claim_that_the_chain_has_dropped_for_good_leaves_the_refund(self):
         self.steps = [lambda: (self.pay_out(), self.mature()), lambda: (self.zenon.drop_block(), self.zenon.expire()),
                       lambda: self.bitcoin.mine(refund(FIRST_FEE))]

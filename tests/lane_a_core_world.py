@@ -24,7 +24,7 @@ from unittest.mock import Mock, patch
 from lane_a.counterparty import Counterparty
 from lane_a.depositor import Depositor
 from lane_a.signer import SignerProcess
-from lane_a.swap import OwnNode, SwapRecord, payout_transaction, transaction_id
+from lane_a.swap import KeyMissing, OwnNode, SwapRecord, payout_transaction, transaction_id
 from lane_a.timing import ZenonLockObservation
 from regtest import COIN, RegtestError, require
 from tests.lane_a_fakes import PAYOUT_TXID, TERMS
@@ -118,6 +118,7 @@ class CoreNode:
     def __init__(self, world, name, bitcoind, template):
         self.world, self.name, self.up = world, name, True
         self.tells_from = {"block_policy": 0, "mempool_policy": 0}
+        self.template, self.copies = template, {}
         datadir = world.directory / f"node-{name}"
         shutil.copytree(template, datadir)
         self.core = Bitcoind(bitcoind, datadir)
@@ -146,14 +147,53 @@ class CoreNode:
         if self.up:
             # Only its mempool is lost, and it is back at once.
             self.recover()
+        elif self.copies and self.world.random.random() < 0.3:
+            # Its disk is gone too. Another node has to follow the chain from its start.
+            self.world.notes.append((self.world.now, self.name, "loses its node's disk"))
+            shutil.rmtree(self.core.datadir)
+            shutil.copytree(self.template, self.core.datadir)
+            shutil.rmtree(self.core.datadir / "regtest" / "wallets")
+            self.learn(lost=True)
         else:
             self.learn(lost=self.world.random.random() < 0.3)
 
     def recover(self):
         self.core.start(self.world.now)
-        self.up = True
         self.learn()
         self.catch_up()
+        later = False
+        for name in self.missing():
+            # The operator can also see from the program's log that one is missing.
+            if name != "depositor" and self.world.random.random() < 0.5:
+                later = True
+            else:
+                self.restore(name)
+        self.up = True
+        if later:
+            self.world.at(self.world.random.uniform(0, 1_200), self.restore_later)
+
+    def copy_wallets(self, *names):
+        for name in names:
+            self.copies[name] = self.world.directory / f"{name}.dat"
+            self.rpc.call("backupwallet", str(self.copies[name]), wallet=name)
+
+    def missing(self):
+        known = {wallet["name"] for wallet in self.rpc.call("listwalletdir")["wallets"]}
+        return [name for name in self.copies if name not in known]
+
+    def restore(self, name):
+        self.rpc.call("restorewallet", name, str(self.copies[name]))
+
+    def restore_later(self):
+        party = self.world.parties[self.name]
+        if not self.up:
+            # It gets them when it is back.
+            return
+        for name in self.missing():
+            self.world.notes.append((self.world.now, self.name, "gets its wallet back:", name))
+            self.restore(name)
+        if party.lacks_key:
+            party.start()
 
     def catch_up(self):
         """Gets the blocks that it lacks. A node that is killed loses those that it has not written yet."""
@@ -211,6 +251,15 @@ class CoreParty(Party):
         # The signer takes no other.
         self.state.chmod(0o700)
         self.account = CoreAccount(world)
+
+    @property
+    def lacks_key(self):
+        """Whether its program has ended since its node lacked a wallet, and its operator has to restore that."""
+        return self.process is not None and isinstance(self.process.error, KeyMissing)
+
+    @property
+    def over(self):
+        return super().over and not self.lacks_key
 
     def end_signers(self):
         """A program that is killed leaves no signer behind, and with the signer goes what it kept in memory."""
@@ -282,6 +331,10 @@ class CoreWorld(World):
         self.parties = {name: CoreParty(self, name) for name in ("depositor", "counterparty")}
         for party in self.parties.values():
             self.stack.callback(party.end_signers)
+        # When and what the guide tells each operator to copy.
+        for name, event, wallets in (("depositor", "FUNDING_SENT", ("depositor-refund", "depositor")),
+                                     ("counterparty", "VAULT_ACCEPTED", ("counterparty",))):
+            self.when(partial(self.can_copy, name, event), partial(self.nodes[name].copy_wallets, *wallets))
         self.at(self.random.expovariate(1 / 600), self.mine)
 
     def __enter__(self):
@@ -365,6 +418,9 @@ class CoreWorld(World):
     def btc(self):
         spender = self.spender()
         return None if spender is None else "counterparty" if spender["txid"] == self.payout_txid else "depositor"
+
+    def can_copy(self, name, event):
+        return self.nodes[name].up and self.parties[name].logged(event)
 
     def owns(self, name):
         """Whether this party's wallet has the key of what has spent the vault."""
