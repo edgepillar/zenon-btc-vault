@@ -35,6 +35,8 @@ from vault_evidence.spv_owner import Wait, hash_of, known
 
 # For how many minutes a node may have seen no block. By chance three hours pass without one once in years.
 AGE = 180
+# For how many minutes a block may be ahead of the network's time. Nodes refuse one that is further ahead.
+AHEAD = 120
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,9 @@ def silence(newest, age):
     """Why no payout may go out on the word of a node whose newest block has this header, as Core shows it, or None.
     The network may be further on, and then the payout has fewer blocks left than the node knows."""
     minutes = int(time.time() - newest["time"]) // 60
+    if minutes < -AHEAD:
+        return (f"The node's newest block is {-minutes} minutes ahead of this machine's clock, so that is late. It would "
+                "hide that the node has lost its network")
     return None if minutes < age else (f"The node has seen no block for {minutes} minutes, so it may have lost its "
                                           "network. See whether it has peers, and whether this machine's clock is "
                                           "right")

@@ -945,9 +945,10 @@ parties have agreed on:
 here a day of them. With fewer left the program ends with status 1, and the
 depositor takes the bitcoin back. A node that has lost its network would count
 too many blocks left. So no payout goes out once the node has seen no block for
-`age` minutes. The answer holds for the moment, so sign and send at once, or ask
-again. A payout that waits for its block after the CSV delay can still lose to a
-refund, so raise its fee in time.
+`age` minutes. A late clock would hide that, so none goes out either while the
+newest block is more than two hours ahead of it. The answer holds for the
+moment, so sign and send at once, or ask again. A payout that waits for its
+block after the CSV delay can still lose to a refund, so raise its fee in time.
 [`light_release.py`](../../../vault_evidence/light_release.py) decides.
 
 ## Sharing the release's key
