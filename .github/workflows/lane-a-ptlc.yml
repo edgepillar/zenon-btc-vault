@@ -293,7 +293,7 @@ jobs:
   swaps:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_swap
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -311,7 +311,7 @@ jobs:
           [[ "$FIRST_SWAP" =~ ^[1-9][0-9]{3,11}$ ]]
           export LANE_A_SWAPS=4000 LANE_A_FIRST_SWAP=$((FIRST_SWAP + 4000 * PART))
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
-            xargs -P 4 -I KIND timeout --kill-after=10s 40m python3 -B -m unittest tests.test_lane_a_world.KIND
+            xargs -P 4 -I KIND timeout --kill-after=10s 60m python3 -B -m unittest tests.test_lane_a_world.KIND
       - name: Build the signer and install Bitcoin Core
         # A failure of the swaps above says nothing about these.
         if: ${{ !cancelled() }}

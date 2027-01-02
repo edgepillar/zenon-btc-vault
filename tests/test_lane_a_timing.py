@@ -117,8 +117,11 @@ class RefundFirstTests(unittest.TestCase):
         waits = [self.BUDGET.seconds(max(1, 106 - tip)) for tip in range(100, 108)]
         self.assertEqual(waits, sorted(waits, reverse=True))
         self.assertEqual(waits[5], waits[7])
-        with self.assertRaisesRegex(RegtestError, "observation changed"):
-            check(100, lock, replace(lock, height=10))
+        # The clock goes on while the program looks at Bitcoin, and the last look at it counts.
+        lock = replace(lock, expiry=lock.timestamp + needed + 11)
+        self.assertEqual(check(100, lock, replace(lock, height=10, timestamp=lock.timestamp + 10)), 100)
+        with self.assertRaisesRegex(RegtestError, refused):
+            check(100, lock, replace(lock, height=11, timestamp=lock.timestamp + 20))
 
     def test_refuses_budgets_without_a_margin(self):
         for changes in ({"refund_inclusion_blocks": 0}, {"bitcoin_block_seconds": 1.0}, {"zenon_claim_seconds": -1}):
@@ -159,11 +162,32 @@ class DisclosureWindowTests(unittest.TestCase):
 
     def test_the_lock_stays_in_place_during_the_look_at_bitcoin(self):
         absent = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, LOCK.ptlc_id)
-        moved = replace(LOCK, height=10)
-        for other, reason in ((absent, "absent from the current frontier"), (moved, "observation changed")):
-            for seen in ((other, LOCK), (LOCK, other)):
-                with self.subTest(reason=reason, first=seen[0] is other), self.assertRaisesRegex(RegtestError, reason):
+        # Another branch of the same height or a lower one, and two locks that a later Momentum shows in its place.
+        others = [replace(LOCK, momentum_hash="ac" * 32), replace(LOCK, height=8, lock_height=8),
+                  replace(LOCK, height=10, lock_height=10), replace(LOCK, height=10, expiry=LOCK.expiry + 10)]
+        for other, reason in ((absent, "absent from the current frontier"),
+                              *((other, "observation changed") for other in others)):
+            for seen in ((other, LOCK), (LOCK, other), (other, other)):
+                with self.subTest(other=other, seen=seen), self.assertRaisesRegex(RegtestError, reason):
                     self.check(seen=seen)
+
+    def test_the_zenon_chain_goes_on_during_the_look_at_bitcoin(self):
+        """A busy Bitcoin node can take longer for its answers than a Momentum does."""
+        later = [replace(LOCK, height=LOCK.height + number, momentum_hash=f"{number:064x}",
+                         timestamp=LOCK.timestamp + 10 * number) for number in (1, 2)]
+        self.assertEqual(self.check(seen=later), 101)
+        with self.assertRaisesRegex(RegtestError, "observation changed"):
+            self.check(seen=later[::-1])
+        # The time that the look took is gone for the claim.
+        needed = self.BUDGET.bitcoin_wait_seconds + self.BUDGET.zenon_claim_seconds
+        for left, enough in ((21, True), (20, False)):
+            lock, *seen = (replace(each, expiry=LOCK.timestamp + needed + left) for each in (LOCK, *later))
+            with self.subTest(left=left):
+                if enough:
+                    self.assertEqual(self.check(lock=lock, seen=seen), 101)
+                else:
+                    with self.assertRaisesRegex(RegtestError, "claim budget reaches PTLC expiration"):
+                        self.check(lock=lock, seen=seen)
 
     def test_the_payout_belongs_to_the_approved_lock(self):
         for changes in ({"source_network": "zenon:1778"}, {"outbox_id": "ce" * 32}):

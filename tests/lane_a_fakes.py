@@ -99,6 +99,15 @@ class FakeBitcoin:
     def call(self, method, *params, wallet=False):
         return getattr(self, method)(*params)
 
+    def batch(self, *calls):
+        answers = []
+        for method, *params in calls:
+            try:
+                answers.append(getattr(self, method)(*params))
+            except RegtestError as error:
+                answers.append(error)
+        return answers
+
     def getblockcount(self):
         return len(self.blocks) - 1
 

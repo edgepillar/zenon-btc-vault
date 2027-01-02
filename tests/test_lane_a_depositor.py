@@ -354,6 +354,31 @@ class DepositorTests(DepositorTestCase):
                 self.assertEqual(self.program().run()["status"], "claimed")
                 self.assertTrue(self.bitcoin.sent)
 
+    def test_a_payout_that_comes_while_it_makes_its_refund_is_not_lost(self):
+        """The refund would drive it out of the node, and no peer tells a node of a payment twice."""
+        def sign(_, outpoint, address, sats):
+            return f"raw-refund-{sats}"
+
+        def arrives(original):
+            def call(*arguments):
+                if not self.bitcoin.sent:
+                    self.bitcoin.offer_payout()
+                return original(*arguments)
+            return call
+        # It comes before the last look at the mempool, and the refund stays at home.
+        self.replace(sign_refund=arrives(sign))
+        self.steps = [self.mature, None, lambda: self.zenon.advance(30)]
+        outcome = self.program().run()
+        self.assertEqual((outcome["status"], self.bitcoin.sent), ("claimed", []))
+        self.assertEqual(self.reasons("WAITING"), ["The payout has just come"])
+        # It comes after that look, and the same request that sends the refund has copied it.
+        self.again()
+        self.bitcoin.batch = arrives(self.bitcoin.batch)
+        self.steps = [self.mature, None, lambda: self.zenon.advance(30)]
+        outcome = self.program().run()
+        self.assertEqual((outcome["status"], outcome["refund"]), ("claimed", refund(FIRST_FEE)))
+        self.assertNotIn(PAYOUT_TXID, self.bitcoin.mempool)
+
     def test_with_the_znn_in_its_account_it_leaves_the_btc_alone(self):
         # The refund can be sent when the Zenon node goes down, just after the claim.
         self.steps = [lambda: (self.pay_out(), self.mature()), self.zenon.go_down, None, self.zenon.come_back,

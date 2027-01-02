@@ -52,6 +52,8 @@ class Process:
         self.world, self.main = world, main
         self.turn, self.rest = threading.Semaphore(0), threading.Semaphore(0)
         self.alive, self.killed, self.outcome, self.error = True, False, None, None
+        # The process whose server answers in this thread, which its peer's request has come in with.
+        self.server = None
         threading.Thread(target=self.body, daemon=True).start()
         world.at(0, self.go)
 
@@ -75,16 +77,40 @@ class Process:
             Process.current = before
 
     def sleep(self, seconds):
-        self.world.at(seconds, self.go)
-        self.rest.release()
-        self.turn.acquire()
-        if self.killed:
+        # The end of the one that asks does not stop the server's work.
+        if not (self.killed and self.server):
+            self.world.at(seconds, self.go)
+            self.rest.release()
+            self.turn.acquire()
+        if self.server is None and self.killed or self.server is not None and (
+                self.server.killed or not self.server.alive):
             raise Killed
 
     def kill(self):
         if self.alive:
             self.killed = True
             self.go()
+
+
+class Turns:
+    """The lock that a program's threads take in turns. Nobody can wait for a real one here, where only one thread runs
+    at a time."""
+
+    def __init__(self):
+        self.owner, self.depth = None, 0
+
+    def __enter__(self):
+        process = Process.current
+        while self.owner not in (None, process):
+            if process.killed:
+                raise Killed
+            process.sleep(0.01)
+        self.owner, self.depth = process, self.depth + 1
+
+    def __exit__(self, *_):
+        self.depth -= 1
+        if not self.depth:
+            self.owner = None
 
 
 @dataclass(frozen=True)
@@ -166,7 +192,8 @@ class BitcoinNode:
             self.funding = self.world.funded_at() is None
         else:
             self.world.spends[item.txids] = item
-            reason = self.refusal(item)
+            # What it has already it only tells its peers again.
+            reason = None if self.spend == item else self.refusal(item)
             if reason is not None:
                 raise RegtestError(reason)
             self.spend = item
@@ -197,10 +224,24 @@ class BitcoinNode:
     # Its RPC, as far as the programs use it.
 
     def call(self, method, *params, wallet=False):
+        self.reach()
+        return getattr(self, method)(*params)
+
+    def batch(self, *calls):
+        self.reach()
+        answers = []
+        for method, *params in calls:
+            try:
+                answers.append(getattr(self, method)(*params))
+            except RegtestError as error:
+                answers.append(error)
+        return answers
+
+    def reach(self):
+        self.world.linger()
         if not self.up:
             raise OSError("The Bitcoin node is down")
         self.world.surprise()
-        return getattr(self, method)(*params)
 
     def getblockcount(self):
         return self.world.height
@@ -341,6 +382,7 @@ class Account:
         self.world, self.contract, self.up = world, world.contract, True
 
     def require_node(self):
+        self.world.linger()
         if not self.up:
             raise WalletUnavailable("The Zenon node is down")
 
@@ -482,6 +524,7 @@ class Party:
             if self.name == "depositor":
                 return Depositor(config, self.world.terms, self.account, record).run()
             program = Counterparty(config, self.world.terms, self.account, record)
+            program.lock = Turns()
             if known:
                 return program.recover()
             program.check_znn()
@@ -514,8 +557,8 @@ class World:
         # Whether a hostile depositor still keeps a request to itself.
         self.holds_back = lambda op: False
         # A program can die just before or after anything that it does with its node, its wallet, its signer or its
-        # record: whose can, at which of these moments, how many there have been, and who is answering the other one.
-        self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
+        # record: whose can, at which of these moments, and how many there have been.
+        self.mortals, self.last_moments, self.moments = [], set(), 0
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
         self.plan_changes(seed)
@@ -678,6 +721,13 @@ class World:
         self.nature, self.questions = Random(f"nature {seed}"), 0
         self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
                         for _ in range(self.nature.choice([0, 2, 6]))}
+        # How many seconds a node takes for an answer.
+        self.latency = self.nature.choice([0, 0, 0.5, 3])
+
+    def linger(self):
+        """An answer takes its time, and everything else goes on meanwhile."""
+        if self.latency and Process.current is not None:
+            Process.current.sleep(self.nature.expovariate(1 / self.latency))
 
     def surprise(self):
         """The next block comes, or a longer chain, while a program asks its node one question after another."""
@@ -727,8 +777,8 @@ class World:
         """One of the moments at which the program that is at work can die."""
         if self.moments >= max(self.last_moments):
             return
-        party = self.answering or next((party for party in self.parties.values()
-                                        if party.process is not None and party.process is Process.current), None)
+        process = Process.current and (Process.current.server or Process.current)
+        party = next((each for each in self.parties.values() if process is not None and each.process is process), None)
         if party not in self.mortals or not party.running or party.process.killed:
             return
         self.moments += 1
@@ -753,13 +803,16 @@ class World:
         party = self.parties["counterparty"]
         if party.listening is None or self.holds_back(json.loads(line)["op"]):
             raise OSError("Connection refused")
-        self.answering = party
+        process = Process.current
+        process.server = party.process
         try:
             response, _ = party.listening.respond(line)
         except Killed:
             raise OSError("Connection reset") from None
         finally:
-            self.answering = None
+            process.server = None
+            if process.killed:
+                raise Killed
         if self.random.random() < self.lost_answers:
             raise OSError("The answer got lost")
         return response
@@ -807,9 +860,10 @@ class World:
         }.items():
             stack.enter_context(patch(target, value))
         if self.last_moments:
-            for target, names in ((BitcoinNode, ["call"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
-                                  (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock",
-                                             "reclaim"])):
+            for target, names in (
+                (BitcoinNode, ["call", "batch"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
+                (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock", "reclaim"]),
+            ):
                 for name in names:
                     stack.enter_context(self.mortal(target, name))
         return stack

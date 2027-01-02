@@ -352,7 +352,8 @@ class DecisionTests(unittest.TestCase):
         node, other = grow(client, 8), grow(client, 12, salt=1, at=27)
         # The node's chain changes once it has named the client's tip, or a block that the piece has in its middle.
         for changed in (31, 33):
-            found = asked(storage(client, last=100), Node(node.blocks[:changed] + other.blocks[changed:]), momentum=101)[0]
+            mixed = Node(node.blocks[:changed] + other.blocks[changed:])
+            found = asked(storage(client, last=100), mixed, momentum=101)[0]
             self.assertEqual((found.kind, found.method), ("wait", None))
             self.assertIn("has changed", found.reason)
         # The next piece has nothing of the other branch.
@@ -483,11 +484,12 @@ class DecisionTests(unittest.TestCase):
 
         common = "decide --depth 432 --delay 6480 --patience 360 --steps 2 --room 2500 --margin 30 --lag-alert 3"
         rules = Rules(432, 6_480, 360, 2, margin=30, room=2_500)
-        found = run(f"{common} --age-alert 180 --last 7 --sent 30 cd --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room",
-                    {key: head})
+        found = run(f"{common} --age-alert 180 --last 7 --sent 30 cd --sent 34 ab --cap 0 --spare 0 --filling 2 "
+                    "--hold room", {key: head})
         self.assertEqual(found["choose"][0][1:3], (3, 180))
         (_, node, *given), more = found["decide"]
-        self.assertEqual((node, given, more), (chain, [rules, 90, [(30, b"\xcd"), (34, b"\xab")], 7, 0, 0, 2, "room"], {}))
+        sent = [(30, b"\xcd"), (34, b"\xab")]
+        self.assertEqual((node, given, more), (chain, [rules, 90, sent, 7, 0, 0, 2, "room"], {}))
         found = run(f"{common} --last 0 --filling 0", {key: head})
         self.assertEqual(found["choose"][0][1:3], (3, None))
         self.assertEqual(found["decide"][0][3:], (90, [], 0, None, None, 0, None))
