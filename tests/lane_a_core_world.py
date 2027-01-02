@@ -27,6 +27,7 @@ from lane_a.signer import SignerProcess
 from lane_a.swap import KeyMissing, OwnNode, SwapRecord, payout_transaction, transaction_id
 from lane_a.timing import ZenonLockObservation
 from regtest import COIN, RegtestError, require
+from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import PAYOUT_TXID, TERMS
 from tests.lane_a_world import START, Account, BitcoinNode, Contract, Party, Process, Turns, World
 from withdrawal_authorization import REGTEST_GENESIS
@@ -335,7 +336,7 @@ class CoreWorld(World):
         self.holds_back = lambda op: False
         self.mortals, self.last_moments, self.moments = [], set(), 0
         self.downtimes = [5, 60, 600, 1_800]
-        self.past_prices, self.waited_until, self.made = [], 0, 0
+        self.past_prices, self.fewest_left, self.made = [], REFUND_DELAY, 0
         self.plan_changes(seed)
         # Each block since the template's chain: when it came, its name, its transactions and the whole block.
         self.blocks, self.nodes = [{"arrived": START, "tx": []}] * TEMPLATE_BLOCKS, {}
@@ -500,15 +501,15 @@ class CoreWorld(World):
         for node in self.nodes.values():
             if node.up and node.kept is None and node is not self.outside:
                 node.rpc.call("submitblock", raw)
-        if self.find(PAYOUT_TXID) is None:
-            self.waited_until = max(self.waited_until, self.height)
+        if self.find(PAYOUT_TXID) is None and self.funded_at() is not None:
+            self.fewest_left = min(self.fewest_left, self.funded_at() + REFUND_DELAY - 1 - self.height)
         if again:
             self.at(self.random.expovariate(1 / 600), self.mine)
 
-    def reorganize(self):
+    def reorganize(self, depth=None):
         if self.height <= TEMPLATE_BLOCKS:
             return
-        depth = min(self.random.choice([1, 1, 2]), self.height - TEMPLATE_BLOCKS)
+        depth = min(depth or self.random.choice([1, 1, 2]), self.height - TEMPLATE_BLOCKS)
         self.notes.append((self.now, "a longer chain lacks the last blocks", depth))
         self.outside.rpc.call("invalidateblock", self.blocks[-depth]["hash"])
         funded = self.funded_at() is not None

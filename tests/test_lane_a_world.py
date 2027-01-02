@@ -42,9 +42,9 @@ class WorldTestCase(unittest.TestCase):
         paid, cost = world.fee()
         allowed = 8 * max(cost, world.terms.first_refund_fee)
         if world.find(PAYOUT_TXID) is not None:
-            # It offered that at the highest tip that it waited at. A longer chain can have dropped that block since,
-            # and an offer cannot be taken back. Once the refund can come, it goes on doubling.
-            left = world.funded_at() + REFUND_DELAY - 1 - world.waited_until
+            # It offered that when it waited with the fewest blocks left. A longer chain can have dropped some since, or
+            # the vault, and an offer cannot be taken back. Once the refund can come, it goes on doubling.
+            left = world.fewest_left
             allowed = max(allowed, world.terms.payout_floor(left) if left > 1 else world.terms.last_fee)
         self.assertLessEqual(paid, allowed)
 
@@ -127,6 +127,12 @@ class HonestTests(WorldTestCase):
         btc = world.btc()
         if world.btc() is not None:
             self.assert_nobody_overpaid(world)
+        if (btc, world.contract.holder) == ("depositor", "depositor"):
+            # A longer chain dropped the payout while the depositor's Zenon node was down, and the refund was on its way
+            # before the claim. An honest operator then learns that it owes something.
+            self.assertIn("refund", depositor.process.outcome)
+            self.assertEqual((depositor.status, counterparty.status), ("claimed", "lost"))
+            return
         self.assertIn((btc, world.contract.holder, depositor.status, counterparty.status), [
             ("counterparty", "depositor", "claimed", "paid"), ("depositor", "counterparty", "refunded", "reclaimed"),
             # Its program ends before it locks anything if it finds the vault too late.
@@ -167,6 +173,14 @@ class AwayTests(WorldTestCase):
         dear = random.random() < 0.4
         if dear:
             world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
+
+        def lose_the_vault():
+            # It is only a few blocks old then.
+            if world.height - world.funded_at() < 3:
+                world.reorganize(world.height - world.funded_at() + 1)
+        if random.random() < 0.3:
+            world.when(lambda: counterparty.logged("PAYOUT_SENT"),
+                       lambda: world.at(random.uniform(0, 900), lose_the_vault))
         world.run(lambda: depositor.over and counterparty.over, hours=80)
         end = world.btc(), world.contract.holder, depositor.status, counterparty.status
         ends = [("counterparty", "depositor", "claimed", "paid"),
@@ -295,7 +309,10 @@ class HostileCounterpartyTests(WorldTestCase):
             self.assertFalse(depositor.over)
         elif kept == (False, False):
             # The refund's last offer needs a block in the last hour.
-            end = world.contract.expiry
+            end, opens = world.contract.expiry, world.funded_at() + REFUND_DELAY - 1
+            if world.dropped_vault and (opens > world.height or world.blocks[opens]["arrived"] > end - 3_600):
+                # A longer chain had dropped it, and places were so dear that it came back too late for a refund.
+                return
             offered = any(end - 3_600 < block["arrived"] < end for block in world.blocks)
             unseen = highest == 10 and given and depositor.node.knows_since >= given[0]
             self.assertTrue(not offered or unseen and world.price > HIGHEST_PRICE)

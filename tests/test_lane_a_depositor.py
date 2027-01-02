@@ -685,6 +685,28 @@ class DepositorTests(DepositorTestCase):
                 # Each call to the contract costs plasma, so there is one for each time that the payout shows up.
                 self.assertEqual(self.zenon.unlock.call_count, attempts)
 
+    def test_a_payout_that_it_missed_counts_once_the_agreed_blocks_hold_it(self):
+        """A longer chain can drop the block, and the refund can then come first."""
+        deep = replace(TERMS, refund=replace(TERMS.refund, refund_confirmations=3))
+
+        def block(*txids):
+            self.bitcoin.mine(*txids)
+
+        def longer_chain():
+            self.bitcoin.reorganize(1, (), ())
+        for after, outcome, attempts in (
+                ([block, block], ("lost", PAYOUT_TXID), 2),
+                ([longer_chain, self.mature, lambda: block(refund(FIRST_FEE)), block, block],
+                 ("refunded", refund(FIRST_FEE)), 1)):
+            with self.subTest(outcome=outcome):
+                self.again()
+                self.zenon.unlock = Mock(side_effect=self.zenon.unlock)
+                self.steps = [lambda: (self.zenon.expire(), block(PAYOUT_TXID)), None, *after]
+                result = self.program(terms=deep).run()
+                self.assertEqual((result["status"], result["txid"], self.steps), (*outcome, []))
+                self.assertEqual(self.reasons("WAITING"), ["The payout that has taken the vault is not buried yet"])
+                self.assertEqual(self.zenon.unlock.call_count, attempts)
+
     def test_it_waits_for_its_zenon_node_with_the_claim_but_not_with_the_refund(self):
         # A block holds the payout, so only the ZNN is left to get.
         self.steps = [lambda: (self.bitcoin.mine(PAYOUT_TXID), self.zenon.go_down()), self.mature,

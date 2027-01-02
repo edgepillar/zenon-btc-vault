@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -545,14 +546,20 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, None, None, self.confirm]
         self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 4))
 
-    def test_while_the_chain_lacks_the_vault_nothing_is_urgent(self):
-        # 222 vB at this rate cost 30,000 sats.
-        self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: "0.00135135"}
+    def test_a_block_with_a_wrong_time_does_not_keep_the_offers_back(self):
+        """Its time lies before the offer that it has left out, as if the node had only caught up with it."""
         self.bitcoin.mine()
-        self.submissions = [None, None, *[REFUSAL] * 2]
-        self.steps = [self.bitcoin.mine, lambda: self.bitcoin.reorganize(3, (), (), (), ()), self.bitcoin.mine,
+        self.steps = [*[lambda: self.bitcoin.mine(at=time.time() - 400)] * 3, self.confirm]
+        shares = [TERMS.payout_floor(left) for left in (4, 3, 2, 1)]
+        self.assertEqual((self.resume()["fee"], self.offered), (shares[-1], shares))
+
+    def test_while_no_block_holds_the_vault_the_fee_stays(self):
+        """Nodes take no payout then, and with each block it would double for nothing."""
+        self.bitcoin.mine()
+        self.steps = [lambda: self.bitcoin.reorganize(2, (), (), ()), *[self.bitcoin.mine] * 4,
                       lambda: self.bitcoin.mine(OUTPOINT["txid"]), self.confirm]
-        self.assertEqual((self.resume()["fee"], self.offered), (FEE_LIMIT, [30_000, *[FEE_LIMIT] * 4]))
+        self.assertEqual((self.resume()["fee"], self.offered), (2 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
+        self.assertEqual(self.reasons("WAITING"), ["The vault is in no block any more"])
 
     def test_a_node_that_has_lost_the_vault_does_not_raise_the_fee(self):
         """It crashed and comes back without the last blocks, so it can take neither payout nor refund."""
@@ -563,9 +570,8 @@ class PayoutTests(CounterpartyTestCase):
             self.bitcoin.mempool.clear()
             lost.extend(self.bitcoin.blocks[-2:])
             del self.bitcoin.blocks[-2:]
-        self.submissions = [None, *[REFUSAL] * 5]
-        self.steps = [crash, *[None] * 4, lambda: self.bitcoin.blocks.extend(lost), self.confirm]
-        self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 7))
+        self.steps = [crash, None, None, lambda: self.bitcoin.blocks.extend(lost), self.confirm]
+        self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 2))
 
     def test_the_way_into_a_block_does_not_depend_on_the_zenon_node(self):
         """Without its Zenon node the program does not begin to pay out, and once it has begun, it does not stop."""
@@ -728,6 +734,12 @@ class PayoutTests(CounterpartyTestCase):
                 outcome = self.resume()
                 self.assertEqual((outcome["status"], outcome.get("payout"), len(self.fees()) > 0),
                                  ("reclaimed", payout, True))
+
+    def test_a_payout_is_named_too_when_the_depositor_opened_the_lock_in_the_last_moment(self):
+        """This party had given up when a longer chain showed it that. The BTC can still come."""
+        self.steps = [lambda: (self.zenon.expire(), self.zenon.vanish())]
+        outcome = self.resume(sent=True, payout=None, gave_up="The payout did not confirm before the lock expired")
+        self.assertEqual((outcome["status"], outcome["payout"]), ("lost", PAYOUT_TXID))
 
     def test_a_payout_that_comes_first_during_the_reclaim_is_named_too(self):
         self.bitcoin.mine()

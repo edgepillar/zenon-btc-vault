@@ -316,7 +316,10 @@ The vault has to be buried too. If a longer chain dropped its funding, and no
 block took that again before the lock expires, the counterparty could reclaim
 its ZNN and complete the payout afterwards. So the depositor signs at the
 confirmation that the counterparty waits for as well before it sends the payout,
-the second one in the fixtures.
+the second one in the fixtures. A chain that drops more blocks than that can
+still cost it the vault, if places have become so dear that the funding stays
+out. The program does not raise the funding's fee, but the operator can.
+[How](lane-a-two-machines.md#if-a-longer-chain-drops-the-funding)
 
 The program reads the lock before and after its look at Bitcoin. It has to be
 the same lock both times, and the time of the second look counts. The Zenon

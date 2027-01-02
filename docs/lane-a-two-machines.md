@@ -348,6 +348,19 @@ Both parties have a deadline once they have signed:
 - The depositor has to claim the ZNN before the lock expires, twelve hours after
   it was made.
 
+### If a longer chain drops the funding
+
+The depositor's log then says `The funding is in no block any more`, and the
+program gives it to the node again. A place can cost more by now. Once the
+depositor has signed, the funding has to come back early enough before the lock
+expires for six more blocks and the refund. Otherwise the counterparty can take
+its ZNN back and still get the vault. So if the next blocks leave the funding
+out, raise its fee. This spends the wallet's other coins and the change, and
+pays 60 sats per vB for both transactions:
+
+    address=$(bitcoin-cli -signet -rpcwallet=depositor getnewaddress)
+    bitcoin-cli -signet -rpcwallet=depositor sendall "[\"$address\"]" null unset 60
+
 ### If the private directory is lost
 
 Without `state` nobody can go on with the swap. What is left are the copies of
@@ -401,7 +414,9 @@ to be, which can take five minutes with the terms above.
 A program ends once its payout or its refund has the confirmations that the
 terms ask for. If a longer chain drops that block later and the transaction does
 not come back in the next blocks, start the program again with `--resume`. It
-sends the transaction again.
+sends the transaction again. A depositor that came too late for the ZNN says
+`lost` only once the payout is as deep as its refund would have to be. If a
+longer chain drops the payout before that, the refund can still win.
 
 If the depositor's `claimed` also names a `refund`, that can bring its BTC back
 as well, and then it has both sides. This takes two faults at once: no block
@@ -410,7 +425,9 @@ down. If the counterparty's `reclaimed` also names a `payout`, that brings it
 the BTC as well, or still can. This happens when no block has room for the
 payout until the lock expires and the depositor does not see it, or when the
 depositor is away until then. In both cases the operators have to settle it
-between them.
+between them. A counterparty that says `lost` and names a `payout` has given up
+just before its node learned that the depositor had opened the lock in time. The
+payout is then due, and can still bring it the BTC.
 
 If the depositor's outcome is `lost` and the counterparty's program had ended
 with `paid` before the lock expired, the ZNN are still in the lock. Only the

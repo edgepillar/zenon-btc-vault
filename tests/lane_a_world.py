@@ -633,8 +633,10 @@ class World:
         self.downtimes = [5, 60, 600, 1_800]
         self.plan_changes(seed)
         self.blocks, self.known, self.made = [], {}, 0
-        # The highest tip while no block held the payout.
-        self.waited_until = 0
+        # How many blocks there were at least before one could hold the refund, while none held the payout.
+        self.fewest_left = REFUND_DELAY
+        # Whether a longer chain has dropped the vault.
+        self.dropped_vault = False
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
         self.reached = {}
         self.funding_rate = None
@@ -715,8 +717,8 @@ class World:
                  "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None}
         self.known[name] = len(self.blocks), block
         self.blocks.append(block)
-        if self.find(PAYOUT_TXID) is None:
-            self.waited_until = max(self.waited_until, self.height)
+        if self.find(PAYOUT_TXID) is None and self.funded_at() is not None:
+            self.fewest_left = min(self.fewest_left, self.funded_at() + REFUND_DELAY - 1 - self.height)
 
     def miners_clock(self):
         """How many seconds a block's own time is off. Nodes take one that lies up to two hours ahead."""
@@ -840,17 +842,29 @@ class World:
         heapify(self.queue)
         self.mine()
 
-    def reorganize(self):
-        """A longer chain lacks the last block. Its transactions are in the mempools again."""
-        if self.height < FIRST_BLOCKS:
+    def reorganize(self, depth=None):
+        """A longer chain lacks the last blocks. Their transactions are in the mempools again, except for a refund whose
+        vault is among them, since that has to wait anew. Of the payout nobody can be sure then."""
+        depth = min(depth or self.nature.choice([1, 1, 2]), len(self.blocks) - FIRST_BLOCKS)
+        if not depth:
             return
-        block = self.blocks.pop()
-        spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(block["tx"])), None)
+        self.notes.append((self.now, "a longer chain lacks the last blocks", depth))
+        funded, dropped = self.funded_at(), {txid for block in self.blocks[-depth:] for txid in block["tx"]}
+        del self.blocks[-depth:]
+        spend = next((spend for txids, spend in self.spends.items() if set(txids) <= dropped), None)
+        unfunded, kept = funded is not None and self.funded_at() is None, self.nature.random() < 0.5
         for node in self.connected():
-            node.funding = node.funding or OUTPOINT["txid"] in block["tx"]
             node.spend = node.spend or spend
-        for _ in range(2):
+            if unfunded:
+                node.funding = True
+                if node.spend is not None and (node.spend.is_refund or not kept):
+                    node.spend = None
+        for _ in range(depth + 1):
             self.mine(again=False)
+        self.dropped_vault = self.dropped_vault or unfunded
+        if unfunded and self.funded_at() is None:
+            # Once the depositor has the ZNN, nobody raises the fee of the funding. It waits for a cheaper time.
+            self.at(self.nature.uniform(600, 54_000), lambda: self.set_price(min(self.price, self.funding_rate)))
         self.recall()
 
     def recall(self):
@@ -863,12 +877,16 @@ class World:
                 # It can also end just now, since it has seen the block before that was dropped.
                 self.when(lambda party=party: party.over, partial(self.recall_one, party))
 
+    def as_told(self, party):
+        """Whether the vault's BTC are where the program's outcome says: with its party, or if it has lost, not."""
+        return self.btc() is not None and (self.btc() == party.name) == (party.status != "lost")
+
     def recall_one(self, party):
-        if party.recalled or party.status not in ("paid", "refunded") or self.btc() == party.name:
+        if party.recalled or party.status not in ("paid", "refunded", "lost") or self.as_told(party):
             return
 
         def look():
-            if self.btc() == party.name:
+            if self.as_told(party):
                 party.recalled = False
             else:
                 self.notes.append((self.now, party.name, "starts again, since a longer chain has dropped its block"))
