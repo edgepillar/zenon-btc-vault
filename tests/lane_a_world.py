@@ -10,6 +10,7 @@ transactions are invented. `tests/regtest_lane_a_shut_out.py` shows the same rul
 """
 
 from contextlib import ExitStack
+from copy import copy
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from errno import ENOSPC
@@ -395,10 +396,12 @@ class Contract:
         self.world, self.holder, self.expiry, self.locked_at, self.closed_at = world, "counterparty", None, None, None
         # Whether a call that makes the lock is on its way.
         self.creating = False
+        # When the chain ends that a node shows without its network.
+        self.ends = None
 
     @property
     def timestamp(self):
-        return int(self.world.now) // 10 * 10
+        return int(self.world.now if self.ends is None else self.ends) // 10 * 10
 
     @property
     def height(self):
@@ -424,12 +427,33 @@ class Contract:
 
 
 class Account:
-    """A party's Zenon wallet with the party's own node."""
+    """A party's Zenon wallet with the party's own node. A node that has lost its network still shows the chain of that
+    time, and the wallet's calls wait there until it is back."""
 
     address = ZENON_ADDRESS
 
     def __init__(self, world):
-        self.world, self.contract, self.up = world, world.contract, True
+        self.world, self.up, self.kept, self.back_at = world, True, None, 0
+
+    @property
+    def contract(self):
+        return self.world.contract if self.kept is None else self.kept
+
+    def cut_off(self, seconds):
+        if self.kept is None:
+            self.kept, self.back_at = copy(self.world.contract), self.world.now + seconds
+            self.kept.ends = self.world.now
+            self.world.at(seconds, partial(setattr, self, "kept", None))
+
+    def send(self, call):
+        """A call to the contract, which the wallet waits for. It does not wait for more than a minute."""
+        wait = 0 if self.kept is None else self.back_at - self.world.now
+        self.world.at(wait + 10, call)
+        if wait > 60:
+            Process.current.sleep(60)
+            raise WalletUnavailable("The Zenon node sees no new Momentum")
+        Process.current.sleep(wait + self.world.random.uniform(12, 25))
+        self.require_node()
 
     def require_node(self):
         self.world.linger()
@@ -440,9 +464,7 @@ class Account:
         """Makes a call to the contract unless its result is there. The call goes on if the wallet is killed."""
         self.require_node()
         if self.contract.closed_at is None or self.contract.holder != holder:
-            self.world.at(10, call)
-            Process.current.sleep(self.world.random.uniform(12, 25))
-            self.require_node()
+            self.send(call)
         if self.contract.holder != holder:
             raise ZenonRefusal("The Zenon wallet refused the call")
         return f"{holder}-block"
@@ -471,23 +493,21 @@ class Account:
     def lock(self, *, expiry, **_):
         self.require_node()
         if self.contract.expiry is None:
-            self.contract.creating = True
-            self.world.at(10, partial(self.contract.create, expiry))
-            Process.current.sleep(self.world.random.uniform(12, 25))
-            self.require_node()
+            self.world.contract.creating = True
+            self.send(partial(self.world.contract.create, expiry))
         return PTLC_ID
 
     def find_lock(self, point, confirmations):
         self.require_node()
-        while self.contract.creating:
+        while self.world.contract.creating:
             Process.current.sleep(10)
         return None if self.contract.expiry is None else PTLC_ID
 
     def unlock(self, ptlc_id, secret):
-        return self.act(self.contract.unlock, "depositor")
+        return self.act(self.world.contract.unlock, "depositor")
 
     def reclaim(self, ptlc_id):
-        return self.act(self.contract.reclaim, "counterparty")
+        return self.act(self.world.contract.reclaim, "counterparty")
 
     def payment(self, ptlc_id):
         self.require_node()

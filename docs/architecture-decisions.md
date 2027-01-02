@@ -616,29 +616,29 @@ against [nodes in memory](../tests/lane_a_fakes.py).
 Random swaps run in a [small world](../tests/lane_a_world.py) with a clock of
 its own, a price for a place in a block, and nodes that tell each other what
 they have. In [one kind](../tests/test_lane_a_world.py) both programs, their
-nodes and connections fail, a node loses its network and goes on to show an old
-chain, prices jump, mempools are full, and both chains drop their last blocks. A
-program can also die just before or after anything that it does with its node,
-wallet, signer or record, and so can the honest one against a hostile party. In
-two thirds of the swaps a block or a longer chain also comes between two
-questions that a program asks its node. In half of them a node takes half a
-second or three seconds on average for an answer, and everything else goes on
-meanwhile. The times in the blocks are as rough as real ones in half of the
-swaps, and the parties' clocks are some seconds off, and now and then hours. The
-terms ask for one confirmation or three of the refund, and for one or two of the
-payout. In the end both parties must have exchanged their sides or kept them. In
-a third of the swaps a longer chain drops the block with which a program had
-ended, just when places become dearer, and its operator starts it again. In
-another the machines are off for up to a day and a half, and nobody may pay
-miners much more than a place costs. In two others one party is hostile from the
-moment when both have signed. A counterparty gives what it can sign to whom it
-likes, when that hurts most, while the price rises up to fourfold, and up to
-tenfold where a miner's node is the depositor's peer. A depositor waits with its
-signature for a jump of up to sixtyfold, of which the nodes' estimators learn as
-late as real ones. The other party must keep one side. The programs from before
-the last of the rules above lose about one in 25 of the swaps with a hostile
-counterparty. CI plays 1,000 swaps of each kind, always the same ones. On
-request it plays 40,000 others of each. The first 600,000 of those showed two
+nodes and connections fail, a Bitcoin or Zenon node loses its network and goes
+on to show an old chain, prices jump, mempools are full, and both chains drop
+their last blocks. A program can also die just before or after anything that it
+does with its node, wallet, signer or record, and so can the honest one against
+a hostile party. In two thirds of the swaps a block or a longer chain also comes
+between two questions that a program asks its node. In half of them a node takes
+half a second or three seconds on average for an answer, and everything else
+goes on meanwhile. The times in the blocks are as rough as real ones in half of
+the swaps, and the parties' clocks are some seconds off, and now and then hours.
+The terms ask for one confirmation or three of the refund, and for one or two of
+the payout. In the end both parties must have exchanged their sides or kept
+them. In a third of the swaps a longer chain drops the block with which a
+program had ended, just when places become dearer, and its operator starts it
+again. In another the machines are off for up to a day and a half, and nobody
+may pay miners much more than a place costs. In two others one party is hostile
+from the moment when both have signed. A counterparty gives what it can sign to
+whom it likes, when that hurts most, while the price rises up to fourfold, and
+up to tenfold where a miner's node is the depositor's peer. A depositor waits
+with its signature for a jump of up to sixtyfold, of which the nodes' estimators
+learn as late as real ones. The other party must keep one side. The programs
+from before the last of the rules above lose about one in 25 of the swaps with a
+hostile counterparty. CI plays 1,000 swaps of each kind, always the same ones.
+On request it plays 40,000 others of each. The first 600,000 of those showed two
 gaps: a depositor whose claim had come through while its Zenon node failed told
 only of its refund, and a counterparty left its ZNN in an expired lock when the
 depositor had been away. Nine more ended in a way that the tests had not
