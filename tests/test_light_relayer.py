@@ -347,6 +347,17 @@ class DecisionTests(unittest.TestCase):
             other = grow(node, 46 - fork, salt=2, at=fork)
             self.assertEqual(asked(values, other, sent=pieces[-1], earlier=pieces[:-1])[0].height, height, fork)
 
+    def test_it_sends_no_blocks_of_two_branches(self):
+        client = grow(GENESIS, 30)
+        node, other = grow(client, 8), grow(client, 12, salt=1, at=27)
+        # The node's chain changes once it has named the client's tip, or a block that the piece has in its middle.
+        for changed in (31, 33):
+            found = asked(storage(client, last=100), Node(node.blocks[:changed] + other.blocks[changed:]), momentum=101)[0]
+            self.assertEqual((found.kind, found.method), ("wait", None))
+            self.assertIn("has changed", found.reason)
+        # The next piece has nothing of the other branch.
+        self.assertEqual(asked(storage(client), Node(node.blocks[:35] + other.blocks[35:]))[0].kind, "follow")
+
     def test_it_says_when_the_node_is_no_help(self):
         client = grow(GENESIS, 30)
         # A node that lags, one with an equal chain of its own, and one on another chain altogether.
