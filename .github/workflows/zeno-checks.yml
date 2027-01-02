@@ -391,8 +391,9 @@ jobs:
             # branch, and in 7086 the pauses lasted longer than all that the owner's program did. In 13956 and 25296 the
             # client's root passed a block while a program read the vault. In 22532 the miner's branch had led for the
             # whole delay, so an answer came too late, and in 46045 that was so while the executor was down. In 29064 a
-            # relayer that had started again made room twice.
-            printf '%s\n' 751 2911 3464 7086 7157 8518 13956 22532 25296 29064 46045 |
+            # relayer that had started again made room twice. In 72079 another branch dropped the last block that the
+            # relayer had sent while the executor was down, and in 73307 it sent blocks of two branches in one piece.
+            printf '%s\n' 751 2911 3464 7086 7157 8518 13956 22532 25296 29064 46045 72079 73307 |
               xargs -P 4 -I FIRST timeout --kill-after=10s 5m \
               python3 -B -m tests.light_vault_world \
               "$work/zeno-exec-next" "$work/sdk/examples/btc_vault_light" --worlds 1 --first FIRST

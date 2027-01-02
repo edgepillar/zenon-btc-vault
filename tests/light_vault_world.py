@@ -140,7 +140,7 @@ class Public(Branch):
     def turn(self, depth, roots):
         """A heavier branch takes the place of the last blocks. One of its own blocks has the refund that they had."""
         height, blocks = self.tip - depth, self.blocks[self.tip - depth + 1:]
-        self.dropped.update({block.hash: (height + 1 + at, block) for at, block in enumerate(blocks)})
+        self.dropped.update({block.hash[::-1].hex(): (height + 1 + at, block) for at, block in enumerate(blocks)})
         del self.blocks[height + 1:]
         refund, self.refund = (None, self.refund) if self.refund is None or self.refund[0] <= height else (
             self.refund[1], None)
@@ -173,14 +173,9 @@ class Node:
         if method == "getblockchaininfo":
             return {"warnings": []}
         assert method == "getblockheader", method
-        block_hash = bytes.fromhex(params[0])[::-1]
-        if block_hash in self.chain.dropped:
-            height, block = self.chain.dropped[block_hash]
-        else:
-            height = self.chain.height_of(block_hash)
-            block = self.chain.block(height)
+        height = self.chain.height_of(bytes.fromhex(params[0])[::-1])
         if params[1:] == (False,):
-            return block.header.hex()
+            return self.header(height).hex()
         return {"chainwork": f"{self.chain.work(height):064x}"}
 
 
@@ -210,6 +205,9 @@ class Domain:
     """A vault, and what its proven state shows. `vault` makes one, and the second gets every call `late` Momentums
     later."""
 
+    # How often another branch has taken the place of the public chain's last blocks.
+    turns = 0
+
     def __init__(self, vault, late):
         self.vault, self.late, self.story = vault(), late, []
         self.shown = Shown(vault(), late) if late else None
@@ -221,6 +219,10 @@ class Domain:
     @property
     def now(self):
         return self.vault.momentum
+
+    def node(self, height):
+        """A relayer's node for one decision, which has the public chain up to a height."""
+        return Node(self.public, height)
 
     def stop(self):
         """The domain's executor goes down. Settlement goes on to take calls, but nobody sees what became of them until
@@ -565,7 +567,7 @@ class Relayer(Program):
         arguments += [] if spare is None else ["--spare", spare]
         arguments += [argument for each in sent for argument in ("--sent", *each)]
         arguments += [] if cap is None else ["--cap", cap]
-        node, self.turns = Turning(self.world, self.seen), self.world.turns
+        node, self.turns = self.world.node(self.seen), self.world.turns
         asked = {"momentum": momentum, "values": values}
         answer = self.ask(light_relayer, arguments, asked, BitcoinRPC=lambda *_: node)
         if answer.get("method"):
@@ -587,6 +589,9 @@ class Turning(Node):
             if world.between < 0:
                 world.between = None
                 world.turn()
+        if method == "getblockheader" and params[0] in world.public.dropped:
+            height, block = world.public.dropped[params[0]]
+            return block.header.hex() if params[1:] == (False,) else {"chainwork": f"{self.chain.work(height):064x}"}
         return super().call(method, *params)
 
 
@@ -659,10 +664,10 @@ class World(Domain):
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
         self.public, self.private = Public(self.fixture.blocks[:]), None
-        # How often a heavier branch takes the place of the public chain's last blocks, in half of the worlds, how often
-        # it has, and at which question of a relayer's next decision it does.
+        # How often a heavier branch takes the place of the public chain's last blocks, in half of the worlds, and at
+        # which question of a relayer's next decision it does.
         self.nature = Random(f"nature {seed}")
-        self.turning, self.turns, self.between = self.nature.choice([0, 1 / 400]), 0, None
+        self.turning, self.between = self.nature.choice([0, 1 / 400]), None
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules,
                                sizes.limits)
         # The guarantee rests on the one relayer that is always up.
@@ -760,6 +765,9 @@ class World(Domain):
             self.private = None
         for relayer in filter(None, (self.relayer, self.helper)):
             relayer.look()
+
+    def node(self, height):
+        return Turning(self, height)
 
     def turn(self):
         """A heavier branch has other blocks in the place of the public chain's last ones."""
