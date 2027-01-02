@@ -174,7 +174,7 @@ jobs:
           # Always the same swaps, but more of them than among the unit tests. Each kind takes a CPU.
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
             LANE_A_SWAPS=2000 xargs -P 4 -I KIND \
-              timeout --kill-after=10s 8m python3 -B -m unittest tests.test_lane_a_world.KIND
+              timeout --kill-after=10s 15m python3 -B -m unittest tests.test_lane_a_world.KIND
           # Few of them with real Bitcoin nodes and signers, since each takes some seconds.
           for first in 1 1001 2001 3001; do echo "$first:5"; done |
             TMPDIR=/dev/shm xargs -P 4 -I SWAPS timeout --kill-after=10s 6m python3 -B -m tests.regtest_lane_a_swaps \
@@ -311,7 +311,7 @@ jobs:
           [[ "$FIRST_SWAP" =~ ^[1-9][0-9]{3,11}$ ]]
           export LANE_A_SWAPS=4000 LANE_A_FIRST_SWAP=$((FIRST_SWAP + 4000 * PART))
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
-            xargs -P 4 -I KIND timeout --kill-after=10s 20m python3 -B -m unittest tests.test_lane_a_world.KIND
+            xargs -P 4 -I KIND timeout --kill-after=10s 40m python3 -B -m unittest tests.test_lane_a_world.KIND
       - name: Build the signer and install Bitcoin Core
         # A failure of the swaps above says nothing about these.
         if: ${{ !cancelled() }}

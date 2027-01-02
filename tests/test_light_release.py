@@ -30,9 +30,9 @@ HEIGHT = 100
 class Node:
     """A node at a height, with the payment in block 100 unless it is not `there`."""
 
-    def __init__(self, height, transaction=PAID, there=True, unspent=True, minutes=10):
+    def __init__(self, height, transaction=PAID, there=True, unspent=True, minutes=10, confirmations=1):
         self.height, self.transaction, self.there, self.left, self.low = height, transaction, there, unspent, 0
-        self.minutes = minutes
+        self.minutes, self.confirmations = minutes, confirmations
         self.rpc = SimpleNamespace(call=lambda method, script: {"address": f"address of {script}"})
 
     def find(self, txids):
@@ -43,7 +43,8 @@ class Node:
         return None
 
     def newest(self):
-        return {"height": self.height, "time": int(time.time()) - 60 * self.minutes}
+        return {"height": self.height, "time": int(time.time()) - 60 * self.minutes,
+                "confirmations": self.confirmations}
 
     def unspent(self, txid, vout):
         assert (txid, vout) == (FUNDING_TX, 0)
@@ -88,6 +89,14 @@ class ReleaseTests(unittest.TestCase):
         # What such a node has seen still counts.
         self.assertEqual(step(Node(104, minutes=9_000)).step, "late")
         self.assertEqual(step(Node(101, unspent=False, minutes=9_000)).step, "over")
+
+    def test_looks_again_once_the_chain_has_changed_meanwhile(self):
+        # A block has come on top of the one that was the newest, or another branch has taken its place.
+        for confirmations in (2, -1):
+            found = step(Node(101, confirmations=confirmations))
+            self.assertEqual(found.step, "wait")
+            self.assertIn("has changed", found.reason)
+            self.assertEqual(step(Node(104, confirmations=confirmations)).step, "late")
 
     def test_refuses_what_the_parties_have_not_agreed_on(self):
         wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])

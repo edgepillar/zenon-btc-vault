@@ -4,13 +4,14 @@ The contract runs in an executor, where no call gets more than 2 million gas. `v
 from a node that lags now and then, and from a proven state that can lie some minutes behind. The loop around it is the
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
-deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. Where the state lies
-behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the worlds a day's
-gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid only if, during
-the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the
-miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block with a long
-coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all. The deposit
-and the owner's refund go out from the loop of the owner's programs, in a process as well, as
+deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. In half of the worlds
+another branch takes the place of the node's last blocks now and then, also in the middle of a relayer's decision. Where
+the state lies behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the
+worlds a day's gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid
+only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
+the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
+with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
+The deposit and the owner's refund go out from the loop of the owner's programs, in a process as well, as
 `vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
@@ -129,6 +130,28 @@ class LightVault(Vault):
         return super().call(*call, **more)
 
 
+class Public(Branch):
+    """The chain that the nodes follow. They also know the blocks that a heavier branch has dropped."""
+
+    def __init__(self, blocks):
+        super().__init__(blocks)
+        self.dropped = {}
+
+    def turn(self, depth, roots):
+        """A heavier branch takes the place of the last blocks. One of its own blocks has the refund that they had."""
+        height, blocks = self.tip - depth, self.blocks[self.tip - depth + 1:]
+        self.dropped.update({block.hash[::-1].hex(): (height + 1 + at, block) for at, block in enumerate(blocks)})
+        del self.blocks[height + 1:]
+        refund, self.refund = (None, self.refund) if self.refund is None or self.refund[0] <= height else (
+            self.refund[1], None)
+        for number in range(depth + 1):
+            if refund is not None and number == depth - 1:
+                self.refund = self.tip + 1, refund
+                self.mine(refund[0])
+            else:
+                self.mine(next(roots))
+
+
 class Node:
     """The relayer's node, which has the public chain up to a height."""
 
@@ -182,6 +205,9 @@ class Domain:
     """A vault, and what its proven state shows. `vault` makes one, and the second gets every call `late` Momentums
     later."""
 
+    # How often another branch has taken the place of the public chain's last blocks.
+    turns = 0
+
     def __init__(self, vault, late):
         self.vault, self.late, self.story = vault(), late, []
         self.shown = Shown(vault(), late) if late else None
@@ -193,6 +219,10 @@ class Domain:
     @property
     def now(self):
         return self.vault.momentum
+
+    def node(self, height):
+        """A relayer's node for one decision, which has the public chain up to a height."""
+        return Node(self.public, height)
 
     def stop(self):
         """The domain's executor goes down. Settlement goes on to take calls, but nobody sees what became of them until
@@ -354,7 +384,8 @@ class Owner(Program):
             return self.proven(asked["key"])
         if op == "decide":
             yield 1
-            self.root = world.vault.client().root.height
+            client = world.vault.client()
+            self.root, self.tip = client.root.height, client.tip
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
                             agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32),
@@ -385,8 +416,9 @@ class Owner(Program):
         if receipt["status"] != "SUCCESS":
             # The state that it has read lies behind. The client follows another chain now, or its root has passed the
             # proven block on the way. A process that has been killed may have made a call, which none makes again.
-            moved = world.vault.client().root.height != self.root
-            assert world.late or moved and receipt["abortCode"] == BITCOIN, receipt
+            moved = world.vault.client().root.height != self.root and receipt["abortCode"] == BITCOIN
+            left = world.turns and world.read(lambda client: client.hash_at(self.tip.height)) != self.tip.hash
+            assert world.late or moved or left, receipt
             assert receipt["abortCode"] in (BITCOIN, TOO_EARLY), receipt
         elif step["method"] == "refund":
             assert len(receipt["outbox"]) == 1, receipt
@@ -412,6 +444,8 @@ class Relayer(Program):
         # How often it has raised each alert, and whether it knows that Settlement pauses.
         self.alerts, self.closed = Counter(), None
         self.lag, self.seen, self.gas = 0, 8, []
+        # How often the public chain had changed when it began its last decision.
+        self.turns = 0
         self.flying, self.sent = deque(), 0
         self.limit, self.lost = world.random.choice(limits), 0
         # When the process started, how many pieces have failed since it did not know what the one before had sent, and
@@ -508,7 +542,8 @@ class Relayer(Program):
                 parent, records = bytes.fromhex(asked["parent"]), bytes.fromhex(asked["records"])
                 arguments = asked["height"].to_bytes(4, "big") + parent + len(records).to_bytes(4, "big") + records
                 assert not world.outage or parent not in self.given, f"Block {asked['height'] + 1} goes twice"
-                self.given.add(parent)
+                if self.turns == world.turns:
+                    self.given.add(parent)
             self.sent += 1
             number = self.sent
             self.own.add(number)
@@ -524,7 +559,7 @@ class Relayer(Program):
             world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
         return None
 
-    def decide(self, values, momentum, last, filling, sent=None, cap=None, spare=None, hold=None):
+    def decide(self, values, momentum, last, filling, sent, cap=None, spare=None, hold=None):
         """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
         rules = self.rules
         arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", rules.depth,
@@ -532,14 +567,34 @@ class Relayer(Program):
                      rules.margin, "--last", last, "--room", rules.room, "--filling", filling]
         arguments += [] if hold is None else ["--hold", hold]
         arguments += [] if spare is None else ["--spare", spare]
-        arguments += [] if sent is None else ["--sent", *sent]
+        arguments += [argument for each in sent for argument in ("--sent", *each)]
         arguments += [] if cap is None else ["--cap", cap]
-        node = Node(self.world.public, self.seen)
+        node, self.turns = self.world.node(self.seen), self.world.turns
         asked = {"momentum": momentum, "values": values}
         answer = self.ask(light_relayer, arguments, asked, BitcoinRPC=lambda *_: node)
         if answer.get("method"):
             self.world.note(f"the relayer decides to {answer['kind']}: {answer['reason']}")
         return answer
+
+
+class Turning(Node):
+    """The node of a relayer's decision, in the middle of which the chain can change."""
+
+    def __init__(self, world, height):
+        super().__init__(world.public, height)
+        self.world = world
+
+    def call(self, method, *params):
+        world = self.world
+        if world.between is not None:
+            world.between -= 1
+            if world.between < 0:
+                world.between = None
+                world.turn()
+        if method == "getblockheader" and params[0] in world.public.dropped:
+            height, block = world.public.dropped[params[0]]
+            return block.header.hex() if params[1:] == (False,) else {"chainwork": f"{self.chain.work(height):064x}"}
+        return super().call(method, *params)
 
 
 def lengthened(refund, length):
@@ -610,7 +665,11 @@ class World(Domain):
         storage = rules.most_room + BESIDE if self.scarce else 1 << 20
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
-        self.public, self.private = Branch(self.fixture.blocks[:]), None
+        self.public, self.private = Public(self.fixture.blocks[:]), None
+        # How often a heavier branch takes the place of the public chain's last blocks, in half of the worlds, and at
+        # which question of a relayer's next decision it does.
+        self.nature = Random(f"nature {seed}")
+        self.turning, self.between = self.nature.choice([0, 1 / 400]), None
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules,
                                sizes.limits)
         # The guarantee rests on the one relayer that is always up.
@@ -709,6 +768,19 @@ class World(Domain):
         for relayer in filter(None, (self.relayer, self.helper)):
             relayer.look()
 
+    def node(self, height):
+        return Turning(self, height)
+
+    def turn(self):
+        """A heavier branch has other blocks in the place of the public chain's last ones."""
+        depth = self.nature.choice([1, 1, 1, 2, 3])
+        self.turns += 1
+        self.note(f"a heavier branch drops the last {depth} blocks of {self.public.tip}")
+        self.public.turn(depth, iter(lambda: self.nature.randbytes(32), None))
+        for relayer in filter(None, (self.relayer, self.helper)):
+            if relayer.process is not None:
+                relayer.given.clear()
+
     def attack(self):
         """The miner shows the branch whenever it leads, and the forger tries it."""
         client, branch = self.vault.client(), self.private
@@ -774,6 +846,10 @@ class World(Domain):
             self.back = self.now + self.sizes.scale * length
             self.outages += 1
             self.before = self.public.tip
+            if self.tight:
+                # A relayer whose budget is spent keeps its blocks back until it sees the miner's branch, and now it sees
+                # none.
+                self.ahead.clear()
             self.stop()
             for relayer in filter(None, (self.relayer, self.helper)):
                 if relayer.process is not None:
@@ -784,6 +860,11 @@ class World(Domain):
         random = self.random
         self.vault.momentum += 1
         self.blocks()
+        if self.nature.random() < self.turning / self.sizes.scale:
+            if self.nature.random() < 0.5:
+                self.turn()
+            else:
+                self.between = self.nature.randrange(self.nature.choice([8, 30]))
         self.stand()
         if self.pause:
             self.pause -= 1
@@ -926,10 +1007,12 @@ class World(Domain):
             refund = root, witness, None
         self.public.refund = (self.public.tip + 1, refund)
         self.public.mine(refund[0])
-        height, (_, witness, _) = self.public.refund
+
+        def node():
+            height, (_, witness, _) = self.public.refund
+            return OwnerNode(self.public, height, height.to_bytes(4, "big") + witness, coinbase)
         # The owner's node holds the refund once the public chain does. Its program is killed now and then.
-        proof = height.to_bytes(4, "big") + witness
-        self.owner = Owner(self, "refund", lambda: OwnerNode(self.public, height, proof, coinbase), {
+        self.owner = Owner(self, "refund", node, {
             "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}},
             self.sizes.refund)
         self.owner.start()
@@ -1002,7 +1085,8 @@ def main():
         gas, helper = world.relayer.gas, world.helper
         spent = f"{world.first // 10**6} M gas a day spent {alerts['budget']} times, " if world.thrifty else ""
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
-              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, {spent}"
+              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
+              f"{world.turns} times other ones, {spent}"
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas, default=0) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "

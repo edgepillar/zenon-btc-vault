@@ -286,7 +286,11 @@ class HostileCounterpartyTests(WorldTestCase):
         world.when(lambda: depositor.logged("SIGNED"), take_over)
         world.run(lambda: depositor.over)
         kept = world.contract.holder == "depositor", world.btc() == "depositor"
-        if kept == (False, False):
+        if world.funded_at() is None:
+            # A longer chain has dropped the vault, and its price no longer pays for a place. The coins are still the
+            # depositor's.
+            self.assertFalse(depositor.over)
+        elif kept == (False, False):
             # The refund's last offer needs a block in the last hour.
             end = world.contract.expiry
             offered = any(end - 3_600 < block["time"] < end for block in world.blocks)

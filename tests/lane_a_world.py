@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from errno import ENOSPC
 from functools import partial
-from heapq import heappop, heappush
+from heapq import heapify, heappop, heappush
 import json
 from random import Random
 import threading
@@ -199,6 +199,7 @@ class BitcoinNode:
     def call(self, method, *params, wallet=False):
         if not self.up:
             raise OSError("The Bitcoin node is down")
+        self.world.surprise()
         return getattr(self, method)(*params)
 
     def getblockcount(self):
@@ -215,13 +216,13 @@ class BitcoinNode:
                 for peer in self.peers if peer.up]
 
     def getblockheader(self, name):
-        if name in self.world.stale:
-            return {"height": -1, "confirmations": -1}
-        height = self.world.heights[name]
-        return {**self.world.blocks[height], "height": height, "confirmations": self.world.height - height + 1}
+        """A node also knows the blocks that a longer chain has dropped."""
+        height, block = self.world.known[name]
+        confirmations = -1 if name in self.world.stale else self.world.height - height + 1
+        return {**block, "height": height, "confirmations": confirmations}
 
     def getblock(self, name, verbosity):
-        return self.world.blocks[self.world.heights[name]]
+        return self.world.known[name][1]
 
     def gettxout(self, txid, vout, with_mempool):
         height = self.world.funded_at()
@@ -517,7 +518,8 @@ class World:
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
-        self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
+        self.plan_changes(seed)
+        self.blocks, self.known, self.stale, self.made = [], {}, set(), 0
         # The highest tip while no block held the payout.
         self.waited_until = 0
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
@@ -593,10 +595,11 @@ class World:
     def add_block(self, txids):
         self.made += 1
         name = f"{self.made:064x}"
-        self.heights[name] = len(self.blocks)
         self.reached.setdefault(len(self.blocks), self.now)
-        self.blocks.append({"hash": name, "tx": list(txids), "time": self.now,
-                            "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
+        block = {"hash": name, "tx": list(txids), "time": self.now,
+                 "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None}
+        self.known[name] = len(self.blocks), block
+        self.blocks.append(block)
         if self.find(PAYOUT_TXID) is None:
             self.waited_until = max(self.waited_until, self.height)
 
@@ -668,6 +671,27 @@ class World:
                 node.spend = None
         if again:
             self.at(self.random.expovariate(1 / 600), self.mine)
+
+    def plan_changes(self, seed):
+        """At which of the programs' questions the chain changes before the node answers. What it has told the program
+        until then was of the chain before."""
+        self.nature, self.questions = Random(f"nature {seed}"), 0
+        self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
+                        for _ in range(self.nature.choice([0, 2, 6]))}
+
+    def surprise(self):
+        """The next block comes, or a longer chain, while a program asks its node one question after another."""
+        self.questions += Process.current is not None
+        if self.questions not in self.changes or Process.current is None:
+            return
+        self.changes.remove(self.questions)
+        if self.nature.random() < 0.4:
+            self.reorganize()
+            return
+        entry = next(entry for entry in self.queue if entry[2] == self.mine)
+        self.queue.remove(entry)
+        heapify(self.queue)
+        self.mine()
 
     def reorganize(self):
         """A longer chain lacks the last block. Its transactions are in the mempools again."""

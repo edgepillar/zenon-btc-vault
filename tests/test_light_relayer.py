@@ -95,8 +95,9 @@ def learned(best, other, fork, clock, room=0, root=0, last=0):
     return {b"head": head, **values}
 
 
-def asked(values, node, rules=RULES, momentum=0, sent=None, **more):
+def asked(values, node, rules=RULES, momentum=0, sent=None, earlier=(), **more):
     """The decision of a caller who fetches one value after another, and how many it needed besides the head."""
+    sent = [*earlier, *([] if sent is None else [sent])]
     given = {b"head": values[b"head"]}
     while True:
         try:
@@ -161,7 +162,7 @@ class ShortageTests(unittest.TestCase):
         # The clock has to run on all the same.
         self.assertEqual(self.decide(spare=463, momentum=10), ("follow", "tick", 0, 10))
         # Blocks that the client does not show yet need theirs first.
-        sent = 64, self.node.hash(64)
+        sent = [(64, self.node.hash(64))]
         self.assertEqual(self.decide(spare=1_919, sent=sent), ("follow", "relay", 2, None))
         self.assertEqual(self.decide(spare=1_920, sent=sent), ("follow", "relay", 4, None))
 
@@ -178,7 +179,7 @@ class ShortageTests(unittest.TestCase):
         self.assertEqual(self.decide(290, momentum=0, spare=304), ("follow", "relay", 4, None))
         # What four blocks leave has to do, and that of four more once as many blocks are on their way.
         self.assertEqual(self.decide(400, momentum=0, spare=303), ("follow", "relay", 2, None))
-        sent = 64, self.node.hash(64)
+        sent = [(64, self.node.hash(64))]
         for clock, spare, blocks in ((330, 352, 4), (329, 352, 2), (400, 351, 2)):
             self.assertEqual(self.decide(clock, momentum=0, spare=spare, sent=sent), ("follow", "relay", blocks, None))
 
@@ -340,6 +341,22 @@ class DecisionTests(unittest.TestCase):
         other = grow(client, 9, salt=2, at=25)
         self.assertEqual(asked(values, other, sent=sent)[0].height, 25)
         self.assertEqual(asked(values, other, sent=(29, node.hash(29)))[0].height, 25)
+        # A branch that drops only the newest of its blocks leaves what it sent before.
+        pieces = [(height, node.hash(height)) for height in (29, 33, 37, 41, 42)]
+        for fork, height in ((42, 42), (41, 41), (40, 37), (33, 33), (30, 29), (28, 25)):
+            other = grow(node, 46 - fork, salt=2, at=fork)
+            self.assertEqual(asked(values, other, sent=pieces[-1], earlier=pieces[:-1])[0].height, height, fork)
+
+    def test_it_sends_no_blocks_of_two_branches(self):
+        client = grow(GENESIS, 30)
+        node, other = grow(client, 8), grow(client, 12, salt=1, at=27)
+        # The node's chain changes once it has named the client's tip, or a block that the piece has in its middle.
+        for changed in (31, 33):
+            found = asked(storage(client, last=100), Node(node.blocks[:changed] + other.blocks[changed:]), momentum=101)[0]
+            self.assertEqual((found.kind, found.method), ("wait", None))
+            self.assertIn("has changed", found.reason)
+        # The next piece has nothing of the other branch.
+        self.assertEqual(asked(storage(client), Node(node.blocks[:35] + other.blocks[35:]))[0].kind, "follow")
 
     def test_it_says_when_the_node_is_no_help(self):
         client = grow(GENESIS, 30)
@@ -466,14 +483,14 @@ class DecisionTests(unittest.TestCase):
 
         common = "decide --depth 432 --delay 6480 --patience 360 --steps 2 --room 2500 --margin 30 --lag-alert 3"
         rules = Rules(432, 6_480, 360, 2, margin=30, room=2_500)
-        found = run(f"{common} --age-alert 180 --last 7 --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room",
+        found = run(f"{common} --age-alert 180 --last 7 --sent 30 cd --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room",
                     {key: head})
         self.assertEqual(found["choose"][0][1:3], (3, 180))
         (_, node, *given), more = found["decide"]
-        self.assertEqual((node, given, more), (chain, [rules, 90, (34, b"\xab"), 7, 0, 0, 2, "room"], {}))
+        self.assertEqual((node, given, more), (chain, [rules, 90, [(30, b"\xcd"), (34, b"\xab")], 7, 0, 0, 2, "room"], {}))
         found = run(f"{common} --last 0 --filling 0", {key: head})
         self.assertEqual(found["choose"][0][1:3], (3, None))
-        self.assertEqual(found["decide"][0][3:], (90, None, 0, None, None, 0, None))
+        self.assertEqual(found["decide"][0][3:], (90, [], 0, None, None, 0, None))
         # A vault that nobody has called yet has no client to decide from.
         self.assertEqual(run(f"{common} --last 7 --filling 0", {key: None}), {"begin": ((rules, 90, 7), {})})
 

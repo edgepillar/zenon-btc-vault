@@ -287,15 +287,15 @@ def shared(client, node):
     return place
 
 
-def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=None, filling=0, hold=None):
+def decide(client, node, rules, momentum, sent=(), last=0, cap=None, spare=None, filling=0, hold=None):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
-    `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
-    Momentum of the last call that kept its clock running. `cap` bounds the blocks of a piece after one has needed more
-    gas than an input has. At 0 a tick goes first, since the root's steps in an input come before its blocks. With a cap
-    no block waits for others, so that the root has few steps to make in its input. `spare` is the vault's storage quota
-    left, where its domain keeps one, and `filling` counts the calls of `fill` that the client does not show yet. `hold`
-    says what has to wait for another day's gas: more `room`, or `blocks` as well, which then go only when the clock
-    needs an input or while the client shows another chain."""
+    `sent` has the height and the hash of the last block of each piece that the client does not show yet, from the
+    oldest on, and `last` is the Momentum of the last call that kept its clock running. `cap` bounds the blocks of a
+    piece after one has needed more gas than an input has. At 0 a tick goes first, since the root's steps in an input
+    come before its blocks. With a cap no block waits for others, so that the root has few steps to make in its input.
+    `spare` is the vault's storage quota left, where its domain keeps one, and `filling` counts the calls of `fill` that
+    the client does not show yet. `hold` says what has to wait for another day's gas: more `room`, or `blocks` as well,
+    which then go only when the clock needs an input or while the client shows another chain."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -307,8 +307,11 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
     def work(low, high):
         return sum(block_work(node.header(height)) for height in range(low + 1, high + 1))
 
-    if sent is not None and known.height < sent[0] <= node.height and node.hash(sent[0]) == sent[1]:
-        known = Place(sent[1], sent[0], known.work + work(known.height, sent[0]))
+    # A heavier branch can have dropped the newest of them from the node's chain.
+    for height, block_hash in reversed(sent):
+        if known.height < height <= node.height and node.hash(height) == block_hash:
+            known = Place(block_hash, height, known.work + work(known.height, height))
+            break
     waiting, flying = node.height - known.height, known.height - shown.height
     # The root moves in an input only once it has its depth in blocks, and then an input takes fewer. Those that the
     # client does not show yet count too: while the domain's executor is down, the root may have moved on them long ago.
@@ -339,8 +342,10 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None, spare=Non
         while blocks and not fits(blocks):
             blocks //= 2
         if blocks:
-            heights = range(known.height + 1, known.height + 1 + blocks)
-            return Action(kind, reason, known.height, known.hash, tuple(map(node.header, heights)))
+            headers = tuple(map(node.header, range(known.height + 1, known.height + 1 + blocks)))
+            if any(header[4:36] != parent for header, parent in zip(headers, (known.hash, *map(hash256, headers)))):
+                return Action("wait", "The node's chain has changed in the middle of the decision", wake_at=due)
+            return Action(kind, reason, known.height, known.hash, headers)
         # A tick moves the root as soon as it can, once the client shows what the last one did.
         ticks = momentum >= due or last <= client.last and passes(root.height + 1)
         return Action(kind, f"{reason}, and the vault has no storage left for one", wake_at=due, ticks=ticks)
@@ -521,8 +526,9 @@ def main():
     deciding.add_argument("--most", type=int, default=Rules.most)
     deciding.add_argument("--margin", type=int, default=Rules.margin)
     deciding.add_argument("--least", type=int, help="how many blocks have to wait, the client's steps by default")
-    deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"),
-                          help="the last block in calls that the client does not show yet, its hash as in a header")
+    deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"), action="append", default=[],
+                          help="the last block of a piece that the client does not show yet, its hash as in a header; "
+                          "for more pieces repeat it, from the oldest on")
     deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
     deciding.add_argument("--cap", type=int,
                           help="the most blocks of a piece after one needed too much gas, 0 for a tick first")
@@ -556,7 +562,7 @@ def main():
     values = {bytes.fromhex(key): None if value is None else bytes.fromhex(value)
               for key, value in asked["values"].items()}
     rules = Rules(args.depth, args.delay, args.patience, args.steps, args.most, args.margin, args.least, args.room)
-    sent = None if args.sent is None else (int(args.sent[0]), bytes.fromhex(args.sent[1]))
+    sent = [(int(height), bytes.fromhex(block_hash)) for height, block_hash in args.sent]
     # Which node the decision follows, and what is wrong with the others.
     chosen = {"node": None, "alerts": []}
     try:

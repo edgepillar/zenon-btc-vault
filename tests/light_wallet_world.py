@@ -1,12 +1,13 @@
 """Random worlds for a deposit's payment on the vault with a light client, against a wallet of Bitcoin Core.
 
 `light_wallet.py pay` pays for a deposit, or replaces the payment that waits. Two payments for one deposit would cost
-the depositor the bitcoin twice, so of all that it has made only one may ever confirm. Here it is called at random,
-with a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the
-mempool, with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and
-gets more coins, Core's own `bumpfee` raises any of its payments, another transaction takes the coins of one that
-waits, and the node starts again and drops what pays too little. After each step any two of the deposit's payments
-that are still possible have to spend a coin in common.
+the depositor the bitcoin twice, so of all that it has made only one may ever confirm. Here it is called at random, with
+a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the mempool,
+with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and gets more
+coins, Core's own `bumpfee` raises any of its payments, another transaction takes the coins of one that waits, and the
+node starts again and drops what pays too little. Most of that also happens in the middle of a command, between two of
+its questions to the node. After each step any two of the deposit's payments that are still possible have to spend a
+coin in common.
 
 Once some blocks have the payment, two wallets sign the payout of some deposits, which `send` sends again and again
 with other fees. Of the others the depositor takes the bitcoin `back` after the CSV delay. Nothing else may spend a
@@ -53,13 +54,35 @@ STEPS = {"pay": 30, "send": 16, "back": 8, "bump": 14, "double": 8, "all": 4, "s
          "spend": 14, "receive": 8, "again": 3}
 
 
+# What can happen between two questions that a command asks its node.
+MEANWHILE = ("all", "some", "empty", "fork", "fork", "double", "bump", "spend", "receive")
+
+
+class Restless:
+    """The node of a wallet's command. Now and then something happens before it answers, and what the command has heard
+    until then no longer holds."""
+
+    def __init__(self, world):
+        self.world = world
+
+    def call(self, method, *params, **more):
+        self.world.meanwhile()
+        return self.world.rpc.call(method, *params, **more)
+
+
 class World:
     def __init__(self, bitcoind, directory, seed):
         self.bitcoind, self.directory = bitcoind, directory
         self.random, self.seen, self.index, self.made = Random(seed), Counter(), 0, set()
+        # How often something happens in the middle of a command, and whether it has in the one that runs, which is None
+        # while none does.
+        self.nature, self.changed = Random(f"nature {seed}"), None
+        self.rate = self.nature.choice([0, 0.02, 0.1])
         # The payments that blocks have for good, each with the place of the deposit's output, its signed payout if
         # there is one, and what may spend it.
         self.held = {}
+        # The chain's height at the last look for what has spent them.
+        self.tip = 110
         # What happened last, for whoever has to find out why a world has failed.
         self.story = deque(maxlen=60)
         self.start()
@@ -78,7 +101,7 @@ class World:
     def start(self, *options, **how):
         self.node = start_regtest(self.bitcoind, self.directory, options=options, **how)
         self.rpc = self.node.__enter__()
-        self.wallet, self.other = (Wallet(self.rpc, name) for name in WALLETS[1:])
+        self.wallet, self.other = (Wallet(Restless(self), name) for name in WALLETS[1:])
 
     def stop(self):
         self.node.__exit__(None, None, None)
@@ -127,15 +150,38 @@ class World:
         kind, = self.random.choices(tuple(STEPS), tuple(STEPS.values()))
         self.seen[kind] += 1
         self.story.append(kind)
+        self.changed = 0 if kind in KNOWN else None
+        try:
+            self.take(kind)
+        finally:
+            self.changed = None
+
+    def meanwhile(self):
+        if self.changed is None or self.nature.random() >= self.rate:
+            return
+        before, self.changed = self.changed, None
+        kind = self.nature.choice(MEANWHILE)
+        self.story.append(f"meanwhile {kind}")
+        self.seen["meanwhile"] += 1
+        self.take(kind)
+        self.changed = before + 1
+
+    def take(self, kind):
         try:
             getattr(self, kind)()
-        except RPCError as error:
-            require(kind in ("bump", "spend", "double") or kind == "pay" and error.code in LACKS, f"{kind}: {error}")
-            self.seen[f"{kind} {error.code}"] += 1
         except RegtestError as error:
-            known = [words for words in KNOWN.get(kind, ()) if words in str(error)]
-            require(known, f"{kind}: {error}")
-            self.seen[f"{kind}: {known[0]}"] += 1
+            if self.changed:
+                # What the command has asked for can be gone by then, so it may end for any reason.
+                self.story.append(f"{kind} ends: {error}")
+                self.seen[f"{kind} ends early"] += 1
+            elif isinstance(error, RPCError):
+                require(kind in ("bump", "spend", "double") or kind == "pay" and error.code in LACKS,
+                        f"{kind}: {error}")
+                self.seen[f"{kind} {error.code}"] += 1
+            else:
+                known = [words for words in KNOWN.get(kind, ()) if words in str(error)]
+                require(known, f"{kind}: {error}")
+                self.seen[f"{kind}: {known[0]}"] += 1
 
     def pay(self):
         paid = pay(self.wallet, self.asked, self.random.choice(RATES))
@@ -255,10 +301,11 @@ class World:
         self.held[txid] = place, signed, may
 
     def spent(self):
-        """What spends the deposits' outputs, in the mempool and in the last blocks."""
-        tip = self.rpc.call("getblockcount")
-        blocks = [(tip - height + 1, self.rpc.call("getblock", self.rpc.call("getblockhash", height), 2)["tx"])
-                  for height in range(tip - 4, tip + 1)]
+        """What spends the deposits' outputs, in the mempool and in the blocks that can have changed since the last
+        look."""
+        before, self.tip = self.tip, self.rpc.call("getblockcount")
+        blocks = [(self.tip - height + 1, self.rpc.call("getblock", self.rpc.call("getblockhash", height), 2)["tx"])
+                  for height in range(min(before, self.tip) - 4, self.tip + 1)]
         waiting = [self.rpc.call("getrawtransaction", txid, 1) for txid in self.rpc.call("getrawmempool")]
         for depth, transactions in (*blocks, (0, waiting)):
             for transaction in transactions:
