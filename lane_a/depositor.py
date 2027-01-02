@@ -60,6 +60,8 @@ class Depositor:
         self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False)
         self.patience = Patience("depositor", config.get("poll_seconds", 5))
         self.logged_refund = None
+        # The block that held the payout when it was too late to open the lock.
+        self.missed = None
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
         self.patience.through(self.open_wallets)
@@ -271,6 +273,10 @@ class Depositor:
         lookout = Lookout("depositor", self.rpc, self.zenon, self.bitcoin_peers, self.zenon_lag)
         return self.patience.until(lookout.before(self.look), (OSError, RegtestError))
 
+    def buried(self, block):
+        """Whether what this block holds has the confirmations that the terms ask for."""
+        return self.watch.tip - block[0] + 1 >= self.terms.refund.refund_confirmations
+
     def refunded(self):
         """The refund that a block holds, and that block, or None."""
         for refund in self.record.get("refunds") or ():
@@ -285,7 +291,7 @@ class Depositor:
         if refunded is not None and not self.record.get("claimed"):
             # The BTC is back, so the ZNN are the other party's, whatever this one knows by now.
             refund, block = refunded
-            if self.watch.tip - block[0] + 1 < self.terms.refund.refund_confirmations:
+            if not self.buried(block):
                 return None
             if self.record.get("revealed"):
                 # The answer to an earlier claim can have got lost. Then it has brought the ZNN as well, or still can.
@@ -298,6 +304,9 @@ class Depositor:
             outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
             log("depositor", "REFUNDED", **outcome)
             return outcome
+        if block is not None and block == self.missed:
+            # A longer chain could still drop it, and then the refund can win.
+            require_by_now(self.buried(block), "The payout that has taken the vault is not buried yet")
         shown = block is not None or self.watch.pending(self.payout_txid) or self.record.get("revealed")
         if shown:
             try:
@@ -338,7 +347,7 @@ class Depositor:
 
     def claim(self, block):
         """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
-        expired and the payout is not in a block."""
+        expired and no block holds the payout, or none that is buried."""
         payout = self.record.get("revealed")
         if payout is None:
             payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
@@ -364,7 +373,8 @@ class Depositor:
                 # A node that takes no call is no better than one that is down.
                 raise OSError(str(error)) from None
             self.record.update(claimed=None, revealed=None)
-            if block is None:
+            self.missed = block
+            if block is None or not self.buried(block):
                 return None
             outcome.update(status="lost")
         if self.record.get("refunds") and self.payout_block() is None:

@@ -294,6 +294,8 @@ class Counterparty:
             return self.reclaim("The payout did not confirm before the lock expired")
         if vault is None:
             self.watch.require_every_block()
+            # Nodes take no payout beside an unconfirmed vault, and a higher fee for it would be for nothing.
+            raise NotYet("The vault is in no block any more")
 
         # A lock that is gone after a first attempt to send the payout is one that the depositor has opened. The BTC
         # is then due, however late it is.
@@ -315,10 +317,12 @@ class Counterparty:
     def send_payout(self, vault):
         """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
         its peers. If it has the payout no more, because its mempool is full or a refund has taken the payout's place,
-        the fee rises at each look. It also rises at once when a place now costs a quarter more than the last offer,
-        since each of the few blocks before the refund counts."""
-        offers = self.record.get("children")
-        outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"]
+        the fee rises at each look. It also rises at once when a place now costs a quarter more than the last offer, or
+        when that is less than the vault's share for the blocks that are left. Each of these few blocks counts, and one
+        whose time is wrong looks older than the offer that it has left out."""
+        offers, left = self.record.get("children"), self.blocks_left(vault)
+        outpaced = bool(offers) and (4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"] or
+                                     self.terms.payout_floor(left) > offers[-1]["fee"])
         # After a restart the payout is known without its children, so a full disk does not stop a raise.
         child = version_to_send(self, "children", self.sign_child, lambda last: self.next_fee(vault, last),
                                 record=self.record.note, at_once=self.dropped or outpaced)
@@ -330,9 +334,8 @@ class Counterparty:
             submit_release_package(self.rpc, self.record["payout"], child["raw"], child["fee"])
         except RegtestError:
             if sent:
-                # A node that still has the payout refuses a child that hardly pays more than the last one, and one that
-                # lacks the vault can take none.
-                self.dropped = vault is not None and not self.watch.pending(self.payout_txid)
+                # A node that still has the payout refuses a child that hardly pays more than the last one.
+                self.dropped = not self.watch.pending(self.payout_txid)
             elif not self.watch.pending(self.payout_txid):
                 # The node has refused it, so the secret is as private as before.
                 self.record.update(sent=None)
@@ -346,13 +349,17 @@ class Counterparty:
         return first_fee(self.rpc, self.terms.first_payout_fee, PAYOUT_VSIZE + FEE_CHILD_VSIZE,
                          max(1, min(blocks, self.terms.disclosure.bitcoin_inclusion_blocks)))
 
+    def blocks_left(self, vault):
+        """How many blocks there are before one can hold the refund."""
+        return vault.height + REFUND_DELAY - 1 - self.watch.tip
+
     def next_fee(self, vault, last):
         """What the payout offers at first, or after the fee `last`: twice as much, or what the node expects for a place
         in the blocks that are left before one can hold the refund, and never less than a share of the vault that grows
         towards the last of them. For that one it offers a third of the vault at least, and at most all but the least
         output, because it may not get another chance: the depositor signs the refund alone, and can give it a child so
         large that no payout outbids both."""
-        left = REFUND_DELAY if vault is None else vault.height + REFUND_DELAY - 1 - self.watch.tip
+        left = self.blocks_left(vault)
         limit = self.terms.fee_limit if left > 1 else self.terms.last_fee
         return min(max(2 * last, self.first_fee(left), self.terms.payout_floor(left)), limit)
 
@@ -391,9 +398,9 @@ class Counterparty:
                 # the Zenon chain has dropped the lock, and the ZNN never left this wallet.
                 return {"status": "lost" if self.record.get("sent") else "never_locked", "ptlc_id": ptlc_id}
         outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "reason": reason}
-        if outcome["status"] == "reclaimed" and self.record.get("sent") and reason != REFUNDED:
-            # No refund is buried, so a block can still take the payout, and this party then gets the BTC as well. The
-            # operators have to settle that.
+        if self.record.get("sent") and reason != REFUNDED:
+            # No refund is buried, so a block can still take the payout. If this party has its ZNN back, it then gets the
+            # BTC as well, and the operators have to settle that.
             outcome["payout"] = transaction_id(
                 payout_transaction(self.record["outpoint"], self.terms.vault_sats, self.record["payout_script"]))
         log("counterparty", outcome["status"].upper(), **outcome)
