@@ -112,10 +112,11 @@ const SOON = 600
 // gateway may show a wrong receipt before Settlement holds the batch, the executor stands still for a while, and the program is killed
 // and started again. The price of plasma moves. A longer chain can replace the last Momentums, and with them what Settlement and the
 // executor have made of the account's blocks. The node lets go of a block that names one of those, and keeps the others for a later one.
-// Time passes only while the program waits.
+// Time passes while the program waits, and in half of the worlds also between two of its questions.
 async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, pauses, fails] = [chance(0.5) ? 0.05 : 0, chance(0.5) ? 0.02 : 0, chance(0.5) ? 0.05 : 0, chance(0.3) ? 0.3 : 0]
+  const between = chance(0.5) ? 0.1 : 0
   // Settlement forgets a payload in chunks after 2,880 Momentums.
   const forgets = chance(0.3) ? 80 : 2_880
   interface Call { method: string; hash?: string; index?: number; count?: number; contract?: string; bytes?: number }
@@ -224,10 +225,11 @@ async function world(t: TestContext, seed: number) {
     if (chance(0.3)) next.shown = next.executed
   }
   let die = (_: string) => {}
-  // What the program asks takes no time, but the answer may be lost, and nothing comes back once the program is killed.
+  // An answer may be lost, and nothing comes back once the program is killed.
   const answers = (mine: number) => async <T>(value: () => T): Promise<T> => {
     if (chance(kills)) die("killed")
     if (mine !== run) return await new Promise(() => {})
+    if (chance(between)) pass()
     const found = value()
     if (chance(lost)) throw new Error("Connection closed before the node replied")
     return found
