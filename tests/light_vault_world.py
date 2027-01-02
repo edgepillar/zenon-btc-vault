@@ -384,7 +384,8 @@ class Owner(Program):
             return self.proven(asked["key"])
         if op == "decide":
             yield 1
-            self.root = world.vault.client().root.height
+            client = world.vault.client()
+            self.root, self.tip = client.root.height, client.tip
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
                             agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32),
@@ -415,8 +416,9 @@ class Owner(Program):
         if receipt["status"] != "SUCCESS":
             # The state that it has read lies behind. The client follows another chain now, or its root has passed the
             # proven block on the way. A process that has been killed may have made a call, which none makes again.
-            moved = world.vault.client().root.height != self.root
-            assert world.late or moved and receipt["abortCode"] == BITCOIN, receipt
+            moved = world.vault.client().root.height != self.root and receipt["abortCode"] == BITCOIN
+            left = world.turns and world.read(lambda client: client.hash_at(self.tip.height)) != self.tip.hash
+            assert world.late or moved or left, receipt
             assert receipt["abortCode"] in (BITCOIN, TOO_EARLY), receipt
         elif step["method"] == "refund":
             assert len(receipt["outbox"]) == 1, receipt
@@ -844,6 +846,10 @@ class World(Domain):
             self.back = self.now + self.sizes.scale * length
             self.outages += 1
             self.before = self.public.tip
+            if self.tight:
+                # A relayer whose budget is spent keeps its blocks back until it sees the miner's branch, and now it sees
+                # none.
+                self.ahead.clear()
             self.stop()
             for relayer in filter(None, (self.relayer, self.helper)):
                 if relayer.process is not None:
