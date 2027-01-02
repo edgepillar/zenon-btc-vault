@@ -148,14 +148,16 @@ who forges a refund, pauses, a node that lags, a proven state that lies minutes
 behind, and now and then a second relayer. In a third of them somebody has used
 up the storage quota, but for the room. In half of them a relayer has a small
 [budget](#running-a-relayer) for a day's gas and may spend it, and then an
-answer to the miner has to come as soon as in the others. The forger is paid
-only where, during the contract's whole delay, the public chain never led for
-longer than the relayer needs to answer. That time counts from the end of the
-last pause, since nobody can hand over the blocks that come in one. The owner's
-calls go out when the decision says so, and the contract has to take them then.
-In half of the worlds the domain's executor is down now and then, for up to five
-hours. No block and no call of the owner may go twice because of that. CI plays
-42 of these worlds with every change, and 2,500 others on request.
+answer to the miner has to come as soon as in the others. In half of them
+another branch also takes the place of the node's last blocks now and then, even
+in the middle of a decision. The forger is paid only where, during the
+contract's whole delay, the public chain never led for longer than the relayer
+needs to answer. That time counts from the end of the last pause, since nobody
+can hand over the blocks that come in one. The owner's calls go out when the
+decision says so, and the contract has to take them then. In half of the worlds
+the domain's executor is down now and then, for up to five hours. No block and
+no call of the owner may go twice because of that. CI plays 42 of these worlds
+with every change, and 2,500 others on request.
 
 Regtest's rules are small ones, with a refund after seven blocks and ten
 minutes. So the same worlds also run with mainnet's: the trial module takes [its
@@ -205,11 +207,12 @@ answers get lost and the program is killed and started again:
   an old one. In [another world](../light-account.test.ts) two programs of one
   account run at once, for two deposits or for the same one, and longer chains
   replace Zenon's newest Momentums.
-- [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and taken
-  back with wallets of Bitcoin Core, while blocks come and go, the wallet pays
-  for other things, transactions lose their coins and the node starts again. Of
-  all the payments for one deposit only one may ever be able to confirm, and
-  only the payout or the refund may spend it.
+- [The bitcoin](../../../tests/light_wallet_world.py) is paid, paid out and
+  taken back with wallets of Bitcoin Core, while blocks come and go, the wallet
+  pays for other things, transactions lose their coins and the node starts
+  again. Most of that also happens between two questions that one command asks
+  the node. Of all the payments for one deposit only one may ever be able to
+  confirm, and only the payout or the refund may spend it.
 - [The vault](../light-deploy.test.ts) is deployed once, and its storage bought
   once and for that contract, although the module goes in chunks of which a
   pause may keep some out, and longer chains replace the newest Momentums.
