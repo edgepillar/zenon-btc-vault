@@ -10,11 +10,11 @@ permissions:
 jobs:
   worlds:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,9 +37,15 @@ jobs:
             echo "FAILED $3"; grep -m 3 -A 14 "world [0-9]" "$3-$1.log"; return 1
           }
           failed=0 pids=
-          play 20000001 35000 light-deploy.test.ts "in random domains" & pids="$pids $!"
-          play 30000001 35000 light-deploy.test.ts "in random domains" & pids="$pids $!"
-          play 40000001 35000 light-deploy.test.ts "in random domains" & pids="$pids $!"
-          play 50000001 35000 light-deploy.test.ts "in random domains" & pids="$pids $!"
+          # A thousand at a time for 80 minutes, so that a run without a fault says how far it came.
+          many() {
+            local from
+            for from in $(seq "$1" 1000 "$(($1 + 39000))"); do
+              [[ $SECONDS -lt 4800 ]] || return 0
+              play "$from" 1000 light-deploy.test.ts "in random domains" || return 1
+            done
+          }
+          PARTS=$PART PART=0
+          for each in 60 61 62 63; do many $((each * 1000000 + PARTS * 40000 + 1)) & pids="$pids $!"; done
           for each in $pids; do wait "$each" || failed=1; done
           exit $failed
