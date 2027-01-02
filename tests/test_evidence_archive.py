@@ -350,6 +350,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-devnet.json":
         ("c83401a7f385a9a906ac1aead793f8b121bbd8ab423f1ee71d2ae4505be6027a",
          "manifest-2027-01-02-devnet.json", "SHA256SUMS-2027-01-02-devnet"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-moving-chains.json":
+        ("d9e57aaecf750ac0158c1d8d3bec33fb160e6af4a9b6ccb83b15b52772955f85",
+         "manifest-2027-01-02-moving-chains.json", "SHA256SUMS-2027-01-02-moving-chains"),
 }
 
 

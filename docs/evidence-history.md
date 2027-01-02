@@ -1123,6 +1123,27 @@ run at `2964961`, after pull request 504.
 [2027-01-02 devnet manifest](manifests/evidence-archive-manifest-2027-01-02-devnet.json) ·
 [2027-01-02 devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-devnet)
 
+A one-hundred-and-twelfth added twelve logs. They are of random swaps, wallets
+and relayers, in which a Bitcoin node's chain now also changes between two
+questions of one decision. All 192,000 such swaps in the small world ended as
+the rules say, and so did 9,000 on real nodes, where the chain did not change
+like that yet. Of 4,998 wallets nine stopped, because the runner was too slow
+for a node, and in none could a deposit be paid twice. Of the first 2,500 worlds
+of the vault on a light client 41 stopped. The relayer had forgotten all that it
+had sent once another branch dropped its last block, or it had mixed the blocks
+of two branches. After the fix two of 2,500 worlds stopped over faults of the
+test, and then none of 2,500 others, and none of 300 with mainnet's sizes. In
+the next swaps, also those on real nodes, a node took up to three seconds for an
+answer as well. Three of 196,000 in the small world and 9,000 on real nodes
+stopped over faults of the test, and then none of 200,000 and 9,000. On slow
+machines three of 2,500 worlds of the vault took longer than the test allowed
+for, which had left out some of the relayer's reads, and then none of 2,500
+others did. The last two logs are of the vault's devnet run at `cb5c273` and of
+a swap between two machines at `520a5de`, which has Lane A's fixes for slow
+nodes.
+[2027-01-02 moving chains manifest](manifests/evidence-archive-manifest-2027-01-02-moving-chains.json) ·
+[2027-01-02 moving chains checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-moving-chains)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
