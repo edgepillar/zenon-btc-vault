@@ -778,7 +778,8 @@ export class VaultClient {
   // The account's newest send that handed this payload over in chunks, if one did
   // and Settlement took it. Settlement forgets the chunks
   // with that, so without this look a program that is started again would hand
-  // all of them over once more.
+  // all of them over once more. A longer chain can turn a refusal of the last
+  // Momentums into a yes, so only a deep one counts.
   async handedOver(payload: Uint8Array): Promise<Hash | undefined> {
     const { settlement: api } = this.zenon.embedded
     await this.caller.publisher.finish()
@@ -788,7 +789,7 @@ export class VaultClient {
     for await (const block of this.blocks()) {
       last ??= block.hash
       const same = block.toAddress.toString() === SETTLEMENT_ADDRESS.toString() && data.equals(block.data)
-      if (same && await this.took(block.hash)) return block.hash
+      if (same && await this.took(block.hash, STAYS)) return block.hash
     }
     this.last = last ?? EMPTY_HASH
     return undefined
