@@ -361,7 +361,9 @@ class Counterparty:
         large that no payout outbids both."""
         left = self.blocks_left(vault)
         limit = self.terms.fee_limit if left > 1 else self.terms.last_fee
-        return min(max(2 * last, self.first_fee(left), self.terms.payout_floor(left)), limit)
+        # While the last block holds the vault, after a longer chain had dropped it, none can have left out the payout.
+        least = last if self.watch.tip == vault.height else 2 * last
+        return min(max(least, self.first_fee(left), self.terms.payout_floor(left)), limit)
 
     def sign_child(self, fee):
         """This party's spend of the payout, which pays for both."""
@@ -399,8 +401,8 @@ class Counterparty:
                 return {"status": "lost" if self.record.get("sent") else "never_locked", "ptlc_id": ptlc_id}
         outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "reason": reason}
         if self.record.get("sent") and reason != REFUNDED:
-            # No refund is buried, so a block can still take the payout. If this party has its ZNN back, it then gets the
-            # BTC as well, and the operators have to settle that.
+            # No refund is buried, so a block can still take the payout. If this party has its ZNN back, it then gets
+            # the BTC as well, and the operators have to settle that.
             outcome["payout"] = transaction_id(
                 payout_transaction(self.record["outpoint"], self.terms.vault_sats, self.record["payout_script"]))
         log("counterparty", outcome["status"].upper(), **outcome)

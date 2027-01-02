@@ -180,9 +180,10 @@ class AwayTests(WorldTestCase):
             world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
 
         def lose_the_vault():
-            # It is only a few blocks old then.
-            if world.height - world.funded_at() < 3:
-                world.reorganize(world.height - world.funded_at() + 1)
+            # It is only a few blocks old then, if it is there at all.
+            funded = world.funded_at()
+            if funded is not None and world.height - funded < 3:
+                world.reorganize(world.height - funded + 1)
         if random.random() < 0.3:
             world.when(lambda: counterparty.logged("PAYOUT_SENT"),
                        lambda: world.at(random.uniform(0, 900), lose_the_vault))
