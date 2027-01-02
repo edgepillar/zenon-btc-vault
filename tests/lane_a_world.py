@@ -856,16 +856,25 @@ class World:
     def recall(self):
         """A program ends when its transaction has its confirmations, and a longer chain can drop that block later. As
         the guide says, the operator starts it again if the transaction does not come back in the next blocks."""
-        def look(party):
+        for party in self.parties.values():
+            if party.over:
+                self.recall_one(party)
+            else:
+                # It can also end just now, since it has seen the block before that was dropped.
+                self.when(lambda party=party: party.over, partial(self.recall_one, party))
+
+    def recall_one(self, party):
+        if party.recalled or party.status not in ("paid", "refunded") or self.btc() == party.name:
+            return
+
+        def look():
             if self.btc() == party.name:
                 party.recalled = False
             else:
                 self.notes.append((self.now, party.name, "starts again, since a longer chain has dropped its block"))
                 party.start()
-        for party in self.parties.values():
-            if party.over and party.status in ("paid", "refunded") and self.btc() != party.name:
-                party.recalled = True
-                self.at(self.random.uniform(1_800, 7_200), partial(look, party))
+        party.recalled = True
+        self.at(self.random.uniform(1_800, 7_200), look)
 
     # What the programs find in the place of their surroundings.
 
