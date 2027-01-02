@@ -117,9 +117,11 @@ class CoreNode:
 
     # The estimates are the other world's.
     estimatesmartfee, learn = BitcoinNode.estimatesmartfee, BitcoinNode.learn
+    cut_off, blocks, height = BitcoinNode.cut_off, BitcoinNode.blocks, BitcoinNode.height
 
     def __init__(self, world, name, bitcoind, template):
         self.world, self.name, self.up = world, name, True
+        self.kept, self.cut_at = None, None
         self.tells_from = {"block_policy": 0, "mempool_policy": 0}
         self.template, self.copies = template, {}
         datadir = world.directory / f"node-{name}"
@@ -135,7 +137,8 @@ class CoreNode:
         if method == "estimatesmartfee":
             return self.estimatesmartfee(*params)
         if method == "getpeerinfo":
-            return [{"inbound": False, "lastrecv": self.world.clock(), "synced_headers": self.world.height}]
+            silent = 0 if self.kept is None else self.world.now - self.cut_at
+            return [{"inbound": False, "lastrecv": self.world.clock() - silent, "synced_headers": self.height}]
         answer = self.rpc.call(method, *params, wallet=wallet, **options)
         if method == "sendrawtransaction":
             self.world.announce(self, [params[0]])
@@ -210,9 +213,15 @@ class CoreNode:
 
     def catch_up(self):
         """Gets the blocks that it lacks. A node that is killed loses those that it has not written yet."""
-        for block in self.world.blocks[TEMPLATE_BLOCKS + 1:]:
+        for block in self.blocks[TEMPLATE_BLOCKS + 1:]:
             self.rpc.call("submitblock", block["raw"])
-        require(self.rpc.call("getbestblockhash") == self.world.blocks[-1]["hash"], "A node is on another chain")
+        require(self.rpc.call("getbestblockhash") == self.blocks[-1]["hash"], "A node is on another chain")
+
+    def rejoin(self):
+        self.kept = None
+        if self.up:
+            self.rpc.call("setmocktime", int(self.world.now))
+            self.catch_up()
 
     def knows(self, txid):
         try:
@@ -371,7 +380,7 @@ class CoreWorld(World):
             self.at(self.random.uniform(0.2, 6), partial(self.carry, source, target, list(transactions)))
 
     def carry(self, source, target, transactions):
-        if not target.up or not source.up:
+        if not all(node.up and node.kept is None for node in (target, source)):
             return
         last = target.rpc.call("decoderawtransaction", transactions[-1])["txid"]
         known = target.knows(last)
@@ -449,6 +458,8 @@ class CoreWorld(World):
         node = self.nodes[name]
         if not node.up:
             node.recover()
+        if node.kept is not None:
+            node.rejoin()
         for missing in node.missing():
             # The swap has ended before its operator got to that.
             node.restore(missing)
@@ -487,7 +498,7 @@ class CoreWorld(World):
         self.blocks.append({"arrived": self.now, "hash": name, "raw": raw,
                             "tx": self.outside.rpc.call("getblock", name, 1)["tx"]})
         for node in self.nodes.values():
-            if node.up and node is not self.outside:
+            if node.up and node.kept is None and node is not self.outside:
                 node.rpc.call("submitblock", raw)
         if self.find(PAYOUT_TXID) is None:
             self.waited_until = max(self.waited_until, self.height)
