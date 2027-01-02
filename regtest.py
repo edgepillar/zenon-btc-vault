@@ -84,6 +84,10 @@ def bitcoin_amount(satoshis):
     return format(Decimal(satoshis) / COIN, ".8f")
 
 
+def _request(method, params):
+    return {"jsonrpc": "2.0", "id": "vault", "method": method, "params": params}
+
+
 class BitcoinRPC:
     def __init__(self, port, cookie):
         self.port = port
@@ -95,8 +99,23 @@ class BitcoinRPC:
         if wallet is True:
             wallet = "funding"
         endpoint = f"/wallet/{quote(wallet, safe='')}" if wallet else "/"
+        result = self._post(method, endpoint, _request(method, params), limit, timeout)
+        if result.get("error") is not None:
+            # RPC error details can include supplied descriptors or raw transactions.
+            raise RPCError(method, result["error"]["code"])
+        return result["result"]
+
+    def batch(self, *calls, limit=RPC_LIMIT, timeout=15):
+        """What the node answers to calls that it makes one right after the other, each given as its method and its
+        parameters: the results, with an error in the place of each that failed."""
+        answers = self._post("batch", "/", [_request(method, params) for method, *params in calls], limit, timeout)
+        require(type(answers) is list and len(answers) == len(calls), "batch: Expected an answer to each call")
+        return [answer["result"] if answer.get("error") is None else RPCError(method, answer["error"]["code"])
+                for (method, *_), answer in zip(calls, answers)]
+
+    def _post(self, method, endpoint, request, limit, timeout):
         auth = base64.b64encode(self.cookie.read_bytes().strip()).decode("ascii")
-        body = json.dumps({"jsonrpc": "2.0", "id": "vault", "method": method, "params": params})
+        body = json.dumps(request)
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request(
@@ -113,13 +132,9 @@ class BitcoinRPC:
                 raise (TurnedAway(method, response.status, self.port, self.cookie) if code is None
                        else RPCError(method, code))
             require(len(payload) <= limit, f"{method}: RPC result exceeded its byte limit")
-            result = json.loads(payload, parse_float=Decimal)
+            return json.loads(payload, parse_float=Decimal)
         finally:
             connection.close()
-        if result.get("error") is not None:
-            # RPC error details can include supplied descriptors or raw transactions.
-            raise RPCError(method, result["error"]["code"])
-        return result["result"]
 
 
 @contextmanager

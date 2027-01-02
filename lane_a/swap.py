@@ -6,7 +6,7 @@ mutual TLS port. What the other side says about a chain is a hint: each
 program looks it up for itself before it acts on it.
 """
 
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
@@ -22,7 +22,7 @@ import threading
 import time
 
 from lane_a.timing import TAPROOT_DUST_SATS, DisclosureBudget, RefundBudget, ZenonLockObservation, require_by_now
-from regtest import COIN, BitcoinRPC, RegtestError, require, vault_address
+from regtest import COIN, BitcoinRPC, RegtestError, RPCError, require, vault_address
 from regtest_taproot import REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
 
 
@@ -413,17 +413,27 @@ def close_lock(zenon, ptlc_id, act, confirmations, patience):
 class OwnNode(BitcoinRPC):
     """The party's own node. It can restart while the program runs, and until it is ready it counts as down."""
 
-    def _ask(self, method, *params, **options):
+    def _post(self, method, *request):
         try:
-            return super().call(method, *params, **options)
+            return super()._post(method, *request)
         except (HTTPException, ValueError):
             raise OSError(f"{method}: the Bitcoin node broke off its answer") from None
+
+    @staticmethod
+    @contextmanager
+    def _ready():
+        try:
+            yield
         except RegtestError as error:
             # A node that stops refuses requests, one that starts first reads its files, and each start makes a new
             # cookie.
             if str(error).endswith(("HTTP 401", "HTTP 503", "RPC error -28")):
                 raise OSError(str(error)) from None
             raise
+
+    def _ask(self, method, *params, **options):
+        with self._ready():
+            return super().call(method, *params, **options)
 
     def call(self, method, *params, wallet=False, **options):
         try:
@@ -435,6 +445,14 @@ class OwnNode(BitcoinRPC):
         with suppress(RegtestError):
             self._ask("loadwallet", wallet)
         return self._ask(method, *params, wallet=wallet, **options)
+
+    def batch(self, *calls, **options):
+        with self._ready():
+            answers = super().batch(*calls, **options)
+            for answer in answers:
+                if isinstance(answer, RPCError) and answer.code == -28:
+                    raise answer
+            return answers
 
 
 # The first Bitcoin Core whose fee estimate the programs can ask of each of its two estimators.
@@ -634,12 +652,10 @@ def version_to_send(program, name, sign, next_fee, *, record, at_once=False):
     return versions[-1]
 
 
-def set_fee_delta(rpc, txid, sats):
-    """Has the party's own node count a transaction as one that pays so many sats more. Nobody else hears of that. The
-    node adds the calls up, and keeps the sum also while it does not have the transaction."""
-    known = rpc.call("getprioritisedtransactions").get(txid, {}).get("fee_delta", 0)
-    if known != sats:
-        rpc.call("prioritisetransaction", txid, 0, sats - known)
+def fee_delta(rpc, txid):
+    """How many sats more than it pays a transaction counts for in the party's own node. Nobody else hears of that. The
+    node keeps the sum also while it does not have the transaction."""
+    return rpc.call("getprioritisedtransactions").get(txid, {}).get("fee_delta", 0)
 
 
 def failure(error):
