@@ -345,10 +345,13 @@ test("tells how deep an input of the domain lies on the chain that the node foll
   assert.equal(await lies(259n, 10), false)
   pages = 0
   assert.deepEqual([await lies(5n, 360), pages], [true, 1])
+  // The operator's own executor can be ahead of Settlement, which then holds no such batch yet.
+  const ahead = await client.snapshot("pending", "0x00")
   // Another chain has another batch in its place, or none yet.
   for (const each of [128, -1]) {
     tip = each
     await assert.rejects(lies(5n, 360), /^Error: Batch 129 changed while the vault was read$/)
+    assert.deepEqual([await ahead.lies(5n, 360), await ahead.lies(260n, 1)], [true, false])
   }
 })
 

@@ -222,6 +222,7 @@ answers get lost and the program is killed and started again:
   meanwhile, whatever a longer chain undoes and however far the gateway lags.
 - [A payout](../light-owner.test.ts) may go out only on an authorization that no
   longer chain takes away any more, up to the depth that the signers ask for.
+  The depositor's own program ends only once its call lies a minute deep.
 - [What a round reads](../light-owner.test.ts) has to be of one batch that
   Settlement or the operator's own executor holds, also where a gateway shows
   something else.
@@ -705,9 +706,10 @@ can be stopped at any time and started again. Before each call they make sure
 that the state holds the account's last one, and that Settlement has received
 that for a minute, since a longer chain can still replace the newest Momentums.
 So a program that has lost sight of its call, or was started again right after
-it, does not hand a deposit over twice. An account can have several deposits at
-once, each with a configuration of its own, and their programs can run side by
-side.
+it, does not hand a deposit over twice. For the same reason they end only once
+the call that wrote the vault's record lies a minute deep. An account can have
+several deposits at once, each with a configuration of its own, and their
+programs can run side by side.
 
 With mainnet's rules the owner has to plan for these times, at ten minutes a
 block. A pause of Settlement adds its own length to each wait of the vault.
@@ -1135,10 +1137,10 @@ explorers show a block, so that they can be compared without a node too.
   With mainnet's rules the delay is six hours, and after two weeks, the longest
   that Settlement can be closed at a stretch, the relayer needs less than four.
 - A longer chain can replace Zenon's newest Momentums. The owner's programs make
-  their next call only once the last one lies a minute deep, and the signers let
-  a payout out only once its authorization lies an hour deep. If a chain took
-  away more than that hour, the bitcoin could be gone while the deposit is not
-  in the vault.
+  their next call, and end, only once the last one lies a minute deep, and the
+  signers let a payout out only once its authorization lies an hour deep. If a
+  chain took away more than that hour, the bitcoin could be gone while the
+  deposit is not in the vault.
 - A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
   takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
   long as a block allows takes 125 calls of 1.58 million gas each.

@@ -6,13 +6,15 @@ import { test, type TestContext } from "node:test"
 import { chainId, NotFoundError, StaleAnswerError } from "zeno-client"
 import { settlement } from "znn-typescript-sdk"
 import { guarded, parseDepositConfig, short, stuck, unknown, type Asked, type LightDepositConfig } from "./light-deposit.js"
-import { checkModule, decided, HEAD_KEY, lightIO, newestBatch, OwnCalls, recordKey, TOKENS } from "./light-owner.js"
+import {
+  checkModule, decided, HEAD_KEY, lasting, lightIO, newestBatch, OwnCalls, recordKey, TOKENS, writer, type LightStep,
+} from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
-import { parseReleaseConfig, recorded, settled, writer, type LightReleaseConfig } from "./light-release.js"
+import { parseReleaseConfig, recorded, settled, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
 import { around, parseStatusConfig, surroundings, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
-import { ConfigError, runtimeChange, VaultClient, type Snapshot } from "./spv-client.js"
+import { ConfigError, runtimeChange, STAYS, VaultClient, type Snapshot } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
 import { RevertedCall } from "./spv-relayer.js"
 
@@ -243,12 +245,36 @@ test("asks how deep the last writer of a deposit's record lies in the newest fin
   }
 })
 
+const ended = (step: LightStep["step"]): LightStep =>
+  ({ step, reason: "So it is", method: null, evidence: null, wakeAt: null, at: null })
+
+test("the owner's programs end only on a record that no longer chain takes away", async () => {
+  const record = Buffer.alloc(119)
+  record.writeBigUInt64BE(259n, 111)
+  const asked: unknown[] = []
+  const after = async (step: LightStep["step"], lies: boolean, held: string | null = record.toString("hex")) =>
+    await lasting(ended(step), { lies: async (...of) => (asked.push(of), lies) }, held)
+  for (const step of ["registered", "authorized", "refunded"] as const) {
+    assert.deepEqual(await after(step, true), ended(step))
+    assert.deepEqual(await after(step, false), {
+      ...ended("wait"), reason: "So it is. A longer chain could still take that away",
+    })
+  }
+  assert.deepEqual(asked, Array(6).fill([259n, STAYS]))
+  // Nothing else has to do with the record.
+  for (const step of ["pay", "register", "wait", "authorize", "refused", "coinbase", "refund", "unknown"] as const) {
+    assert.deepEqual(await after(step, false), ended(step))
+  }
+  assert.equal(asked.length, 6)
+})
+
 // A domain that finalizes each batch at once, on a chain whose newest Momentums a longer one can replace between any two answers. The
 // depositor authorizes the payout, and after a longer chain that call can be gone, or come again behind other inputs. The gateway may
-// still show a batch that is gone, as a client that keeps its root would let it.
-async function chains(seed: number) {
+// still show a batch that is gone, as a client that keeps its root would let it. Either the signers wait for the call, or the
+// depositor's own program for its end.
+async function chains(seed: number, signs: boolean) {
   const { chance, below } = draws(seed)
-  const deep = 2 + below(12)
+  const deep = signs ? 2 + below(12) : STAYS
   const key = `0x${"0e".repeat(32)}`
   interface Batch { root: string; first: number; last: number; at: number; writer: number | undefined }
   interface Made { batches: Batch[]; inputs: ("authorize" | "other")[] }
@@ -313,28 +339,36 @@ async function chains(seed: number) {
     assert.ok(round < 5_000, `world ${seed}: the payout never goes out`)
     for (let some = below(4); some >= 0; some -= 1) pass()
     try {
-      if (!(await recorded(client, key, deep)).stays) continue
+      if (signs) {
+        if (!(await recorded(client, key, deep)).stays) continue
+      } else {
+        const batch = await client.snapshot("latest", key)
+        const record = await batch.leaf(key)
+        if (record === null || (await lasting(ended("authorized"), batch, record)).step === "wait") continue
+      }
     } catch (error) {
       // The batch is gone, or there is none yet.
       if (/^Error: (Batch \d+ changed while the vault was read|Settlement holds no batch)$/.test(String(error))) continue
       throw error
     }
-    // The signers sign now. The longest chain that can still come leaves the authorization in the vault.
+    // The signers sign now, or the program ends. The longest chain that can still come leaves the authorization in the vault.
     chain.splice(chain.length - deep + 1)
     assert.ok(inputs().includes("authorize"), `world ${seed}: the authorization is gone`)
     return { asked, forks }
   }
 }
 
-test("in random chains no payout goes out on an authorization that can still go", async () => {
-  const all = { asked: 0, forks: 0 }
-  for (const seed of seeds(1_000)) {
-    const { asked, forks } = await chains(seed)
-    all.asked += asked
-    all.forks += forks
-  }
-  assert.ok(all.forks > 1_000, JSON.stringify(all))
-})
+for (const [what, signs] of [["payout goes out", true], ["program of the depositor's ends", false]] as const) {
+  test(`in random chains no ${what} on an authorization that can still go`, async () => {
+    const all = { asked: 0, forks: 0 }
+    for (const seed of seeds(1_000)) {
+      const { asked, forks } = await chains(seed, signs)
+      all.asked += asked
+      all.forks += forks
+    }
+    assert.ok(all.forks > 1_000, JSON.stringify(all))
+  })
+}
 
 const LIMITS = { behind: 8, silent: 360, waiting: 180, storage: 262_144, room: 2_500 }
 
@@ -455,6 +489,29 @@ test("the decision hears of the state, of the module's rules and of what the own
       state: { vault: { momentum: "5000", head: "01" }, deposit: { record: "02" } }, domain: "open",
       told: told("refund", { [key]: "02" }, { from, quiet }),
     })
+  } finally {
+    await rm(repository, { recursive: true })
+  }
+})
+
+test("a decision that all is done waits until the record stays", async () => {
+  const repository = await mkdtemp(join(tmpdir(), "light-owner-"))
+  await mkdir(join(repository, "vault_evidence"))
+  await writeFile(join(repository, "vault_evidence", "light_owner.py"), `print('${JSON.stringify(ended("refunded"))}')`)
+  const record = "00".repeat(119)
+  let deep = 0
+  const client = {
+    beside: false, momentum: async () => 5_000n, domain: async () => ({ domain: "open", received: 9n }), newest: async () => undefined,
+    snapshot: async () => ({ leaf: async () => record, lies: async (_input: bigint, least: number) => deep >= least }),
+  } as unknown as VaultClient
+  const rules = { client: { kept: 8 } } as ModuleRules
+  try {
+    const io = lightIO(client, { ...REFUND, repository }, rules, "refund", {}, recordKey("aa".repeat(32)))
+    const { state } = await io.read()
+    for (const [lies, step] of [[0, "wait"], [STAYS - 1, "wait"], [STAYS, "refunded"]] as const) {
+      deep = lies
+      assert.equal((await io.decide(state)).step, step)
+    }
   } finally {
     await rm(repository, { recursive: true })
   }

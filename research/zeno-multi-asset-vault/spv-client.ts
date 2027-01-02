@@ -428,7 +428,8 @@ export interface Snapshot {
   inputs(): Promise<bigint>
   // Whether an input of the domain lies so many Momentums deep: Settlement took
   // its batch as long ago, on the chain that the node follows now. That chain
-  // also has to hold this state's batch.
+  // also has to hold this state's batch, unless the state comes from the
+  // operator's own executor, which can be ahead of Settlement.
   lies(input: bigint, deep: number): Promise<boolean>
 }
 
@@ -588,8 +589,7 @@ export class VaultClient {
         const old = Number(await this.momentum()) - deep
         // The node's own word, since the gateway's client keeps the root of a
         // batch that Settlement has finalized, and would not see it go.
-        const held = await api.getBatch(domainId, Number(at))
-        same(held?.postStateRoot.toString() ?? "")
+        if (!own) same((await api.getBatch(domainId, Number(at)))?.postStateRoot.toString() ?? "")
         // The newest batches come first.
         for (let page = 0; ; page += 1) {
           const { list } = await api.getBatches(domainId, page, BATCHES)
