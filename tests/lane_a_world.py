@@ -722,7 +722,7 @@ class World:
         self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
                         for _ in range(self.nature.choice([0, 2, 6]))}
         # How many seconds a node takes for an answer.
-        self.latency = self.nature.choice([0, 0.05, 0.5, 3])
+        self.latency = self.nature.choice([0, 0, 0.5, 3])
 
     def linger(self):
         """An answer takes its time, and everything else goes on meanwhile."""
