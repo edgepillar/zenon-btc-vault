@@ -440,6 +440,8 @@ class Relayer(Program):
         # How often it has raised each alert, and whether it knows that Settlement pauses.
         self.alerts, self.closed = Counter(), None
         self.lag, self.seen, self.gas = 0, 8, []
+        # How often the public chain had changed when it began its last decision.
+        self.turns = 0
         self.flying, self.sent = deque(), 0
         self.limit, self.lost = world.random.choice(limits), 0
         # When the process started, how many pieces have failed since it did not know what the one before had sent, and
@@ -536,7 +538,8 @@ class Relayer(Program):
                 parent, records = bytes.fromhex(asked["parent"]), bytes.fromhex(asked["records"])
                 arguments = asked["height"].to_bytes(4, "big") + parent + len(records).to_bytes(4, "big") + records
                 assert not world.outage or parent not in self.given, f"Block {asked['height'] + 1} goes twice"
-                self.given.add(parent)
+                if self.turns == world.turns:
+                    self.given.add(parent)
             self.sent += 1
             number = self.sent
             self.own.add(number)
@@ -552,7 +555,7 @@ class Relayer(Program):
             world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
         return None
 
-    def decide(self, values, momentum, last, filling, sent=None, cap=None, spare=None, hold=None):
+    def decide(self, values, momentum, last, filling, sent, cap=None, spare=None, hold=None):
         """`main` of the relayer's decision, as `light-relayer-service.ts` calls it."""
         rules = self.rules
         arguments = ["light_relayer", "--rpc-port", "0", "--cookie", "-", "decide", "--depth", rules.depth,
@@ -560,9 +563,9 @@ class Relayer(Program):
                      rules.margin, "--last", last, "--room", rules.room, "--filling", filling]
         arguments += [] if hold is None else ["--hold", hold]
         arguments += [] if spare is None else ["--spare", spare]
-        arguments += [] if sent is None else ["--sent", *sent]
+        arguments += [argument for each in sent for argument in ("--sent", *each)]
         arguments += [] if cap is None else ["--cap", cap]
-        node = Turning(self.world, self.seen)
+        node, self.turns = Turning(self.world, self.seen), self.world.turns
         asked = {"momentum": momentum, "values": values}
         answer = self.ask(light_relayer, arguments, asked, BitcoinRPC=lambda *_: node)
         if answer.get("method"):

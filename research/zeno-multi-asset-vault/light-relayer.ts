@@ -3,10 +3,11 @@
 // Each round reads the client from the vault's proven state, asks `vault_evidence.light_relayer` what the relayer's Bitcoin
 // node implies, and sends the call it names. The state shows a call only once its batch has reached Settlement, which can
 // take minutes, while a private branch wants an answer at once and the client's clock an input every few Momentums. So the
-// loop goes on as soon as Settlement has taken a call. It remembers the last block that it has sent, and when it sent its
-// last input, and tells the decision both. It forgets the block again if its call fails, or once the state holds the call
-// and so tells itself what the client has. While the domain's executor is down it never does, and each block goes once
-// only: whatever Settlement has taken waits there until the executor runs it.
+// loop goes on as soon as Settlement has taken a call. It remembers the last block of each piece that it has sent, and when
+// it sent its last input, and tells the decision both. It forgets the blocks again if a call fails, and each one once the
+// state holds its call and so tells itself what the client has. While the domain's executor is down it never does, and each
+// block goes once only: whatever Settlement has taken waits there until the executor runs it. If a heavier branch drops the
+// newest of these blocks meanwhile, the next piece goes on from the one before.
 //
 // After a piece that needed more gas than an input has, it sends half as many blocks, and only after eight pieces that fit
 // twice as many again. Right before a single block that did not fit it sends a tick, since the root's steps in an input
@@ -41,6 +42,8 @@ export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
 // The most blocks that a cap holds before it goes, and how many pieces have to fit before it grows.
 const UNCAPPED = 8
 const FITTING = 8
+// Of how many pieces the loop remembers the last block. Each is one block or more, and no branch is likely to drop so many.
+const REMEMBERED = 12
 // The most ticks that go before a single block.
 const MOST_TICKS = 8
 // The parts of the budget after which more room and blocks wait. The operator hears of the second, until the first holds again.
@@ -69,7 +72,7 @@ export interface NodeAlert {
   message: string
 }
 
-// The last block in calls that the client does not show yet.
+// The last block of a piece that the client does not show yet.
 export interface Sent {
   height: number
   hash: string
@@ -100,12 +103,13 @@ export interface LightView {
   change?: string
 }
 
-// What a decision takes besides the state: when the last input went out and the last block in calls, the most blocks of a
-// piece, how many calls for more room no batch holds yet, the vault's storage quota left, and what has to wait for another
+// What a decision takes besides the state: when the last input went out and what the last pieces have sent, the most blocks
+// of a piece, how many calls for more room no batch holds yet, the vault's storage quota left, and what has to wait for another
 // day's gas: more room, or blocks as well.
 export interface LightMemory {
   last: bigint
-  sent: Sent | undefined
+  // The oldest one comes first.
+  sent: Sent[]
   cap: number | undefined
   filling: number
   spare: number | undefined
@@ -171,7 +175,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       await io.alert({ key, state: "cleared", message: "" })
     }
   }
-  let sent: Sent & { heard: boolean } | undefined
+  let sent: (Sent & { heard: boolean })[] = []
   let last = 0n
   // Calls that no batch holds yet, and why the contract refused one of them.
   const pending = new Set<Promise<void>>()
@@ -192,7 +196,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
     try {
       const view = await io.open()
       // The state may show a call before the loop hears of it, and whether it needed too much gas.
-      if (sent !== undefined && sent.heard && sent.inputs <= view.inputs) sent = undefined
+      sent = sent.filter(({ heard, inputs }) => !heard || inputs > view.inputs)
       fills = fills.filter((inputs) => inputs > view.inputs)
       forgetSpent(budget, now())
       const { storageLeft, closed, plasma } = view
@@ -236,7 +240,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
         else last = view.momentum
         const piece = decision.height === null || decision.last === null || heard < failures ? undefined
           : { height: decision.height + blocks, hash: decision.last, inputs, heard: false }
-        sent = piece ?? sent
+        if (piece !== undefined) sent = [...sent, piece].slice(-REMEMBERED)
         // The block goes right after its tick, before the root has more steps to make.
         if (cap === 0 && decision.method === "tick") {
           left -= 1
@@ -275,7 +279,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
                 ticks = left = ticks === 0 ? 1 : Math.min(2 * ticks, MOST_TICKS)
               }
             } else refused = reasonOf(error)
-            sent = undefined
+            sent = []
             unsettled = undefined
             // It has not kept the client's clock running either.
             last = 0n

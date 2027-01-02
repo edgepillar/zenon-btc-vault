@@ -116,7 +116,8 @@ export function decisionArgs(
     "vault_evidence.light_relayer", ...nodes.flatMap(({ rpcPort, cookie }) => [...given("rpc-port", rpcPort), ...given("cookie", cookie)]),
     "decide", ...given("depth", client.depth), ...given("delay", client.delay), ...given("patience", client.patience),
     ...given("steps", client.steps), ...given("room", room), ...given("margin", config.margin), ...given("lag-alert", config.lagAlert),
-    ...given("age-alert", config.ageAlert), ...given("last", String(last)), ...given("sent", sent?.height, sent?.hash),
+    ...given("age-alert", config.ageAlert), ...given("last", String(last)),
+    ...sent.flatMap(({ height, hash }) => given("sent", height, hash)),
     ...given("cap", cap), ...given("spare", spare), ...given("filling", filling), ...given("hold", hold),
   ]
 }
