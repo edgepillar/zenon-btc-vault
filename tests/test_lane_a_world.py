@@ -106,6 +106,7 @@ class HonestTests(WorldTestCase):
         random, parties = world.random, list(world.parties.values())
         world.price, world.lost_answers = random.choice([0.2, 1, 3, 8]), 0.05
         world.poll_seconds = random.choice([5, 30, 60])
+        world.confuse_clocks()
         # In most of the swaps programs also die in the middle of what they do.
         world.mortals = parties
         for _ in range(random.randrange(4)):
@@ -173,7 +174,7 @@ class AwayTests(WorldTestCase):
             ends.append(("depositor", "counterparty", "refunded", None))
         payout_block = world.find(PAYOUT_TXID)
         if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200 or dear and hours[depositor] and (
-                payout_block is not None and world.blocks[payout_block]["time"] > world.contract.expiry - 60):
+                payout_block is not None and world.blocks[payout_block]["arrived"] > world.contract.expiry - 60):
             # The payout has come through, and the lock has expired since. Or it came through only then, after the
             # depositor's node had lost it, since no peer tells a node of an old payment again. The counterparty's
             # program takes the ZNN back if it has not ended before.
@@ -293,7 +294,7 @@ class HostileCounterpartyTests(WorldTestCase):
         elif kept == (False, False):
             # The refund's last offer needs a block in the last hour.
             end = world.contract.expiry
-            offered = any(end - 3_600 < block["time"] < end for block in world.blocks)
+            offered = any(end - 3_600 < block["arrived"] < end for block in world.blocks)
             unseen = highest == 10 and given and depositor.node.knows_since >= given[0]
             self.assertTrue(not offered or unseen and world.price > HIGHEST_PRICE)
         else:

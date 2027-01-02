@@ -35,6 +35,8 @@ MAX_WALLET_LINE = 8_192
 # How many Bitcoin peers have to confirm that the party's node has the latest block, unless its configuration says
 # otherwise. Nodes that are connected ping each other every two minutes.
 BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180
+# How far a party's clock may be from the newest Momentum of its Zenon node, in seconds.
+ZENON_LAG_SECONDS = 120
 # What both parties wait for first. With a low fee that can take hours.
 NO_BLOCK = "No block holds the funding yet"
 
@@ -505,6 +507,15 @@ def open_wallet(rpc, name, *, blank=False, make=True):
         rpc.call("loadwallet", name, True)
     elif make:
         rpc.call("createwallet", name, False, blank, None, None, None, True)
+
+
+def require_right_time(timestamp, lag):
+    """The Zenon node's newest Momentum is of now by the machine's clock, give or take `lag` seconds. Both programs go
+    by that clock when they raise a fee. To one that is ahead each new block seems older than their last offer, and one
+    that is late would miss the last hour before the lock expires."""
+    behind = 0 if lag is None else time.time() - timestamp
+    require_by_now(lag is None or behind <= lag, "The Zenon node is behind its chain, or this machine's clock is ahead")
+    require_by_now(lag is None or behind >= -lag, "This machine's clock is behind the Zenon chain")
 
 
 def require_in_step(rpc, wanted):

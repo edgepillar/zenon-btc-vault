@@ -255,7 +255,7 @@ Four settings are optional:
 | --- | --- | --- |
 | `poll_seconds` | 5 | How often the program looks at its nodes. |
 | `bitcoin_peers` | 3 | How many peers have to confirm that the Bitcoin node has the latest block. |
-| `zenon_lag_seconds` | 120 | How old the last Momentum may be for the depositor. |
+| `zenon_lag_seconds` | 120 | How many seconds the last Momentum may lie before or after the machine's time. |
 | `plasma_margin` | 2 | How many times the plasma of its claim the depositor's account needs before it signs. The claim then offers that much for its place, or more. |
 
 Only QSR that the account itself has fused counts for the plasma, as on this

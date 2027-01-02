@@ -137,6 +137,14 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual(self.program().run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["The Bitcoin tip moved during the check"])
 
+    def test_with_a_late_clock_it_does_not_sign(self):
+        """It would miss the last hour before the lock expires."""
+        self.zenon.start += 1_000
+        self.steps = self.refund_steps()
+        self.assertEqual(self.program(lag=120).run()["status"], "refunded")
+        self.assertEqual((self.asked, self.reasons("WAITING")),
+                         (["funded", "lock"], ["This machine's clock is behind the Zenon chain"]))
+
     def test_the_lock_is_checked_again_before_the_signature_leaves(self):
         def stall():
             # The counterparty answers the round only when the lock can no longer outlast the refund.
@@ -182,7 +190,7 @@ class DepositorTests(DepositorTestCase):
         self.steps = self.refund_steps()
         self.assertEqual(self.program(lag=120).run()["status"], "refunded")
         self.assertEqual((self.asked, self.reasons("WAITING")),
-                         (["funded", "lock"], ["The Zenon node is behind its chain"]))
+                         (["funded", "lock"], ["The Zenon node is behind its chain, or this machine's clock is ahead"]))
 
     def test_the_payout_shows_that_a_signature_arrived_whose_answer_was_lost(self):
         for appear, seen in ((self.pay_out, "mempool"), (lambda: self.bitcoin.mine(PAYOUT_TXID), "block 103")):
@@ -282,6 +290,23 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual(self.program().run()["txid"], refund(TERMS.vault_sats - 330))
         fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000, TERMS.vault_sats - 330]
         self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
+
+    def test_a_clock_that_falls_behind_later_does_not_hide_the_last_hour(self):
+        """The machine starts again with a late clock, and its Zenon node still knows the time."""
+        for down in (False, True):
+            with self.subTest(down=down):
+                self.again()
+                blocks = [self.bitcoin.mine] * 7
+
+                def last_hour():
+                    self.zenon.advance((self.zenon.expiry - self.zenon.timestamp() - 3_000) // 10)
+                    self.bitcoin.mine()
+                    if down:
+                        self.zenon.go_down()
+                last = 50_000 if down else TERMS.last_fee
+                self.steps = [self.mature, *blocks, last_hour, None, lambda: self.bitcoin.mine(refund(last))]
+                self.assertEqual(self.program().run()["txid"], refund(last))
+                self.assertEqual(self.bitcoin.sent[-1], f"raw-{refund(last)}")
 
     def test_a_depositor_that_comes_back_late_keeps_its_btc(self):
         """Nothing shows that the counterparty is to blame when a block or two leave its refund out."""
@@ -804,10 +829,11 @@ class FundingTests(DepositorTestCase):
         self.zenon.go_down()
         self.zenon.start -= 1_000
         self.steps = [self.zenon.come_back, lambda: self.assertEqual(self.asked, []),
-                      lambda: self.zenon.advance(100), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
+                      lambda: self.zenon.advance(70), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"),
-                         ["The Zenon node is down", "The Zenon node is behind its chain", NO_BLOCK])
+                         ["The Zenon node is down",
+                          "The Zenon node is behind its chain, or this machine's clock is ahead", NO_BLOCK])
 
     def test_while_it_would_not_sign_it_does_not_fund_a_vault(self):
         self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.001"}

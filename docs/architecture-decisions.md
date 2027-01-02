@@ -499,6 +499,16 @@ pays more, the program does not wait for a block and doubles the fee at each
 look. Both fees come out of the vault, so the counterparty needs no bitcoin of
 its own.
 
+Both programs tell by the machine's clock whether a block is newer than their
+last offer, and the depositor whether the last hour has come. So neither begins,
+locks, signs or reveals the secret while that clock and the newest Momentum are
+more than two minutes apart. Before, a counterparty whose clock was two hours
+ahead never raised its payout's fee, and lost both sides in one of 800 random
+swaps with a hostile depositor. A depositor whose clock was two hours late
+missed the last hour, and lost both sides in one of 1,200. Its clock can also
+fall behind after the signature. For the last hour it therefore goes by the
+Zenon chain's time if that is later.
+
 The counterparty could try to shut the refund out. It holds the payout back
 until the refund opens, and then gives miners one with a child of 1,000 vB, the
 largest that nodes relay. If that child pays more than half the vault, their
@@ -612,29 +622,31 @@ does with its node, wallet, signer or record, and so can the honest one against
 a hostile party. In two thirds of the swaps a block or a longer chain also comes
 between two questions that a program asks its node. In half of them a node takes
 half a second or three seconds on average for an answer, and everything else
-goes on meanwhile. The terms ask for one confirmation or three of the refund,
-and for one or two of the payout. In the end both parties must have exchanged
-their sides or kept them. In a third of the swaps a longer chain drops the block
-with which a program had ended, just when places become dearer, and its operator
-starts it again. In another the machines are off for up to a day and a half, and
-nobody may pay miners much more than a place costs. In two others one party is
-hostile from the moment when both have signed. A counterparty gives what it can
-sign to whom it likes, when that hurts most, while the price rises up to
-fourfold, and up to tenfold where a miner's node is the depositor's peer. A
-depositor waits with its signature for a jump of up to sixtyfold, of which the
-nodes' estimators learn as late as real ones. The other party must keep one
-side. The programs from before the last of the rules above lose about one in 25
-of the swaps with a hostile counterparty. CI plays 1,000 swaps of each kind,
-always the same ones. On request it plays 40,000 others of each. The first
-600,000 of those showed two gaps: a depositor whose claim had come through while
-its Zenon node failed told only of its refund, and a counterparty left its ZNN
-in an expired lock when the depositor had been away. Nine more ended in a way
-that the tests had not foreseen. Five never began, because blocks came too
-quickly. In one, three blocks within seconds let the refund open before the
-payout could raise its fee. In the other three the depositor lost both sides, in
-the case that remains above. The next 1.2 million showed no gap in the programs,
-only cases that the tests had not known, such as a longer chain that drops the
-block of a payout after its program has ended.
+goes on meanwhile. The times in the blocks are as rough as real ones in half of
+the swaps, and the parties' clocks are some seconds off, and now and then hours.
+The terms ask for one confirmation or three of the refund, and for one or two of
+the payout. In the end both parties must have exchanged their sides or kept
+them. In a third of the swaps a longer chain drops the block with which a
+program had ended, just when places become dearer, and its operator starts it
+again. In another the machines are off for up to a day and a half, and nobody
+may pay miners much more than a place costs. In two others one party is hostile
+from the moment when both have signed. A counterparty gives what it can sign to
+whom it likes, when that hurts most, while the price rises up to fourfold, and
+up to tenfold where a miner's node is the depositor's peer. A depositor waits
+with its signature for a jump of up to sixtyfold, of which the nodes' estimators
+learn as late as real ones. The other party must keep one side. The programs
+from before the last of the rules above lose about one in 25 of the swaps with a
+hostile counterparty. CI plays 1,000 swaps of each kind, always the same ones.
+On request it plays 40,000 others of each. The first 600,000 of those showed two
+gaps: a depositor whose claim had come through while its Zenon node failed told
+only of its refund, and a counterparty left its ZNN in an expired lock when the
+depositor had been away. Nine more ended in a way that the tests had not
+foreseen. Five never began, because blocks came too quickly. In one, three
+blocks within seconds let the refund open before the payout could raise its fee.
+In the other three the depositor lost both sides, in the case that remains
+above. The next 1.2 million showed no gap in the programs, only cases that the
+tests had not known, such as a longer chain that drops the block of a payout
+after its program has ended.
 
 The rules of a mempool and of a block are ours in that world. So the three kinds
 with two honest parties also run on [real nodes](../tests/lane_a_core_world.py)

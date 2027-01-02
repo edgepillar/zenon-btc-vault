@@ -157,6 +157,8 @@ class Network:
     bitcoin_peers = BITCOIN_PEERS
     # How the Zenon wallets look at the chain, if its Momentums come faster than usual.
     wallet_options = ()
+    # What the programs' configuration has besides what the guide names.
+    program_settings = {}
 
     def __init__(self):
         self.stopped = threading.Event()
@@ -322,7 +324,8 @@ class Party:
             "signer": str(self.signer), "rpc_port": self.bitcoin.rpc_port, "cookie": str(self.bitcoin.cookie),
             "poll_seconds": network.poll_seconds, "bitcoin_peers": network.bitcoin_peers, "tls": {
                 "certificate": str(self.certificate), "key": str(self.key),
-                "peer": str(write("peer.pem", other.operator.read(other.certificate.name)))}, **settings}))
+                "peer": str(write("peer.pem", other.operator.read(other.certificate.name)))},
+            **network.program_settings, **settings}))
 
     def python(self, *arguments):
         return [sys.executable, "-B", *arguments]

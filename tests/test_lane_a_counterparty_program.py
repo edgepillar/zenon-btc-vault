@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
 from lane_a.swap import FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, Vault, WalletUnavailable
+from lane_a.timing import NotYet
 from regtest import RegtestError
 from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import (
@@ -50,12 +51,12 @@ class CounterpartyTestCase(ProgramTestCase):
         """The fees with which the node took the payout, one after the other."""
         return [int(raw[len("raw-child-"):]) for raw in self.bitcoin.sent if raw.startswith("raw-child-")]
 
-    def program(self, **values):
-        return self.with_record(self.record(**values))
+    def program(self, lag=None, **values):
+        return self.with_record(self.record(**values), lag=lag)
 
-    def with_record(self, record, terms=TERMS):
+    def with_record(self, record, terms=TERMS, lag=None):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
-                  "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
+                  "bitcoin_peers": 1, "zenon_lag_seconds": lag, "tls": {"certificate": "", "key": "", "peer": ""}}
         return Counterparty(config, terms, self.zenon, record)
 
 
@@ -299,6 +300,25 @@ class SwapTests(CounterpartyTestCase):
                 self.assertRaisesRegex(RegtestError, "does not hold the agreed ZNN"):
             program.run(resume=False)
         listen.assert_not_called()
+
+    def test_with_a_wrong_clock_it_neither_listens_nor_locks_nor_pays(self):
+        """To a clock that is ahead each new block seems older than the last offer, and the payout never pays more."""
+        for seconds, reason in ((200, "The Zenon node is behind its chain, or this machine's clock is ahead"),
+                                (-200, "This machine's clock is behind the Zenon chain")):
+            known = {"lag": 120, "outpoint": OUTPOINT, "point": POINT, "depositor": DEPOSITOR, "funded_at": 101}
+            for step in ("check_znn", "lock_znn"):
+                with self.subTest(seconds=seconds, step=step):
+                    self.again()
+                    right = self.zenon.start
+                    self.zenon.start -= seconds
+                    self.steps = [lambda: setattr(self.zenon, "start", right)]
+                    getattr(self.program(**known), step)()
+                    self.assertEqual((self.steps, self.reasons("WAITING")), ([], [reason]))
+            with self.subTest(seconds=seconds, step="check_disclosure"):
+                self.again()
+                self.zenon.start, self.zenon.open = self.zenon.start - seconds, True
+                with self.assertRaisesRegex(NotYet, reason):
+                    self.program(ptlc_id=PTLC_ID, **known).check_disclosure()
 
     def test_an_outage_of_the_zenon_node_delays_the_lock_and_the_reclaim(self):
         lock, answers = self.zenon.lock, []

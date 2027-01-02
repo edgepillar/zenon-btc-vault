@@ -65,6 +65,9 @@ class Regtest(Network):
         self.port, self.sender = free_port(), None
         if real_momentums:
             self.poll_seconds, self.timeout_seconds, self.wallet_options = 1, 20 * 60, ()
+        else:
+            # The Go test makes its Momentums as quickly as it can, so their times run ahead of every clock.
+            self.program_settings = {"zenon_lag_seconds": None}
 
     def outsider_options(self, host):
         binds = [f"-bind={address}:{self.port}" for address in sorted({"127.0.0.1", host.runner})]
