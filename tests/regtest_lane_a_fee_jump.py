@@ -130,7 +130,7 @@ def paying_out(rpc, outpoint, height, vault, recipient, state):
     state.mkdir(mode=0o700)
     program = Counterparty.__new__(Counterparty)
     program.terms, program.rpc, program.zenon, program.outpoint = TERMS, rpc, Lock(), outpoint
-    program.bitcoin_peers, program.dropped, program.spent_at = 0, False, None
+    program.bitcoin_peers, program.zenon_lag, program.dropped, program.spent_at = 0, 120, False, None
     payout = sign_key_path(rpc, outpoint, [{recipient: bitcoin_amount(TERMS.vault_sats)}])
     program.payout_txid = rpc.call("decoderawtransaction", payout)["txid"]
     program.vault = SimpleNamespace(script=rpc.call("validateaddress", vault)["scriptPubKey"])
