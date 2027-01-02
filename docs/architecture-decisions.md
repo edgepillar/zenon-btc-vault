@@ -318,6 +318,12 @@ its ZNN and complete the payout afterwards. So the depositor signs at the
 confirmation that the counterparty waits for as well before it sends the payout,
 the second one in the fixtures.
 
+The program reads the lock before and after its look at Bitcoin. It has to be
+the same lock both times, and the time of the second look counts. The Zenon
+chain may go on in between. An earlier version asked that both looks fall into
+one Momentum. With a Bitcoin node that took three seconds for an answer, none of
+137 random swaps came to a payout then.
+
 The check of the order is a probability, not a guarantee. The depositor must
 also stay online, send its refund at maturity with a fee that confirms, claim
 the ZNN as soon as a payout appears in the mempool, and claim it again if the
@@ -504,7 +510,10 @@ reclaims the ZNN and has both sides. Three rules stand against that:
   the payout, which pays less per vB, and the program would not notice that the
   secret is public. So it has the node count the refund as one that pays
   nothing. The node then takes the payout from any peer that has it, and the
-  depositor claims the ZNN.
+  depositor claims the ZNN. A payout that comes while the program makes its
+  refund must not get lost either. So the program looks for it once more right
+  before it sends the refund, and asks the node for a copy of the payout, for
+  the refund and for the count in one request.
 - **The vault is large for the price of a place.** The depositor signs only while
   a place for the payout with the largest child costs at most a quarter of the
   vault. If the price stays, a payout that keeps out a refund of half the vault
@@ -601,23 +610,25 @@ nodes and connections fail, prices jump, mempools are full, and both chains drop
 their last blocks. A program can also die just before or after anything that it
 does with its node, wallet, signer or record, and so can the honest one against
 a hostile party. In two thirds of the swaps a block or a longer chain also comes
-between two questions that a program asks its node. The terms ask for one
-confirmation or three of the refund, and for one or two of the payout. In the
-end both parties must have exchanged their sides or kept them. In a third of the
-swaps a longer chain drops the block with which a program had ended, just when
-places become dearer, and its operator starts it again. In another the machines
-are off for up to a day and a half, and nobody may pay miners much more than a
-place costs. In two others one party is hostile from the moment when both have
-signed. A counterparty gives what it can sign to whom it likes, when that hurts
-most, while the price rises up to fourfold, and up to tenfold where a miner's
-node is the depositor's peer. A depositor waits with its signature for a jump of
-up to sixtyfold, of which the nodes' estimators learn as late as real ones. The
-other party must keep one side. The programs from before the last of the rules
-above lose about one in 25 of the swaps with a hostile counterparty. CI plays
-2,000 swaps of each kind, always the same ones. On request it plays 40,000
-others of each. The first 600,000 of those showed two gaps: a depositor whose
-claim had come through while its Zenon node failed told only of its refund, and
-a counterparty left its ZNN in an expired lock when the depositor had been away.
+between two questions that a program asks its node. In three of four the nodes
+take their time for an answer, up to three seconds on average, and everything
+else goes on meanwhile. The terms ask for one confirmation or three of the
+refund, and for one or two of the payout. In the end both parties must have
+exchanged their sides or kept them. In a third of the swaps a longer chain drops
+the block with which a program had ended, just when places become dearer, and
+its operator starts it again. In another the machines are off for up to a day
+and a half, and nobody may pay miners much more than a place costs. In two
+others one party is hostile from the moment when both have signed. A
+counterparty gives what it can sign to whom it likes, when that hurts most,
+while the price rises up to fourfold, and up to tenfold where a miner's node is
+the depositor's peer. A depositor waits with its signature for a jump of up to
+sixtyfold, of which the nodes' estimators learn as late as real ones. The other
+party must keep one side. The programs from before the last of the rules above
+lose about one in 25 of the swaps with a hostile counterparty. CI plays 2,000
+swaps of each kind, always the same ones. On request it plays 40,000 others of
+each. The first 600,000 of those showed two gaps: a depositor whose claim had
+come through while its Zenon node failed told only of its refund, and a
+counterparty left its ZNN in an expired lock when the depositor had been away.
 Nine more ended in a way that the tests had not foreseen. Five never began,
 because blocks came too quickly. In one, three blocks within seconds let the
 refund open before the payout could raise its fee. In the other three the

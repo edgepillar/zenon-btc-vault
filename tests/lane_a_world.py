@@ -778,7 +778,7 @@ class World:
         if self.moments >= max(self.last_moments):
             return
         process = Process.current and (Process.current.server or Process.current)
-        party = next((party for party in self.parties.values() if process is not None and party.process is process), None)
+        party = next((each for each in self.parties.values() if process is not None and each.process is process), None)
         if party not in self.mortals or not party.running or party.process.killed:
             return
         self.moments += 1
@@ -860,9 +860,10 @@ class World:
         }.items():
             stack.enter_context(patch(target, value))
         if self.last_moments:
-            for target, names in ((BitcoinNode, ["call", "batch"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
-                                  (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock",
-                                             "reclaim"])):
+            for target, names in (
+                (BitcoinNode, ["call", "batch"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
+                (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock", "reclaim"]),
+            ):
                 for name in names:
                     stack.enter_context(self.mortal(target, name))
         return stack

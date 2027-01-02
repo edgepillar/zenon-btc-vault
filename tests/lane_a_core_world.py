@@ -524,9 +524,10 @@ class CoreWorld(World):
         }.items():
             stack.enter_context(patch(target, value))
         if self.last_moments:
-            for target, names in ((CoreNode, ["call", "batch"]), (SwapRecord, ["update"]), (TrackedSigner, ["__call__"]),
-                                  (CoreAccount, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock",
-                                                 "unlock", "reclaim"])):
+            for target, names in (
+                (CoreNode, ["call", "batch"]), (SwapRecord, ["update"]), (TrackedSigner, ["__call__"]),
+                (CoreAccount, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock", "reclaim"]),
+            ):
                 for name in names:
                     stack.enter_context(self.mortal(target, name))
         return stack
