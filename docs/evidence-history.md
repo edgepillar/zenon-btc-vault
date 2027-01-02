@@ -1153,6 +1153,17 @@ two machines at `cb34835`, whose programs do so too.
 [2027-01-02 wrong clocks manifest](manifests/evidence-archive-manifest-2027-01-02-wrong-clocks.json) ·
 [2027-01-02 wrong clocks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-wrong-clocks)
 
+A one-hundred-and-fourteenth added two logs, of random swaps in which a party's
+node can lose its network and goes on to show an old chain: its Bitcoin node in
+the first run, and its Zenon node too in the second. Of 400,000 swaps in the
+small world one stopped over a fault of the test, whose operator had not started
+a program again that ended just as a longer chain dropped its block. Of 18,000
+on real nodes one stopped. An operator had restored a wallet while the program
+was starting, and the program ended, since the wallet was open already. It goes
+on since then.
+[2027-01-02 cut off nodes manifest](manifests/evidence-archive-manifest-2027-01-02-cut-off-nodes.json) ·
+[2027-01-02 cut off nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-cut-off-nodes)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
