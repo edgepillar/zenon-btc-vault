@@ -359,6 +359,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-cut-off-nodes.json":
         ("a846bdc8cd50e68d6206c9f58cfcc4179a5cde451aadbcce7eb24c4b38ef3d6c",
          "manifest-2027-01-02-cut-off-nodes.json", "SHA256SUMS-2027-01-02-cut-off-nodes"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-deployed-twice.json":
+        ("a0da96abba8d2202f4d5afcdc85ba12410edabc0821d01bf4fd955b8dbe40b87",
+         "manifest-2027-01-02-deployed-twice.json", "SHA256SUMS-2027-01-02-deployed-twice"),
 }
 
 

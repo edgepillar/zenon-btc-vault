@@ -12,7 +12,7 @@ import {
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
 import { parseReleaseConfig, recorded, settled, type LightReleaseConfig } from "./light-release.js"
 import type { ModuleRules } from "./light-rules.js"
-import { around, parseStatusConfig, surroundings, type LightStatusConfig } from "./light-status.js"
+import { around, compared, parseStatusConfig, surroundings, type LightStatusConfig } from "./light-status.js"
 import { draws, seeds } from "./random-draws.js"
 import { ConfigError, runtimeChange, STAYS, VaultClient, type Snapshot } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
@@ -387,6 +387,13 @@ test("a status needs limits, and no key", () => {
   ]) {
     assert.throws(() => parseStatusConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }
+})
+
+test("a status compares with the limits that the configuration names", () => {
+  const txid = "cc".repeat(32)
+  assert.deepEqual(compared({ ...LIMITS, age: 90 }, 1_000, txid), { momentum: 1_000, behind: 8, silent: 360, room: 2_500, age: 90, txid })
+  assert.deepEqual(compared({ behind: 8, silent: 360, waiting: 180, storage: 262_144 }, 1_000),
+    { momentum: 1_000, behind: 8, silent: 360, room: 0, age: null, txid: null })
 })
 
 test("a status finds what is wrong around the client", () => {
