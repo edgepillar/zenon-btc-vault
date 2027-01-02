@@ -86,13 +86,22 @@ test("it goes on as soon as Settlement has taken a call", async () => {
     piece("answer", 25, 29), piece("answer", 29, 33), decision("tick"), decision("wait", { wakeAt: 143 }), decision("wait"),
   ], { behind: [0, 1, 2, 2, 1] })
   assert.deepEqual(events, ["answer from 25", "sleep 1000", "answer from 29", "sleep 1000", "tick", "sleep 1000", "sleep 30000"])
-  // It tells the decision what it has sent, and when. A state that holds the call needs no word of it.
-  assert.deepEqual(known.map(({ last, sent }) => [last, sent && [sent.height, sent.hash, sent.inputs]]), [
-    [0n, undefined], [110n, [29, hash(29), 1n]], [120n, [33, hash(33), 2n]], [130n, [33, hash(33), 2n]], [130n, undefined],
+  // It tells the decision what its last pieces have sent, and when. A state that holds the call needs no word of it.
+  const [first, second] = [[29, hash(29), 1n], [33, hash(33), 2n]]
+  assert.deepEqual(known.map(({ last, sent }) => [last, sent.map(({ height, hash, inputs }) => [height, hash, inputs])]), [
+    [0n, []], [110n, [first]], [120n, [first, second]], [130n, [second]], [130n, []],
   ])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [100, 100, 100])
   // Nothing has needed too much gas, so no piece has to be smaller.
   assert.deepEqual(known.map(({ cap }) => cap), Array(5).fill(undefined))
+})
+
+test("while no state shows its calls it remembers the last twelve pieces", async () => {
+  const heights = [...Array(14).keys()].map((at) => 30 + at)
+  const { known } = await rounds([...heights.map((height) => piece("follow", height, height + 1)), decision("wait")],
+    { limit: 1_000_000, behind: [...Array(15).keys()] })
+  assert.deepEqual(known[12].sent.map(({ height }) => height), heights.slice(1, 13))
+  assert.deepEqual(known[14].sent.map(({ height }) => height), heights.slice(3).concat(44))
 })
 
 test("its log names the blocks of each call", async () => {
@@ -164,7 +173,7 @@ test("while the executor is down it sends each block once", async () => {
     [piece("follow", 30, 34), decision("fill", { method: "fill" }), ...Array<LightDecision>(20).fill(decision("wait")), decision("wait")],
     { outcomes: [late, late], behind: [0, 1, ...Array<number>(20).fill(2), 0] },
   )
-  assert.deepEqual(known.slice(1).map(({ sent }) => sent?.height), [...Array<number>(21).fill(34), undefined])
+  assert.deepEqual(known.slice(1).map(({ sent }) => sent.at(-1)?.height), [...Array<number>(21).fill(34), undefined])
   assert.deepEqual(known.map(({ filling }) => filling), [0, 0, ...Array<number>(20).fill(1), 0])
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["follow from 30", "raised unsettled", "fill"])
 })
@@ -176,7 +185,7 @@ test("it hears whether a call has failed before it takes the state's word", asyn
   const { known } = await rounds([piece("follow", 30, 34), decision("wait"), decision("wait"), decision("wait")], {
     outcomes: [outcome], behind: [], during: (round) => { if (round === 3) hear(new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000)) },
   })
-  assert.deepEqual(known.map(({ sent, cap }) => [sent?.height, cap]), [
+  assert.deepEqual(known.map(({ sent, cap }) => [sent.at(-1)?.height, cap]), [
     [undefined, undefined], [34, undefined], [34, undefined], [undefined, 2],
   ])
 })
@@ -192,7 +201,7 @@ test("a refused call raises an alert", async () => {
   // Such a call has not kept the client's clock running.
   assert.deepEqual(known.map(({ last }) => last), [0n, 0n, 0n, 130n, 130n])
   // The loop forgets what a refused call has sent.
-  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, undefined, undefined, 34, 34])
+  assert.deepEqual(known.map(({ sent }) => sent.at(-1)?.height), [undefined, undefined, undefined, 34, 34])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 100])
 })
 
@@ -203,7 +212,7 @@ test("it sends nothing while Settlement takes no calls, and goes on once the pau
     { closed: [{ reason }, { reason, until: 122n }, { reason, until: 200n }] },
   )
   assert.deepEqual(events, ["raised paused", "sleep 30000", "sleep 20000", "sleep 10000", "cleared paused", "tick", "sleep 1000"])
-  assert.deepEqual(known.map(({ sent }) => sent), [undefined, undefined, undefined, undefined, undefined])
+  assert.deepEqual(known.map(({ sent }) => sent), [[], [], [], [], []])
 })
 
 test("a call that no batch holds raises an alert until one is settled", async () => {
@@ -212,7 +221,7 @@ test("a call that no batch holds raises an alert until one is settled", async ()
   )
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised unsettled", "tick", "cleared unsettled"])
-  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 34, 34, 34])
+  assert.deepEqual(known.map(({ sent }) => sent.at(-1)?.height), [undefined, 34, 34, 34])
 })
 
 test("after a piece that needed too much gas it sends less, and a tick before one block", async () => {
@@ -239,7 +248,7 @@ test("what went out before it heard of a failure goes again without an alert", a
   const { events, known, budget } = await rounds([
     piece("answer", 20, 24), piece("answer", 24, 28), decision("wait"), piece("answer", 20, 22), decision("wait"), decision("wait"),
   ], { outcomes, during: (round) => { if (round === 3) for (const reject of settle.splice(0)) reject() } })
-  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 24, 28, undefined, 22, 22])
+  assert.deepEqual(known.map(({ sent }) => sent.at(-1)?.height), [undefined, 24, 28, undefined, 22, 22])
   assert.deepEqual(known.map(({ cap }) => cap), [undefined, undefined, undefined, 2, 2, 2])
   assert.ok(!events.includes("raised refused"))
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [9, 5, 7])
@@ -289,7 +298,7 @@ test("a call for more room that finds no quota left alerts nobody", async () => 
     const { events, known } = await rounds([piece("follow", 20, 24), fill, decision("wait"), decision("wait")],
       { outcomes: [7, new RevertedCall("fill", status, 0, 9)] })
     assert.equal(events.includes("raised refused"), expected)
-    assert.deepEqual(known.map(({ sent }) => sent?.height).at(-1), expected ? undefined : 24)
+    assert.deepEqual(known.map(({ sent }) => sent.at(-1)?.height).at(-1), expected ? undefined : 24)
   }
 })
 
@@ -310,7 +319,7 @@ test("a failure that it hears of on the way to the next call is no second one", 
     assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
       ["follow from 30", ...(when === "submitting" ? ["follow from 34"] : []), "follow from 30"], when)
     // It does not take the second call's blocks for sent, and sends less.
-    assert.deepEqual(known.map(({ sent, cap }) => [sent?.height, cap]),
+    assert.deepEqual(known.map(({ sent, cap }) => [sent.at(-1)?.height, cap]),
       [[undefined, undefined], [34, undefined], [undefined, 2], [undefined, 2], [32, 2]], when)
   }
 })
@@ -449,15 +458,16 @@ test("the decision's command line holds what the loop knows, and leaves out what
   const rules = { client: { depth: 432, delay: 6_480, patience: 360, steps: 2, kept: 8 }, room: 2_500 }
   const [first, second] = [{ rpcPort: 8332, cookie: "a" }, { rpcPort: 8342, cookie: "b" }]
   const least = decisionArgs({ margin: 30, lagAlert: 3 }, rules, [first],
-    { last: 0n, sent: undefined, cap: undefined, filling: 0, spare: undefined, hold: undefined })
+    { last: 0n, sent: [], cap: undefined, filling: 0, spare: undefined, hold: undefined })
   const common = "decide --depth 432 --delay 6480 --patience 360 --steps 2 --room 2500 --margin 30 --lag-alert 3"
   assert.equal(least.join(" "), `vault_evidence.light_relayer --rpc-port 8332 --cookie a ${common} --last 0 --filling 0`)
   // `test_the_command_line_hands_each_option_on` in test_light_relayer.py gives these to the decision. A cap or a quota of 0
   // is not the same as none.
+  const sent = [{ height: 30, hash: "cd", inputs: 8n }, { height: 34, hash: "ab", inputs: 9n }]
   const whole = decisionArgs({ margin: 30, lagAlert: 3, ageAlert: 180 }, rules, [first, second],
-    { last: 7n, sent: { height: 34, hash: "ab", inputs: 9n }, cap: 0, filling: 2, spare: 0, hold: "room" })
+    { last: 7n, sent, cap: 0, filling: 2, spare: 0, hold: "room" })
   assert.equal(whole.join(" "), "vault_evidence.light_relayer --rpc-port 8332 --cookie a --rpc-port 8342 --cookie b " +
-    `${common} --age-alert 180 --last 7 --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room`)
+    `${common} --age-alert 180 --last 7 --sent 30 cd --sent 34 ab --cap 0 --spare 0 --filling 2 --hold room`)
 })
 
 test("a decision that fails says why", async () => {
