@@ -130,6 +130,7 @@ class CoreNode:
     def call(self, method, *params, wallet=False, **options):
         if not self.up:
             raise OSError("The Bitcoin node is down")
+        self.world.surprise()
         if method == "estimatesmartfee":
             return self.estimatesmartfee(*params)
         if method == "getpeerinfo":
@@ -314,6 +315,7 @@ class CoreWorld(World):
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         self.downtimes = [5, 60, 600, 1_800]
         self.past_prices, self.waited_until, self.made = [], 0, 0
+        self.plan_changes(seed)
         # Each block since the template's chain: its time, its name, its transactions and the whole block.
         self.blocks, self.nodes = [{"time": START, "tx": []}] * TEMPLATE_BLOCKS, {}
         self.stack = ExitStack()

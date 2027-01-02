@@ -518,11 +518,7 @@ class World:
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
-        # At which of the programs' questions the chain changes before the node answers. What it has told the program
-        # until then was of the chain before.
-        self.nature, self.questions = Random(f"nature {seed}"), 0
-        self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
-                        for _ in range(self.nature.choice([0, 2, 6]))}
+        self.plan_changes(seed)
         self.blocks, self.known, self.stale, self.made = [], {}, set(), 0
         # The highest tip while no block held the payout.
         self.waited_until = 0
@@ -675,6 +671,13 @@ class World:
                 node.spend = None
         if again:
             self.at(self.random.expovariate(1 / 600), self.mine)
+
+    def plan_changes(self, seed):
+        """At which of the programs' questions the chain changes before the node answers. What it has told the program
+        until then was of the chain before."""
+        self.nature, self.questions = Random(f"nature {seed}"), 0
+        self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
+                        for _ in range(self.nature.choice([0, 2, 6]))}
 
     def surprise(self):
         """The next block comes, or a longer chain, while a program asks its node one question after another."""
