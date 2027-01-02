@@ -763,14 +763,16 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual((self.program().run()["status"], self.zenon.closings), ("refunded", 0))
 
     def test_a_refund_that_can_still_win_after_the_claim_is_named(self):
-        for confirmed in (False, True):
-            with self.subTest(confirmed=confirmed):
+        # A longer chain can drop a block that holds the payout, until enough others have followed it.
+        for confirmed, needed in ((False, 1), (True, 1), (True, 2)):
+            with self.subTest(confirmed=confirmed, needed=needed):
                 self.again()
                 self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature, self.zenon.come_back,
                               lambda: confirmed and self.bitcoin.mine(PAYOUT_TXID), lambda: self.zenon.advance(30)]
-                outcome = self.program().run()
+                terms = replace(TERMS, refund=replace(TERMS.refund, refund_confirmations=needed))
+                outcome = self.program(terms=terms).run()
                 self.assertEqual((outcome["status"], outcome.get("refund")),
-                                 ("claimed", None if confirmed else refund(FIRST_FEE)))
+                                 ("claimed", None if confirmed and needed == 1 else refund(FIRST_FEE)))
 
     def test_a_refund_that_wins_after_the_claim_is_named(self):
         """It was on its way when the Zenon node came back."""

@@ -421,9 +421,17 @@ class Contract:
             self.holder, self.closed_at = "counterparty", self.height
 
     def reorganize(self):
-        """A longer chain lacks the call that closed the lock, if that is no older than thirty Momentums."""
+        """A longer chain lacks the call that closed the lock, or the one that made it, if that is no older than thirty
+        Momentums. A lock mostly comes back in a later one."""
         if self.closed_at is not None and self.height - self.closed_at < 30:
             self.holder, self.closed_at = "lock", None
+        elif self.holder == "lock" and self.height - self.locked_at < 30:
+            expiry, nature = self.expiry, self.world.nature
+            self.holder, self.expiry, self.locked_at = "counterparty", None, None
+            self.world.notes.append((self.world.now, "a longer Zenon chain lacks the lock"))
+            if nature.random() < 0.8:
+                self.creating = True
+                self.world.at(nature.uniform(10, 900), partial(self.create, expiry))
 
 
 class Account:
@@ -465,7 +473,7 @@ class Account:
         self.require_node()
         if self.contract.closed_at is None or self.contract.holder != holder:
             self.send(call)
-        if self.contract.holder != holder:
+        if self.contract.holder != holder or self.contract.expiry is None:
             raise ZenonRefusal("The Zenon wallet refused the call")
         return f"{holder}-block"
 
