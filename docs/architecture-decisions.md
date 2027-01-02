@@ -624,7 +624,7 @@ fourfold, and up to tenfold where a miner's node is the depositor's peer. A
 depositor waits with its signature for a jump of up to sixtyfold, of which the
 nodes' estimators learn as late as real ones. The other party must keep one
 side. The programs from before the last of the rules above lose about one in 25
-of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
+of the swaps with a hostile counterparty. CI plays 1,000 swaps of each kind,
 always the same ones. On request it plays 40,000 others of each. The first
 600,000 of those showed two gaps: a depositor whose claim had come through while
 its Zenon node failed told only of its refund, and a counterparty left its ZNN

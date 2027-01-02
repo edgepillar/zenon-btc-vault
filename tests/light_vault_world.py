@@ -205,8 +205,9 @@ class Domain:
     """A vault, and what its proven state shows. `vault` makes one, and the second gets every call `late` Momentums
     later."""
 
-    # How often another branch has taken the place of the public chain's last blocks.
-    turns = 0
+    # How often another branch has taken the place of the public chain's last blocks, and how many seconds a program waits
+    # for the state or for a decision.
+    turns, slow = 0, 1
 
     def __init__(self, vault, late):
         self.vault, self.late, self.story = vault(), late, []
@@ -371,7 +372,7 @@ class Owner(Program):
     def answer(self, op, **asked):
         world = self.world
         if op == "open":
-            yield 2
+            yield 2 * world.slow
             closed = {"closed": world.closed and {**world.closed, "short": False}}
             return {"momentum": world.now, "inputs": world.inputs, "head": self.proven(HEAD.hex()),
                     "record": self.proven(self.key), "spare": world.spare, **closed}
@@ -383,7 +384,7 @@ class Owner(Program):
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
-            yield 1
+            yield world.slow
             client = world.vault.client()
             self.root, self.tip = client.root.height, client.tip
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
@@ -525,13 +526,13 @@ class Relayer(Program):
     def answer(self, op, **asked):
         world = self.world
         if op == "open":
-            yield 1
+            yield world.slow
             self.closed, self.edge = world.closed, world.edge
             return {"momentum": world.now, "inputs": world.inputs, "closed": self.closed, "storageLeft": world.spare}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
-            yield 1
+            yield world.slow
             return self.decide(**asked)
         if op == "submit":
             assert self.closed is None, "The relayer calls although Settlement takes no calls"
@@ -658,6 +659,8 @@ class World(Domain):
         # In a third of the worlds somebody has used up the storage quota before the first deposit, but for the room for
         # blocks to come. The operator buys a little more now and then.
         self.scarce = seed % 3 == 0
+        # In a third of the worlds the programs' machine is slow.
+        self.slow = Random(f"pace {seed}").choice([1, 1, 3])
         # The gas that each relayer may use in a day. An answer to the miner's branch never waits for more.
         self.budget = Random(f"budget {seed}").choice(sizes.budgets)
         self.first, self.thrifty = self.budget, self.budget < max(sizes.budgets)
@@ -907,8 +910,10 @@ class World(Domain):
     def needed(self, client, blocks):
         """How many Momentums the relayer needs at most to hand over so many blocks."""
         relayer = self.relayer
-        # Where the fork lies deep, the relayer reads more values to find it.
-        look, piece = self.late + relayer.interval, relayer.latency + (1 if blocks < 24 else 2)
+        # Where the fork lies deep, the relayer reads more values to find it, and it reads them for each piece. On a slow
+        # machine a dozen of them take a few Momentums.
+        values = 3 if self.slow > 1 else 0
+        look, piece = self.late + relayer.interval + values, relayer.latency + (1 if blocks < 24 else 2) + values
         if relayer.limit == INPUT_GAS:
             return look + piece * (3 + blocks // relayer.rules.steps)
         # It has to hear of what did not fit, and then sends smaller pieces, and first the ticks that the root needs.

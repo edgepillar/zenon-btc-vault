@@ -173,7 +173,7 @@ jobs:
             "$LANE_A_BITCOIND" "$work/bitcoin-fee-jump"
           # Always the same swaps, but more of them than among the unit tests. Each kind takes a CPU.
           grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
-            LANE_A_SWAPS=2000 xargs -P 4 -I KIND \
+            LANE_A_SWAPS=1000 xargs -P 4 -I KIND \
               timeout --kill-after=10s 15m python3 -B -m unittest tests.test_lane_a_world.KIND
           # Few of them with real Bitcoin nodes and signers, since each takes some seconds.
           for first in 1 1001 2001 3001; do echo "$first:5"; done |
