@@ -28,8 +28,8 @@ from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, KeyMissing, Patience,
     SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
-    connect, current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
-    replace_private, require_in_step, require_key, set_fee_delta, taproot_script, transaction_id, version_to_send,
+    connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet, payout_policy,
+    payout_transaction, replace_private, require_in_step, require_key, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -302,7 +302,8 @@ class Depositor:
             outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
             log("depositor", "REFUNDED", **outcome)
             return outcome
-        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("revealed"):
+        shown = block is not None or self.watch.pending(self.payout_txid) or self.record.get("revealed")
+        if shown:
             try:
                 outcome = self.claim(block)
             except OSError as error:
@@ -323,7 +324,7 @@ class Depositor:
             # lost the payout. If the lock has paid this party, the vault is the counterparty's all the same.
             require_by_now(self.record.get("refunds") or self.paid() is None,
                            "The lock has paid this party, so the vault is the counterparty's")
-            self.send_refund()
+            self.send_refund(shown)
         if unclaimed is not None:
             raise unclaimed
         return None
@@ -402,22 +403,39 @@ class Depositor:
                 return self.terms.last_fee
         return min(max(2 * last, expected), limit)
 
-    def send_refund(self):
+    def send_refund(self, shown):
+        """Gives the refund to the node, unless this look has missed the payout. With `shown` it has seen that, and the
+        ZNN are out of reach."""
         # Recorded before it is sent, so that a restart still recognizes it in a block.
         refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee, record=self.record.update)
-        if not self.watch.pending(refund["txid"]):
+        txid, counted, before = refund["txid"], -refund["fee"], fee_delta(self.rpc, refund["txid"])
+        steps = []
+        if not self.watch.pending(txid):
             # The node may have a payout that pays more, while the ZNN are out of reach. It has to take the refund all
             # the same, or no peer would hear of it. What the refund is worth to them is for them to judge.
-            set_fee_delta(self.rpc, refund["txid"], COIN)
+            steps.append(("prioritisetransaction", txid, 0, COIN - before))
+            before = COIN
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
-        self.rpc.call("sendrawtransaction", refund["raw"], 0)
-        # A node keeps the refund, and refuses a payout that pays less per vB, however much that pays. This party would
-        # not see that the secret is public. So its own node counts the refund as one that pays nothing.
-        set_fee_delta(self.rpc, refund["txid"], -refund["fee"])
-        if refund["txid"] != self.logged_refund:
+        steps.append(("sendrawtransaction", refund["raw"], 0))
+        if before != counted:
+            # A node keeps the refund, and refuses a payout that pays less per vB, however much that pays. This party
+            # would not see that the secret is public. So its own node counts the refund as one that pays nothing.
+            steps.append(("prioritisetransaction", txid, 0, counted - before))
+        if not shown:
+            # A payout can have come since this look began. The refund would drive it out of the node, which never hears
+            # of it again.
+            require_by_now(not self.watch.pending(self.payout_txid), "The payout has just come")
+        # In one request, since a payout that comes in between would be lost in the same way.
+        revealed, *answers = self.rpc.batch(("getrawtransaction", self.payout_txid, False), *steps)
+        if not shown and not isinstance(revealed, RegtestError):
+            self.record.note(revealed=revealed)
+        for answer in answers:
+            if isinstance(answer, RegtestError):
+                raise answer
+        if txid != self.logged_refund:
             # A node whose mempool is full drops it again and again.
-            self.logged_refund = refund["txid"]
-            log("depositor", "REFUND_SENT", txid=refund["txid"], fee=refund["fee"])
+            self.logged_refund = txid
+            log("depositor", "REFUND_SENT", txid=txid, fee=refund["fee"])
 
     def run(self):
         self.meet()

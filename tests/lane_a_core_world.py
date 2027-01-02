@@ -28,7 +28,7 @@ from lane_a.swap import KeyMissing, OwnNode, SwapRecord, payout_transaction, tra
 from lane_a.timing import ZenonLockObservation
 from regtest import COIN, RegtestError, require
 from tests.lane_a_fakes import PAYOUT_TXID, TERMS
-from tests.lane_a_world import START, Account, BitcoinNode, Contract, Party, Process, World
+from tests.lane_a_world import START, Account, BitcoinNode, Contract, Party, Process, Turns, World
 from withdrawal_authorization import REGTEST_GENESIS
 
 CORE_TERMS = replace(TERMS, bitcoin_genesis=REGTEST_GENESIS)
@@ -60,6 +60,9 @@ class PatientNode(OwnNode):
 
     def call(self, method, *params, **options):
         return super().call(method, *params, **{"timeout": 120, **options})
+
+    def batch(self, *calls, **options):
+        return super().batch(*calls, **{"timeout": 120, **options})
 
 
 class Bitcoind:
@@ -128,9 +131,7 @@ class CoreNode:
         return self.core.rpc
 
     def call(self, method, *params, wallet=False, **options):
-        if not self.up:
-            raise OSError("The Bitcoin node is down")
-        self.world.surprise()
+        self.reach()
         if method == "estimatesmartfee":
             return self.estimatesmartfee(*params)
         if method == "getpeerinfo":
@@ -141,6 +142,16 @@ class CoreNode:
         elif method == "submitpackage" and answer["package_msg"] == "success":
             self.world.announce(self, params[0])
         return answer
+
+    def batch(self, *calls, **options):
+        self.reach()
+        answers = self.rpc.batch(*calls, **options)
+        for (method, *params), answer in zip(calls, answers):
+            if method == "sendrawtransaction" and not isinstance(answer, RegtestError):
+                self.world.announce(self, [params[0]])
+        return answers
+
+    reach = BitcoinNode.reach
 
     def crash(self):
         """It stops at once, with its mempool."""
@@ -194,8 +205,8 @@ class CoreNode:
         for name in self.missing():
             self.world.notes.append((self.world.now, self.name, "gets its wallet back:", name))
             self.restore(name)
-        if party.lacks_key:
-            party.start()
+        # The program may have just looked for it, and ends only after that.
+        self.world.when(lambda: party.lacks_key, party.start)
 
     def catch_up(self):
         """Gets the blocks that it lacks. A node that is killed loses those that it has not written yet."""
@@ -283,6 +294,7 @@ class CoreParty(Party):
             if self.name == "depositor":
                 return Depositor(config, self.world.terms, self.account, record).run()
             program = Counterparty(config, self.world.terms, self.account, record)
+            program.lock = Turns()
             if known:
                 return program.recover()
             program.check_znn()
@@ -312,7 +324,7 @@ class CoreWorld(World):
         self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
         self.poll_seconds, self.lost_answers, self.notes = 60, 0.0, []
         self.holds_back = lambda op: False
-        self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
+        self.mortals, self.last_moments, self.moments = [], set(), 0
         self.downtimes = [5, 60, 600, 1_800]
         self.past_prices, self.waited_until, self.made = [], 0, 0
         self.plan_changes(seed)
@@ -512,9 +524,10 @@ class CoreWorld(World):
         }.items():
             stack.enter_context(patch(target, value))
         if self.last_moments:
-            for target, names in ((CoreNode, ["call"]), (SwapRecord, ["update"]), (TrackedSigner, ["__call__"]),
-                                  (CoreAccount, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock",
-                                                 "unlock", "reclaim"])):
+            for target, names in (
+                (CoreNode, ["call", "batch"]), (SwapRecord, ["update"]), (TrackedSigner, ["__call__"]),
+                (CoreAccount, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock", "reclaim"]),
+            ):
                 for name in names:
                     stack.enter_context(self.mortal(target, name))
         return stack

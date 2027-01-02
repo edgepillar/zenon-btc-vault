@@ -59,15 +59,19 @@ class ZenonLockObservation:
                 "Lane A requires a positive Zenon frontier")
         digest32(self.momentum_hash)
         digest32(self.ptlc_id)
-        lock = (self.expiry, self.lock_sha256, self.amount, self.token, self.recipient, self.point_type, self.point,
-                self.lock_height)
-        require(len({value is None for value in lock}) == 1, "Incomplete Zenon PTLC observation")
+        require(len({value is None for value in self.lock}) == 1, "Incomplete Zenon PTLC observation")
         if self.expiry is not None:
             require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1,
                     "Lane A requires a positive Zenon expiration")
             require(type(self.lock_height) is int and 0 < self.lock_height <= self.height,
                     "The Zenon lock is newer than the frontier")
             digest32(self.lock_sha256)
+
+    @property
+    def lock(self):
+        """What the contract holds, without the frontier that shows it."""
+        return (self.expiry, self.lock_sha256, self.amount, self.token, self.recipient, self.point_type, self.point,
+                self.lock_height)
 
 
 # The least value of a Taproot output, in sats.
@@ -152,24 +156,28 @@ class RefundBudget:
 
 
 def observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis):
-    """The Bitcoin tip, read while the approved Zenon lock stayed in place."""
+    """The Bitcoin tip, read while the approved Zenon lock stayed in place, and what the Zenon node shows after that."""
     require(approved_lock.expiry is not None and withdrawal.source_network == f"zenon:{approved_lock.chain_id}" and
             withdrawal.outbox_id == approved_lock.ptlc_id, "The Bitcoin registration differs from the approved Zenon PTLC")
 
-    def require_current_lock():
+    def still(before):
         current = observe_lock(approved_lock.ptlc_id)
         require(current.expiry is not None, "The Zenon PTLC is absent from the current frontier")
-        require_by_now(current == approved_lock, "The approved Zenon PTLC observation changed")
+        # The Zenon chain can go on meanwhile, since a busy Bitcoin node may need longer than a Momentum takes. But the
+        # lock has to be the same, and no other branch may have taken the frontier's place.
+        same = all(getattr(current, name) == getattr(before, name) for name in ("chain_id", "ptlc_id", "lock"))
+        require_by_now(current == before or same and current.height > before.height,
+                       "The approved Zenon PTLC observation changed")
+        return current
 
-    require_current_lock()
+    first = still(approved_lock)
     best = rpc.call("getbestblockhash")
     try:
         tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
     except RegtestError:
         require_by_now(rpc.call("getbestblockhash") == best, "The Bitcoin tip moved during the check")
         raise
-    require_current_lock()
-    return tip_height
+    return tip_height, still(first)
 
 
 def require_agreed_lock(lock, agreed):
@@ -212,9 +220,9 @@ def require_refund_first(rpc, withdrawal, funding, *, approved_lock, observe_loc
     first, the counterparty could reclaim the ZNN and then still take the BTC, until the refund confirms. No check
     that the counterparty runs protects the depositor from that.
     """
-    tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
+    tip_height, lock = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
     blocks_to_maturity = max(1, funding.height + REFUND_DELAY - tip_height)
-    require(approved_lock.timestamp + budget.seconds(blocks_to_maturity) < approved_lock.expiry,
+    require(lock.timestamp + budget.seconds(blocks_to_maturity) < lock.expiry,
             "The Zenon lock could expire before the depositor's refund confirms")
     return tip_height
 
@@ -230,12 +238,12 @@ def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observ
     state view. Bitcoin's separate time budget includes relay, fee recovery,
     confirmation and observation.
     """
-    tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
+    tip_height, lock = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
     require_by_now(tip_height - funding.height + 1 >= budget.funding_confirmations,
                    "The vault's funding is not buried deeply enough to reveal the secret")
     refund_height = funding.height + REFUND_DELAY
     payout_ready_height = tip_height + budget.bitcoin_inclusion_blocks + budget.payout_confirmations - 1
     require(payout_ready_height < refund_height, "Bitcoin payout confirmation budget reaches CSV maturity")
-    claim_ready_time = approved_lock.timestamp + budget.bitcoin_wait_seconds + budget.zenon_claim_seconds
-    require(claim_ready_time < approved_lock.expiry, "Zenon claim budget reaches PTLC expiration")
+    claim_ready_time = lock.timestamp + budget.bitcoin_wait_seconds + budget.zenon_claim_seconds
+    require(claim_ready_time < lock.expiry, "Zenon claim budget reaches PTLC expiration")
     return tip_height
