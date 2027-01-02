@@ -205,8 +205,8 @@ class CoreNode:
         for name in self.missing():
             self.world.notes.append((self.world.now, self.name, "gets its wallet back:", name))
             self.restore(name)
-        if party.lacks_key:
-            party.start()
+        # The program may have just looked for it, and ends only after that.
+        self.world.when(lambda: party.lacks_key, party.start)
 
     def catch_up(self):
         """Gets the blocks that it lacks. A node that is killed loses those that it has not written yet."""
