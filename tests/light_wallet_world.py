@@ -1,12 +1,13 @@
 """Random worlds for a deposit's payment on the vault with a light client, against a wallet of Bitcoin Core.
 
 `light_wallet.py pay` pays for a deposit, or replaces the payment that waits. Two payments for one deposit would cost
-the depositor the bitcoin twice, so of all that it has made only one may ever confirm. Here it is called at random,
-with a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the
-mempool, with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and
-gets more coins, Core's own `bumpfee` raises any of its payments, another transaction takes the coins of one that
-waits, and the node starts again and drops what pays too little. After each step any two of the deposit's payments
-that are still possible have to spend a coin in common.
+the depositor the bitcoin twice, so of all that it has made only one may ever confirm. Here it is called at random, with
+a higher fee or a lower one, while other things happen to the wallet and the node: blocks come with all of the mempool,
+with some of it or with nothing, a block is replaced by another one, the wallet pays for something else and gets more
+coins, Core's own `bumpfee` raises any of its payments, another transaction takes the coins of one that waits, and the
+node starts again and drops what pays too little. Most of that also happens in the middle of a command, between two of
+its questions to the node. After each step any two of the deposit's payments that are still possible have to spend a
+coin in common.
 
 Once some blocks have the payment, two wallets sign the payout of some deposits, which `send` sends again and again
 with other fees. Of the others the depositor takes the bitcoin `back` after the CSV delay. Nothing else may spend a
@@ -80,6 +81,8 @@ class World:
         # The payments that blocks have for good, each with the place of the deposit's output, its signed payout if
         # there is one, and what may spend it.
         self.held = {}
+        # The chain's height at the last look for what has spent them.
+        self.tip = 110
         # What happened last, for whoever has to find out why a world has failed.
         self.story = deque(maxlen=60)
         self.start()
@@ -298,10 +301,11 @@ class World:
         self.held[txid] = place, signed, may
 
     def spent(self):
-        """What spends the deposits' outputs, in the mempool and in the last blocks."""
-        tip = self.rpc.call("getblockcount")
-        blocks = [(tip - height + 1, self.rpc.call("getblock", self.rpc.call("getblockhash", height), 2)["tx"])
-                  for height in range(tip - 4, tip + 1)]
+        """What spends the deposits' outputs, in the mempool and in the blocks that can have changed since the last
+        look."""
+        before, self.tip = self.tip, self.rpc.call("getblockcount")
+        blocks = [(self.tip - height + 1, self.rpc.call("getblock", self.rpc.call("getblockhash", height), 2)["tx"])
+                  for height in range(min(before, self.tip) - 4, self.tip + 1)]
         waiting = [self.rpc.call("getrawtransaction", txid, 1) for txid in self.rpc.call("getrawmempool")]
         for depth, transactions in (*blocks, (0, waiting)):
             for transaction in transactions:

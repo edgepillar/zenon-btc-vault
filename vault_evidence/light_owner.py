@@ -308,9 +308,10 @@ class Node:
         if found is None:
             return None
         txid, height = found
-        block = Chain.from_rpc(self.rpc, height, height).block(height)
-        transaction = next(transaction for transaction in block.transactions if transaction.txid == txid)
-        return txid, height, transaction, block.transactions[0].stripped
+        # Since the node named the height, another branch can have taken the place of the block.
+        block = Chain.from_rpc(self.rpc, height, height)
+        transactions = block.block(height).transactions
+        return txid, height, transactions[block.locate(txid)[1]], transactions[0].stripped
 
     def unspent(self, txid, vout):
         """Whether nothing has spent an output, in the chain or in the mempool."""
