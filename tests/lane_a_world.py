@@ -253,7 +253,7 @@ class BitcoinNode:
         return self.world.blocks[-1]["hash"]
 
     def getpeerinfo(self):
-        return [{"inbound": False, "lastrecv": self.world.now, "synced_headers": self.world.height}
+        return [{"inbound": False, "lastrecv": self.world.clock(), "synced_headers": self.world.height}
                 for peer in self.peers if peer.up]
 
     def getblockheader(self, name):
@@ -327,7 +327,7 @@ class BitcoinNode:
         world = self.world
         if not world.estimates:
             return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
-        emptied = world.now < world.blocks[-1]["time"] + 60 and not world.floor
+        emptied = world.now < world.blocks[-1]["arrived"] + 60 and not world.floor
         known = {"block_policy": max(world.past_prices[-20:-4]),
                  "mempool_policy": RELAY_FEERATE if emptied else world.price}
         asked = (options or {}).get("fee_rate_estimator")
@@ -606,6 +606,8 @@ class World:
     def run(self, finished, hours=30):
         """Lets the programs loose until `finished`. Then what still runs is stopped."""
         self.past_prices = [self.price] * 20
+        self.when(lambda: self.parties["depositor"].logged("SIGNED"),
+                  lambda: self.off.update(depositor=self.off["depositor"] - self.falls_behind))
         with self.surroundings():
             for party in self.parties.values():
                 self.at(self.random.uniform(0, 60), party.start)
@@ -623,7 +625,7 @@ class World:
         """What happened, for the message of a failed test."""
         lines = [(time, party.name, event, fields)
                  for party in self.parties.values() for time, event, fields in party.events]
-        lines += [(block["time"], "block", height, [txid[:16] for txid in block["tx"]])
+        lines += [(block["arrived"], "block", height, [txid[:16] for txid in block["tx"]])
                   for height, block in enumerate(self.blocks) if block["tx"]]
         lines += [(time, "world", *what) for time, *what in self.notes]
         return "\n".join(f"{(time - START) / 60:7.1f} min " + " ".join(map(str, what))
@@ -639,12 +641,20 @@ class World:
         self.made += 1
         name = f"{self.made:064x}"
         self.reached.setdefault(len(self.blocks), self.now)
-        block = {"hash": name, "tx": list(txids), "time": self.now,
+        block = {"hash": name, "tx": list(txids), "time": self.now + self.miners_clock(), "arrived": self.now,
                  "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None}
         self.known[name] = len(self.blocks), block
         self.blocks.append(block)
         if self.find(PAYOUT_TXID) is None:
             self.waited_until = max(self.waited_until, self.height)
+
+    def miners_clock(self):
+        """How many seconds a block's own time is off. Nodes take one that lies up to two hours ahead."""
+        if not self.rough:
+            return 0
+        kind = self.clocks.random()
+        return round(-self.clocks.expovariate(1 / 30) if kind < 0.8 else self.clocks.uniform(-600, 600) if kind < 0.95
+                     else self.clocks.uniform(0, 7_000))
 
     def funded_at(self):
         return self.find(OUTPOINT["txid"])
@@ -721,8 +731,28 @@ class World:
         self.nature, self.questions = Random(f"nature {seed}"), 0
         self.changes = {self.nature.randrange(1, self.nature.choice([200, 600, 2_000, 6_000]))
                         for _ in range(self.nature.choice([0, 2, 6]))}
+        # Whether the times in the blocks are as rough as real ones, and how many seconds each party's clock is off. The
+        # depositor's can fall far behind once it has signed.
+        self.clocks = Random(f"clocks {seed}")
+        self.rough = self.clocks.random() < 0.5
+        self.off = {name: self.clocks.choice([0, self.clocks.uniform(-100, 100)])
+                    for name in ("depositor", "counterparty")}
+        self.falls_behind = self.clocks.choice([0, 0, 0, self.clocks.uniform(600, 7_200)])
         # How many seconds a node takes for an answer.
         self.latency = self.nature.choice([0, 0, 0.5, 3])
+
+    def clock(self):
+        """What the machine of the program that asks takes for the time."""
+        process = Process.current and (Process.current.server or Process.current)
+        party = next((each for each in self.parties.values() if process is not None and each.process is process), None)
+        return self.now + (0 if party is None else self.off[party.name])
+
+    def confuse_clocks(self):
+        """Now and then a party's clock is hours off when its program starts, and its operator sets it right only later."""
+        for name in self.off:
+            if self.clocks.random() < 0.2:
+                self.off[name] = self.clocks.uniform(-7_200, 7_200)
+                self.at(self.clocks.uniform(60, 1_800), partial(self.off.update, {name: 0}))
 
     def linger(self):
         """An answer takes its time, and everything else goes on meanwhile."""
@@ -852,7 +882,7 @@ class World:
             "lane_a.counterparty.sign_fee_child": self.sign_child,
             "lane_a.counterparty.submit_release_package":
                 lambda rpc, payout_raw, child, fee: rpc.call("offer", payout(child[len("raw-"):], fee)),
-            "time.sleep": lambda seconds: Process.current.sleep(seconds), "time.time": lambda: self.now,
+            "time.sleep": lambda seconds: Process.current.sleep(seconds), "time.time": self.clock,
             "time.monotonic": lambda: self.now,
             "lane_a.swap.replace_private": self.write,
             # Nothing here outlives the test.

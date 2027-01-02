@@ -26,10 +26,11 @@ import time
 from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
-    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, KeyMissing, Patience,
-    SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
+    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing,
+    Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
     connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet, payout_policy,
-    payout_transaction, replace_private, require_in_step, require_key, taproot_script, transaction_id, version_to_send,
+    payout_transaction, replace_private, require_in_step, require_key, require_right_time, taproot_script,
+    transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -39,8 +40,6 @@ from regtest_taproot import REFUND_DELAY, import_vault_descriptor, sign_refund, 
 WALLET, REFUND_WALLET = "depositor", "depositor-refund"
 # How long the counterparty may take to answer the first request, in seconds.
 MEET_SECONDS = 300
-# A Zenon node whose frontier is older than this many seconds is not in step with its chain.
-ZENON_LAG_SECONDS = 120
 # How many times the plasma that a claim costs now the account needs before this party signs.
 PLASMA_MARGIN = 2
 
@@ -86,11 +85,6 @@ class Depositor:
 
     # Before the signature. Each step leaves its result in the record before the next one starts.
 
-    def require_zenon_in_step(self, timestamp):
-        require_by_now(self.zenon_lag is None or time.time() - timestamp <= self.zenon_lag,
-                       "The Zenon node is behind its chain")
-        return True
-
     def require_plasma(self):
         """The claim has to be on the Zenon chain before the lock expires. An account that lacks the plasma for it has
         to work instead, and on a network with Dynamic Plasma others can raise the price of that for hours."""
@@ -105,7 +99,8 @@ class Depositor:
         def could_sign():
             self.require_way_for_the_refund()
             self.require_plasma()
-            return self.require_zenon_in_step(self.zenon.timestamp())
+            require_right_time(self.zenon.timestamp(), self.zenon_lag)
+            return True
         # Otherwise the BTC would only go into the vault to come back with the refund.
         self.patience.until(could_sign, (NotYet, OSError))
         refund_wif = synthetic_wif()
@@ -213,7 +208,7 @@ class Depositor:
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
-        self.require_zenon_in_step(lock.timestamp)
+        require_right_time(lock.timestamp, self.zenon_lag)
         require_by_now(lock.expiry is not None, "The Zenon node does not hold the lock")
         funding = replace(current_funding(self.rpc, self.outpoint), vault_script=self.record["vault_script"])
         confirmations = self.rpc.call("getblockcount") - funding.height + 1
@@ -399,9 +394,17 @@ class Depositor:
         honest as it is. It has time, since its refund stays valid after the lock."""
         budget, limit, expected = self.terms.refund, self.terms.fee_limit, self.first_fee()
         if last >= limit >= expected and self.record.get("expiry") is not None:
-            if 0 < self.record["expiry"] - time.time() <= budget.refund_inclusion_blocks * budget.bitcoin_block_seconds:
+            if 0 < self.record["expiry"] - self.now() <= budget.refund_inclusion_blocks * budget.bitcoin_block_seconds:
                 return self.terms.last_fee
         return min(max(2 * last, expected), limit)
+
+    def now(self):
+        """The time by this machine's clock or by the Zenon chain, which the lock goes by, whichever is later. A clock
+        can fall behind after the signature, and then the last hour would pass unnoticed. A Zenon node can be down."""
+        try:
+            return max(time.time(), self.zenon.timestamp())
+        except (OSError, RegtestError, WalletClosed):
+            return time.time()
 
     def send_refund(self, shown):
         """Gives the refund to the node, unless this look has missed the payout. With `shown` it has seen that, and the

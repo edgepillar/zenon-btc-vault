@@ -135,7 +135,7 @@ class CoreNode:
         if method == "estimatesmartfee":
             return self.estimatesmartfee(*params)
         if method == "getpeerinfo":
-            return [{"inbound": False, "lastrecv": self.world.now, "synced_headers": self.world.height}]
+            return [{"inbound": False, "lastrecv": self.world.clock(), "synced_headers": self.world.height}]
         answer = self.rpc.call(method, *params, wallet=wallet, **options)
         if method == "sendrawtransaction":
             self.world.announce(self, [params[0]])
@@ -519,7 +519,7 @@ class CoreWorld(World):
             "lane_a.depositor.SignerProcess": TrackedSigner, "lane_a.counterparty.SignerProcess": TrackedSigner,
             "lane_a.depositor.log": log, "lane_a.counterparty.log": log, "lane_a.swap.log": log,
             "lane_a.depositor.request_peer": self.ask,
-            "time.sleep": self.sleep, "time.time": lambda: self.now, "time.monotonic": lambda: self.now,
+            "time.sleep": self.sleep, "time.time": self.clock, "time.monotonic": lambda: self.now,
             "lane_a.swap.replace_private": self.write, "os.fsync": Mock(),
         }.items():
             stack.enter_context(patch(target, value))

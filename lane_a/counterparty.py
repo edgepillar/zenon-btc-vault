@@ -27,10 +27,10 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, open_listener, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ChainWatch, KeyMissing, Patience, SwapRecord, Terms, Vault,
-    WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
-    failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
-    require_in_step, require_key, transaction_id, version_to_send,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing, Patience,
+    SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
+    connect, current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
+    replace_private, require_in_step, require_key, require_right_time, transaction_id, version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -51,6 +51,7 @@ class Counterparty:
         self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=True)
         self.patience = Patience("counterparty", config.get("poll_seconds", 5))
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
+        self.zenon_lag = config.get("zenon_lag_seconds", ZENON_LAG_SECONDS)
         self.rpc = connect(config, terms)
         self.patience.through(lambda: open_wallet(self.rpc, WALLET, make="depositor" not in record))
         self.signer = SignerProcess(config["signer"], "counterparty", self.state)
@@ -168,7 +169,10 @@ class Counterparty:
 
     def check_znn(self):
         """The depositor pays for the vault first, so this party does not listen before it holds its own side."""
-        balance = self.patience.until(lambda: self.zenon.balance(self.terms.znn_token), OSError)
+        def could_pay():
+            require_right_time(self.zenon.timestamp(), self.zenon_lag)
+            return self.zenon.balance(self.terms.znn_token)
+        balance = self.patience.until(could_pay, (NotYet, OSError))
         require(balance >= int(self.terms.znn_amount), "The Zenon wallet does not hold the agreed ZNN")
 
     def prepare(self):
@@ -204,8 +208,9 @@ class Counterparty:
             # The Zenon node can have been down for long. A lock for a vault that is too old only ties the ZNN up.
             age = self.rpc.call("getblockcount") - self.record["funded_at"] + 1
             require(age <= self.terms.payout_blocks, "The payout could not confirm before the refund")
+            require_right_time(timestamp, self.zenon_lag)
             return timestamp
-        expiry = self.patience.until(now, OSError) + self.terms.lock_seconds
+        expiry = self.patience.until(now, (NotYet, OSError)) + self.terms.lock_seconds
         # Recorded first, so that after a crash the wallet is asked for a lock on this swap's point.
         self.record.update(expiry=expiry)
         ptlc_id = self.patience.until(lambda: self.zenon.lock(
@@ -231,6 +236,7 @@ class Counterparty:
         node has to know the latest blocks."""
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
+        require_right_time(lock.timestamp, self.zenon_lag)
         withdrawal = Withdrawal(f"zenon:{self.terms.zenon_chain_id}", "lane-a", self.record["ptlc_id"],
                                 **self.outpoint, amount_sats=self.terms.vault_sats,
                                 recipient_script_pubkey=self.record["payout_script"])
