@@ -572,10 +572,21 @@ class DepositorTests(DepositorTestCase):
         def lose_it():
             self.bitcoin.mempool.clear()
             self.bitcoin.announced.clear()
-        self.steps = [self.mature, lose_it, lambda: self.assertEqual(self.bitcoin.announced, [refund(FIRST_FEE)]),
-                      lose_it, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        def is_back():
+            self.assertEqual((self.bitcoin.announced, self.bitcoin.deltas),
+                             ([refund(FIRST_FEE)], {refund(FIRST_FEE): -FIRST_FEE}))
+        self.steps = [self.mature, lose_it, is_back, lose_it, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
         self.assertEqual((self.program().run()["txid"], self.reasons("WAITING")), (refund(FIRST_FEE), ["gone"]))
         self.assertEqual(len(self.reasons("REFUND_SENT")), 1)
+
+    def test_a_refund_that_its_node_refuses_is_not_called_sent(self):
+        self.answers["lock"] = OSError("gone")
+        refusal = "sendrawtransaction: RPC error -26"
+        self.bitcoin.refusals = [True]
+        self.steps = [self.mature, lambda: self.assertEqual(
+            (self.reasons("WAITING"), self.reasons("REFUND_SENT")), (["gone", refusal], [])),
+                      lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual((self.program().run()["txid"], len(self.reasons("REFUND_SENT"))), (refund(FIRST_FEE), 1))
 
     def test_a_crash_of_its_node_does_not_end_the_signing(self):
         def crash():

@@ -296,8 +296,11 @@ class LookoutTests(unittest.TestCase):
         reason = "Too few peers confirm the Bitcoin node's chain"
         self.looks(600)
         self.assertEqual(self.events, [])
-        self.looks(7_200)
+        with patch.object(self.bitcoin, "getpeerinfo", wraps=self.bitcoin.getpeerinfo) as asked:
+            self.looks(7_200)
         self.assertEqual(self.events, [("NODES_ALONE", reason)])
+        # It looks once a minute, and not each time that the program does.
+        self.assertIn(asked.call_count, range(100, 121))
         self.bitcoin.peers = peers
         self.looks(120)
         self.assertEqual(self.events, [("NODES_ALONE", reason), ("NODES_BACK",)])

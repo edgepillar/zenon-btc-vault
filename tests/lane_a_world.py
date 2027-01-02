@@ -327,6 +327,7 @@ class BitcoinNode:
         return {}
 
     def getrawtransaction(self, txid, verbose, block=None):
+        assert verbose is False, "The programs need the transaction itself"
         if block is None:
             self.getmempoolentry(txid)
         elif txid not in self.getblock(block, 1)["tx"]:
