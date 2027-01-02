@@ -748,7 +748,7 @@ class World:
         return self.now + (0 if party is None else self.off[party.name])
 
     def confuse_clocks(self):
-        """Now and then a party's clock is hours off when its program starts, and its operator sets it right only later."""
+        """Now and then a party's clock is hours off when its program starts, and its operator sets it right later."""
         for name in self.off:
             if self.clocks.random() < 0.2:
                 self.off[name] = self.clocks.uniform(-7_200, 7_200)

@@ -27,10 +27,10 @@ from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing,
-    Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
-    connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet, payout_policy,
-    payout_transaction, replace_private, require_in_step, require_key, require_right_time, taproot_script,
-    transaction_id, version_to_send,
+    Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key,
+    confirmed_output, connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet,
+    payout_policy, payout_transaction, replace_private, require_in_step, require_key, require_right_time,
+    taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal

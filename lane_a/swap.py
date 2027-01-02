@@ -510,9 +510,9 @@ def open_wallet(rpc, name, *, blank=False, make=True):
 
 
 def require_right_time(timestamp, lag):
-    """The Zenon node's newest Momentum is of this minute by the machine's clock, give or take `lag` seconds. Both programs
-    go by that clock when they raise a fee: to one that is ahead each new block seems older than their last offer, and
-    one that is late would miss the last hour before the lock expires."""
+    """The Zenon node's newest Momentum is of now by the machine's clock, give or take `lag` seconds. Both programs go
+    by that clock when they raise a fee. To one that is ahead each new block seems older than their last offer, and one
+    that is late would miss the last hour before the lock expires."""
     behind = 0 if lag is None else time.time() - timestamp
     require_by_now(lag is None or behind <= lag, "The Zenon node is behind its chain, or this machine's clock is ahead")
     require_by_now(lag is None or behind >= -lag, "This machine's clock is behind the Zenon chain")

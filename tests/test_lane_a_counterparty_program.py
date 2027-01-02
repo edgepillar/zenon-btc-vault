@@ -302,7 +302,7 @@ class SwapTests(CounterpartyTestCase):
         listen.assert_not_called()
 
     def test_with_a_wrong_clock_it_neither_listens_nor_locks_nor_pays(self):
-        """To a clock that is ahead each new block seems older than the last offer, so the payout would never pay more."""
+        """To a clock that is ahead each new block seems older than the last offer, and the payout never pays more."""
         for seconds, reason in ((200, "The Zenon node is behind its chain, or this machine's clock is ahead"),
                                 (-200, "This machine's clock is behind the Zenon chain")):
             known = {"lag": 120, "outpoint": OUTPOINT, "point": POINT, "depositor": DEPOSITOR, "funded_at": 101}

@@ -328,8 +328,8 @@ class CoreWorld(World):
         self.downtimes = [5, 60, 600, 1_800]
         self.past_prices, self.waited_until, self.made = [], 0, 0
         self.plan_changes(seed)
-        # Each block since the template's chain: its time, its name, its transactions and the whole block.
-        self.blocks, self.nodes = [{"time": START, "tx": []}] * TEMPLATE_BLOCKS, {}
+        # Each block since the template's chain: when it came, its name, its transactions and the whole block.
+        self.blocks, self.nodes = [{"arrived": START, "tx": []}] * TEMPLATE_BLOCKS, {}
         self.stack = ExitStack()
         self.stack.enter_context(patch("regtest.HTTPConnection", FleetingConnection))
         for name in ("depositor", "counterparty", "outside"):
@@ -342,7 +342,7 @@ class CoreWorld(World):
             self.stack.close()
             raise
         self.outside = self.nodes["outside"]
-        self.blocks.append({"time": START, "tx": [], "hash": self.outside.rpc.call("getbestblockhash")})
+        self.blocks.append({"arrived": START, "tx": [], "hash": self.outside.rpc.call("getbestblockhash")})
         self.contract = CoreContract(self)
         self.parties = {name: CoreParty(self, name) for name in ("depositor", "counterparty")}
         for party in self.parties.values():
@@ -480,9 +480,11 @@ class CoreWorld(World):
         chosen = self.template()
         # Each pays another script: one like a block that a longer chain has replaced would be that refused block again.
         self.made += 1
+        self.outside.rpc.call("setmocktime", int(self.now) + self.miners_clock())
         name = self.outside.rpc.call("generateblock", f"raw(04{self.made:08x})", chosen)["hash"]
+        self.outside.rpc.call("setmocktime", int(self.now))
         raw = self.outside.rpc.call("getblock", name, 0)
-        self.blocks.append({"time": self.now, "hash": name, "raw": raw,
+        self.blocks.append({"arrived": self.now, "hash": name, "raw": raw,
                             "tx": self.outside.rpc.call("getblock", name, 1)["tx"]})
         for node in self.nodes.values():
             if node.up and node is not self.outside:
@@ -542,7 +544,7 @@ class CoreWorld(World):
     def story(self):
         lines = [(when, party.name, event, fields)
                  for party in self.parties.values() for when, event, fields in party.events]
-        lines += [(block["time"], "block", height, [txid[:8] for txid in block["tx"][1:]])
+        lines += [(block["arrived"], "block", height, [txid[:8] for txid in block["tx"][1:]])
                   for height, block in enumerate(self.blocks) if len(block["tx"]) > 1]
         lines += [(when, "world", *what) for when, *what in self.notes]
         return "\n".join(f"{(when - START) / 60:7.1f} min " + " ".join(map(str, what))

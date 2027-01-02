@@ -832,8 +832,8 @@ class FundingTests(DepositorTestCase):
                       lambda: self.zenon.advance(70), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"),
-                         ["The Zenon node is down", "The Zenon node is behind its chain, or this machine's clock is ahead",
-                          NO_BLOCK])
+                         ["The Zenon node is down",
+                          "The Zenon node is behind its chain, or this machine's clock is ahead", NO_BLOCK])
 
     def test_while_it_would_not_sign_it_does_not_fund_a_vault(self):
         self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.001"}
