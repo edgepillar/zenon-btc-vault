@@ -910,10 +910,10 @@ class World(Domain):
     def needed(self, client, blocks):
         """How many Momentums the relayer needs at most to hand over so many blocks."""
         relayer = self.relayer
-        # Where the fork lies deep, the relayer reads more values to find it. On a slow machine a dozen of them take a few
-        # Momentums.
-        look, piece = self.late + relayer.interval, relayer.latency + (1 if blocks < 24 else 2)
-        look += 12 * (self.slow - 1) // MOMENTUM
+        # Where the fork lies deep, the relayer reads more values to find it, and it reads them for each piece. On a slow
+        # machine a dozen of them take a few Momentums.
+        values = 3 if self.slow > 1 else 0
+        look, piece = self.late + relayer.interval + values, relayer.latency + (1 if blocks < 24 else 2) + values
         if relayer.limit == INPUT_GAS:
             return look + piece * (3 + blocks // relayer.rules.steps)
         # It has to hear of what did not fit, and then sends smaller pieces, and first the ticks that the root needs.
