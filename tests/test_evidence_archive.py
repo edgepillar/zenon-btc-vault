@@ -353,6 +353,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-moving-chains.json":
         ("d9e57aaecf750ac0158c1d8d3bec33fb160e6af4a9b6ccb83b15b52772955f85",
          "manifest-2027-01-02-moving-chains.json", "SHA256SUMS-2027-01-02-moving-chains"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2027-01-02-wrong-clocks.json":
+        ("a488150aaceaca2fe0ff3366404885ff9923e26ce8c6726120d713710bdf9378",
+         "manifest-2027-01-02-wrong-clocks.json", "SHA256SUMS-2027-01-02-wrong-clocks"),
 }
 
 

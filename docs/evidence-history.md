@@ -1144,6 +1144,15 @@ nodes.
 [2027-01-02 moving chains manifest](manifests/evidence-archive-manifest-2027-01-02-moving-chains.json) ·
 [2027-01-02 moving chains checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-moving-chains)
 
+A one-hundred-and-thirteenth added two logs. In the random swaps of the first,
+the times in the blocks are as rough as real ones in half of the swaps, and the
+parties' clocks are off, now and then by hours. With the programs that compare
+their clock with the newest Momentum, all 200,000 swaps in the small world and
+all 9,000 on real nodes ended as the rules say. The second is of a swap between
+two machines at `cb34835`, whose programs do so too.
+[2027-01-02 wrong clocks manifest](manifests/evidence-archive-manifest-2027-01-02-wrong-clocks.json) ·
+[2027-01-02 wrong clocks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-wrong-clocks)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
