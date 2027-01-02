@@ -246,7 +246,7 @@ class CoreAccount(Account):
             **{**seen.__dict__, "point": self.contract.point, "recipient": self.contract.recipient})
 
     def lock(self, *, expiry, point, recipient, **_):
-        self.contract.point, self.contract.recipient = point, recipient
+        self.world.contract.point, self.world.contract.recipient = point, recipient
         return super().lock(expiry=expiry)
 
 

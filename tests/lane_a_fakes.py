@@ -149,6 +149,7 @@ class FakeBitcoin:
         return {}
 
     def getrawtransaction(self, txid, verbose, block=None):
+        assert verbose is False, "The programs need the transaction itself"
         if txid not in (self.mempool if block is None else self.getblock(block, 1)["tx"]):
             raise RegtestError("getrawtransaction: RPC error -5")
         return f"raw-{txid}"

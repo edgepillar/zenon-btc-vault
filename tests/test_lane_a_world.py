@@ -59,7 +59,7 @@ def disturb(world, party, faults):
     elif fault == "bitcoin":
         party.lose_bitcoin(seconds)
     elif fault == "network":
-        party.node.cut_off(seconds)
+        random.choice((party.node, party.account)).cut_off(seconds)
     elif fault == "zenon":
         party.lose_zenon(seconds)
     elif fault == "disk":
