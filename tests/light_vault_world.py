@@ -5,13 +5,13 @@ from a node that lags now and then, and from a proven state that can lie some mi
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
 deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. In half of the worlds
-another branch takes the place of the node's last blocks now and then, also in the middle of a relayer's decision. Where the state lies
-behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the worlds a day's
-gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid only if, during
-the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the
-miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block with a long
-coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all. The deposit
-and the owner's refund go out from the loop of the owner's programs, in a process as well, as
+another branch takes the place of the node's last blocks now and then, also in the middle of a relayer's decision. Where
+the state lies behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the
+worlds a day's gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid
+only if, during the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In
+the end the miner gives up, and the owner is paid for the public chain's own refund, which now and then lies in a block
+with a long coinbase. Only if the client's root has followed the miner's branch by then, the forger is paid after all.
+The deposit and the owner's refund go out from the loop of the owner's programs, in a process as well, as
 `vault_evidence.light_owner` decides, and the contract has to take them then. A seed always leads to the same world.
 
     python3 -B -m tests.light_vault_world <work>/zeno-exec-next <work>/sdk/examples/btc_vault_light
