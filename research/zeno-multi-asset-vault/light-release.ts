@@ -15,7 +15,7 @@
 //
 //   tsx light-release.ts release.json
 import { Address, settlement } from "znn-typescript-sdk"
-import { checkModule, recordKey, TOKENS } from "./light-owner.js"
+import { checkModule, recordKey, TOKENS, writer } from "./light-owner.js"
 import { python, SEARCH_TIMEOUT_MS } from "./light-relayer-service.js"
 import { readRules } from "./light-rules.js"
 import {
@@ -69,18 +69,6 @@ interface State {
 }
 
 const DEEP = 360
-// The bytes of the vault's record that hold the index of the input that wrote it last, as `Vault.read` in light_owner.py reads
-// them.
-const WRITER = [111, 119] as const
-
-// The index of the input that has written a record last.
-export function writer(record: string): bigint {
-  const [from, to] = WRITER
-  const bytes = Buffer.from(record, "hex")
-  if (bytes.length < to) throw new Error("Expected a vault's record")
-  return bytes.subarray(from, to).readBigUInt64BE()
-}
-
 // The vault's record in the newest batch that Settlement has finalized, and whether the input that wrote it last lies `deep`
 // Momentums deep.
 export async function recorded(client: Pick<VaultClient, "snapshot">, key: string, deep: number): Promise<State["deposit"]> {

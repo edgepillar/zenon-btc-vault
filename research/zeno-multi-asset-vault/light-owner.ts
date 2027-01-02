@@ -2,15 +2,16 @@
 // deposit over, and light-refund.ts gets it back. Like spv-deposit.ts and spv-refund.ts they keep no state: each round
 // reads the client's head and the vault's record from the proven state, and `vault_evidence.light_owner` decides the
 // next step from them and the owner's Bitcoin node. A decision may ask for more values of the same batch, as the
-// relayer's does. spv-owner.ts takes the steps.
+// relayer's does. spv-owner.ts takes the steps. The programs end once the record says that all is done and a longer chain
+// of Zenon's cannot take that away any more.
 import { createHash } from "node:crypto"
 import { chainId } from "zeno-client"
 import { QSR_ZTS, ZNN_ZTS } from "znn-typescript-sdk"
 import { LIGHT_PLASMA_LIMIT, python, SEARCH_TIMEOUT_MS } from "./light-relayer-service.js"
 import type { ModuleRules } from "./light-rules.js"
 import {
-  checkCommon, checkNode, ConfigError, isInteger, isText, retried, type KeyConfig, type NodeConfig, type Snapshot,
-  type VaultClient, type ZenonConfig,
+  checkCommon, checkNode, ConfigError, isInteger, isText, retried, STAYS, type KeyConfig, type NodeConfig,
+  type Snapshot, type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 import { newest } from "./spv-relayer-service.js"
@@ -57,6 +58,28 @@ export function recordKey(txid: string, vout = 0): string {
   const place = Buffer.alloc(4)
   place.writeUInt32BE(vout)
   return createHash("sha3-256").update("vault").update(Buffer.from(txid, "hex").reverse()).update(place).digest("hex")
+}
+
+// The bytes of the vault's record that hold the index of the input that wrote it last, as `Vault.read` in light_owner.py reads
+// them.
+const WRITER = [111, 119] as const
+
+// The index of the input that has written a record last.
+export function writer(record: string): bigint {
+  const [from, to] = WRITER
+  const bytes = Buffer.from(record, "hex")
+  if (bytes.length < to) throw new Error("Expected a vault's record")
+  return bytes.subarray(from, to).readBigUInt64BE()
+}
+
+// With these the program ends, since the vault's record says that all is done.
+const LAST: LightStep["step"][] = ["registered", "authorized", "refunded"]
+
+// What is left of a decision. A longer chain can take away the call that wrote the record, and after its end the program could not
+// make it again. So it ends only once that call lies deep enough.
+export async function lasting(step: LightStep, batch: Pick<Snapshot, "lies">, record: string | null): Promise<LightStep> {
+  if (!LAST.includes(step.step) || record === null || await batch.lies(writer(record), STAYS)) return step
+  return { ...step, step: "wait", reason: `${step.reason}. A longer chain could still take that away`, wakeAt: null }
 }
 
 // Checks what both configurations have.
@@ -172,7 +195,7 @@ export function lightIO(
       const values: Record<string, string | null> = { [HEAD_KEY]: state.vault.head }
       if (key !== null) values[key] = state.deposit.record
       const { bitcoin: { rpcPort, cookie }, repository } = config
-      return await decided<LightStep>(values, async (known) => await python(repository, [
+      const step = await decided<LightStep>(values, async (known) => await python(repository, [
         "vault_evidence.light_owner", "--rpc-port", String(rpcPort), "--cookie", cookie, way,
       ], JSON.stringify({
         ...input, momentum: Number(state.vault.momentum), values: known, from: config.from ?? 0,
@@ -182,6 +205,7 @@ export function lightIO(
         },
         ...(config.quiet === undefined ? {} : { quiet: config.quiet }),
       }), SEARCH_TIMEOUT_MS), async (missing) => await retried(async () => await (batch as Snapshot).leaf(`0x${missing}`)))
+      return await retried(async () => await lasting(step, batch as Snapshot, state.deposit.record))
     },
     wait: waiter(client),
   }

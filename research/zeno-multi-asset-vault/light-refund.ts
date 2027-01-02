@@ -4,7 +4,7 @@
 // the proof of the refund. A long coinbase of the block goes first, in pieces. It follows the refund when a heavier
 // chain moves or replaces it. `vault_evidence.light_owner` decides each step, and light-owner.ts has the rest.
 //
-// It ends with 0 once the vault has paid, and the domain's executor sends the deposit on to the owner's account.
+// It ends with 0 once the vault has paid for good, and the domain's executor sends the deposit on to the owner's account.
 //
 //   tsx light-refund.ts refund.json
 import { checkLightOwner, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
