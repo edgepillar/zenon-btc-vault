@@ -150,7 +150,8 @@ up the storage quota, but for the room. In half of them a relayer has a small
 [budget](#running-a-relayer) for a day's gas and may spend it, and then an
 answer to the miner has to come as soon as in the others. In half of them
 another branch also takes the place of the node's last blocks now and then, even
-in the middle of a decision. The forger is paid only where, during the
+in the middle of a decision. In a third the programs' machine is slow, and each
+answer takes three times as long. The forger is paid only where, during the
 contract's whole delay, the public chain never led for longer than the relayer
 needs to answer. That time counts from the end of the last pause, since nobody
 can hand over the blocks that come in one. The owner's calls go out when the
