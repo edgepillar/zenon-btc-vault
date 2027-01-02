@@ -377,7 +377,8 @@ class Depositor:
             if block is None or not self.buried(block):
                 return None
             outcome.update(status="lost")
-        if self.record.get("refunds") and self.payout_block() is None:
+        block = self.payout_block()
+        if self.record.get("refunds") and (block is None or not self.buried(block)):
             # One that was on its way before the claim has won as well, or still can. The operators have to settle that.
             refund, _ = self.refunded() or (self.record["refunds"][-1], None)
             outcome.update(refund=refund["txid"])

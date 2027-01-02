@@ -116,6 +116,9 @@ class HonestTests(WorldTestCase):
         for _ in range(random.randrange(6)):
             world.at(random.uniform(0, 7_200), lambda: disturb(
                 world, random.choice(parties), [*OWN_FAULTS, "price", "price", "mempool", "block", "momentum"]))
+        if random.random() < 0.2:
+            world.when(lambda: parties[1].logged("LOCKED"),
+                       lambda: world.at(random.uniform(0, 300), world.contract.reorganize))
         take_the_end_back(world)
         # Without a vault, one of the programs can wait for the other for ever.
         world.run(lambda: all(party.over for party in parties) or
@@ -137,6 +140,8 @@ class HonestTests(WorldTestCase):
             ("counterparty", "depositor", "claimed", "paid"), ("depositor", "counterparty", "refunded", "reclaimed"),
             # Its program ends before it locks anything if it finds the vault too late.
             ("depositor", "counterparty", "refunded", "nothing_locked"),
+            # A longer Zenon chain has dropped the lock for good.
+            ("depositor", "counterparty", "refunded", "never_locked"),
             ("depositor", "counterparty", "refunded", None)])
 
 
@@ -175,9 +180,10 @@ class AwayTests(WorldTestCase):
             world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
 
         def lose_the_vault():
-            # It is only a few blocks old then.
-            if world.height - world.funded_at() < 3:
-                world.reorganize(world.height - world.funded_at() + 1)
+            # It is only a few blocks old then, if it is there at all.
+            funded = world.funded_at()
+            if funded is not None and world.height - funded < 3:
+                world.reorganize(world.height - funded + 1)
         if random.random() < 0.3:
             world.when(lambda: counterparty.logged("PAYOUT_SENT"),
                        lambda: world.at(random.uniform(0, 900), lose_the_vault))
@@ -357,6 +363,9 @@ class HostileDepositorTests(WorldTestCase):
         def take_over():
             depositor.process.kill()
             world.contract.unlock()
+            if random.random() < 0.2:
+                # To a clock that is ahead each block looks older than the offer that it has left out.
+                world.off["counterparty"] += random.uniform(600, 7_200)
             world.notes.append((world.now, "from now on the depositor is hostile"))
             if random.random() < 0.7:
                 rise()

@@ -557,8 +557,9 @@ class PayoutTests(CounterpartyTestCase):
         """Nodes take no payout then, and with each block it would double for nothing."""
         self.bitcoin.mine()
         self.steps = [lambda: self.bitcoin.reorganize(2, (), (), ()), *[self.bitcoin.mine] * 4,
-                      lambda: self.bitcoin.mine(OUTPOINT["txid"]), self.confirm]
-        self.assertEqual((self.resume()["fee"], self.offered), (2 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
+                      lambda: self.bitcoin.mine(OUTPOINT["txid"]), self.bitcoin.mine, self.confirm]
+        # The block after the one that brings the vault back is the first that leaves the payout out.
+        self.assertEqual((self.resume()["fee"], self.offered), (2 * FIRST_FEE, [FIRST_FEE, FIRST_FEE, 2 * FIRST_FEE]))
         self.assertEqual(self.reasons("WAITING"), ["The vault is in no block any more"])
 
     def test_a_node_that_has_lost_the_vault_does_not_raise_the_fee(self):

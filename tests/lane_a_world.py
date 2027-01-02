@@ -151,6 +151,8 @@ class BitcoinNode:
         self.world, self.name, self.peers, self.up = world, name, [], True
         # The blocks that it has since it was cut off from the network, and when that was.
         self.kept, self.cut_at = None, None
+        # The block that it has in the place of the chain's last one, since it came first there.
+        self.rival = None
         self.told = set()
         # The height from which each of its two fee estimators tells a rate. It has run for long.
         self.tells_from = {"block_policy": 0, "mempool_policy": 0}
@@ -183,7 +185,7 @@ class BitcoinNode:
     def cut_off(self, seconds):
         """It runs on without a connection, and hears of nothing until it has one again."""
         if self.kept is None:
-            self.kept, self.cut_at = list(self.world.blocks), self.world.now
+            self.kept, self.cut_at, self.rival = list(self.blocks), self.world.now, None
             self.world.at(seconds, self.rejoin)
 
     def rejoin(self):
@@ -196,6 +198,8 @@ class BitcoinNode:
 
     @property
     def blocks(self):
+        if self.rival is not None:
+            return [*self.world.blocks[:-1], self.rival]
         return self.world.blocks if self.kept is None else self.kept
 
     @property
@@ -421,9 +425,17 @@ class Contract:
             self.holder, self.closed_at = "counterparty", self.height
 
     def reorganize(self):
-        """A longer chain lacks the call that closed the lock, if that is no older than thirty Momentums."""
+        """A longer chain lacks the call that closed the lock, or the one that made it, if that is no older than thirty
+        Momentums. A lock mostly comes back in a later one."""
         if self.closed_at is not None and self.height - self.closed_at < 30:
             self.holder, self.closed_at = "lock", None
+        elif self.holder == "lock" and self.height - self.locked_at < 30:
+            expiry, nature = self.expiry, self.world.nature
+            self.holder, self.expiry, self.locked_at = "counterparty", None, None
+            self.world.notes.append((self.world.now, "a longer Zenon chain lacks the lock"))
+            if nature.random() < 0.8:
+                self.creating = True
+                self.world.at(nature.uniform(10, 900), partial(self.create, expiry))
 
 
 class Account:
@@ -465,7 +477,7 @@ class Account:
         self.require_node()
         if self.contract.closed_at is None or self.contract.holder != holder:
             self.send(call)
-        if self.contract.holder != holder:
+        if self.contract.holder != holder or self.contract.expiry is None:
             raise ZenonRefusal("The Zenon wallet refused the call")
         return f"{holder}-block"
 
@@ -785,14 +797,56 @@ class World:
 
     def mine(self, again=True):
         self.past_prices.append(self.price)
-        self.add_block(self.template(self.nodes[self.random.choice("abc")]))
-        for node in self.connected():
-            node.refused.clear()
-            node.funding = node.funding and self.funded_at() is None
-            if self.spender() is not None:
-                node.spend = None
+        self.end_the_race(self.nature.random() < 0.5)
+        miner, other = self.random.choice("abc"), self.nature.choice("abc")
+        txids = self.template(self.nodes[miner])
+        if again and self.races and other != miner and self.nature.random() < (0.6 if txids else 0.05):
+            self.races -= bool(txids)
+            # The other miner may not have heard of what this one's block holds.
+            rivals = self.template(self.nodes[other]) if self.nature.random() < 0.3 else []
+            self.begin_a_race(self.nodes[miner], self.nodes[other], rivals, txids)
+        else:
+            self.add_block(txids)
+        self.tidy_up()
         if again:
             self.at(self.random.expovariate(1 / 600), self.mine)
+
+    def tidy_up(self):
+        """After a block, each mempool lets go of what the node's chain holds."""
+        for node in self.connected():
+            node.refused.clear()
+            node.funding = node.funding and node.funded_at() is None
+            if node.spender() is not None:
+                node.spend = None
+
+    def begin_a_race(self, miner, other, rivals, txids):
+        """Two miners find a block at the same time. Each node has the one that reaches it first, until the next block
+        decides which of them stays."""
+        self.add_block(rivals)
+        rival = self.blocks.pop()
+        self.add_block(txids)
+        for node in self.connected():
+            if node is other or node is not miner and self.nature.random() < 0.5:
+                node.rival = rival
+        self.notes.append((self.now, "two blocks at once", [name for name, node in self.nodes.items() if node.rival]))
+
+    def end_the_race(self, rival_wins):
+        """The nodes that had the other block have its transactions in their mempools again."""
+        racing = [node for node in self.connected() if node.rival is not None]
+        if not racing:
+            return
+        losing, loser = racing, racing[0].rival
+        if rival_wins:
+            losing = [node for node in self.connected() if node.rival is None]
+            loser, self.blocks[-1] = self.blocks[-1], loser
+        for node in racing:
+            node.rival = None
+        spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(loser["tx"])), None)
+        for node in losing:
+            node.funding = node.funding or OUTPOINT["txid"] in loser["tx"]
+            node.spend = node.spend or spend
+        self.tidy_up()
+        self.recall()
 
     def plan_changes(self, seed):
         """At which of the programs' questions the chain changes before the node answers. What it has told the program
@@ -809,6 +863,8 @@ class World:
         self.falls_behind = self.clocks.choice([0, 0, 0, self.clocks.uniform(600, 7_200)])
         # How many seconds a node takes for an answer.
         self.latency = self.nature.choice([0, 0, 0.5, 3])
+        # In how many blocks that matter to the swap another one comes at the same time. More would be very bad luck.
+        self.races = self.nature.choice([0, 1, 2])
 
     def clock(self):
         """What the machine of the program that asks takes for the time."""
@@ -845,6 +901,7 @@ class World:
     def reorganize(self, depth=None):
         """A longer chain lacks the last blocks. Their transactions are in the mempools again, except for a refund whose
         vault is among them, since that has to wait anew. Of the payout nobody can be sure then."""
+        self.end_the_race(False)
         depth = min(depth or self.nature.choice([1, 1, 2]), len(self.blocks) - FIRST_BLOCKS)
         if not depth:
             return
