@@ -1,0 +1,38 @@
+name: Try random worlds of the wallet
+
+on:
+  push:
+    branches: [claude/wallet-moves]
+
+permissions:
+  contents: read
+
+jobs:
+  worlds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          umask 077
+          work_dir="$(mktemp -d /dev/shm/zenon-btc-vault.XXXXXX)"
+          bash .github/scripts/install-bitcoind.sh "$work_dir" 32.2
+          worlds() {
+            for ((seed = 4000000 + $1; SECONDS < ${LONG:-1200}; seed += 48)); do
+              mkdir "$work_dir/$seed"
+              timeout 600 python3 -B -m tests.light_wallet_world "$work_dir/$seed" "$work_dir/bitcoind" \
+                --first "$seed" --worlds 1 --steps 300 > "$work_dir/$seed.log" 2>&1 || true
+              if ! grep -q "^PASS" "$work_dir/$seed.log"; then echo "FAILED $seed"; tail -n 75 "$work_dir/$seed.log" | cut -c1-400; fi
+              grep -E "^PASS|Error" "$work_dir/$seed.log" | tail -n 1 | cut -c1-1500 || true
+              rm -rf "${work_dir:?}/$seed"
+            done
+          }
+          for one in 1 2 3 4; do worlds $((12 * (one - 1) + ${{ matrix.part }} + 1)) & done
+          wait
