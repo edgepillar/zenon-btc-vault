@@ -389,6 +389,14 @@ class PayoutTests(CounterpartyTestCase):
         # more. From the last one on it doubles.
         self.assertEqual(self.fees(), [FIRST_FEE, SECOND_FEE, THIRD_FEE, SHARE(1), 2 * SHARE(1), TERMS.last_fee])
 
+    def test_it_tells_its_operator_of_a_node_without_peers(self):
+        self.enter(patch("lane_a.swap.LONELY_SECONDS", 0))
+        self.bitcoin.mine()
+        self.bitcoin.peers.clear()
+        self.steps = [lambda: self.bitcoin.peers.append({}), self.confirm]
+        self.assertEqual(self.resume()["status"], "paid")
+        self.assertEqual(self.reasons("NODES_ALONE"), ["Too few peers confirm the Bitcoin node's chain"])
+
     def test_a_node_that_is_away_for_a_moment_only_holds_the_payout_up(self):
         def play():
             self.steps = [self.bitcoin.mine, None, self.confirm]

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.swap import (
-    ChainWatch, KeyMissing, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal,
+    ChainWatch, KeyMissing, Lookout, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal,
     ZenonWallet, close_lock, compressed_key, connect, hexadecimal, log, open_wallet, payout_transaction,
     require_in_step, require_key, taproot_script, transaction_id,
 )
@@ -273,6 +273,54 @@ class ConnectTests(unittest.TestCase):
                         with self.assertRaisesRegex(RegtestError, reason):
                             connect({"rpc_port": 1, "cookie": "cookie"}, TERMS)
         self.assertEqual(sum(waits), 120)
+
+
+class LookoutTests(unittest.TestCase):
+    def setUp(self):
+        self.bitcoin, self.zenon, self.now, self.events = FakeBitcoin(), FakeZenon(), 1_000, []
+        self.lookout = Lookout("depositor", self.bitcoin, self.zenon, 1, 120)
+        for target, value in (("lane_a.swap.time.monotonic", lambda: self.now), (
+                "lane_a.swap.log", lambda party, event, **fields: self.events.append((event, *fields.values())))):
+            patching = patch(target, value)
+            patching.start()
+            self.addCleanup(patching.stop)
+
+    def looks(self, seconds):
+        """A look every five seconds for so long."""
+        for _ in range(seconds // 5):
+            self.now += 5
+            self.lookout.look()
+
+    def test_it_tells_of_nodes_that_have_lost_their_networks(self):
+        peers, self.bitcoin.peers = self.bitcoin.peers, []
+        reason = "Too few peers confirm the Bitcoin node's chain"
+        self.looks(600)
+        self.assertEqual(self.events, [])
+        self.looks(7_200)
+        self.assertEqual(self.events, [("NODES_ALONE", reason)])
+        self.bitcoin.peers = peers
+        self.looks(120)
+        self.assertEqual(self.events, [("NODES_ALONE", reason), ("NODES_BACK",)])
+        # A Zenon node that is down, or whose chain stands.
+        self.events.clear()
+        self.zenon.go_down()
+        self.looks(900)
+        self.assertEqual(self.events, [("NODES_ALONE", "The Zenon node is down")])
+        self.zenon.come_back()
+        self.zenon.start -= 1_000
+        self.looks(900)
+        self.assertEqual(len(self.events), 1)
+
+    def test_what_passes_soon_or_has_a_line_of_its_own_is_no_news(self):
+        peers = self.bitcoin.peers
+        for _ in range(5):
+            self.bitcoin.peers = []
+            self.looks(500)
+            self.bitcoin.peers = peers
+            self.looks(100)
+        with patch.object(self.bitcoin, "getpeerinfo", side_effect=OSError("down")):
+            self.looks(7_200)
+        self.assertEqual(self.events, [])
 
 
 class OpenWalletTests(unittest.TestCase):

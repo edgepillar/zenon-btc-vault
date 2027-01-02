@@ -75,6 +75,13 @@ class DepositorTests(DepositorTestCase):
                                                 "zenon_unlock": "unlock-1"})
         self.assertEqual((self.asked, self.bitcoin.sent), (["funded", "lock", "round", "complete"], []))
 
+    def test_it_tells_its_operator_of_a_node_without_peers(self):
+        self.enter(patch("lane_a.swap.LONELY_SECONDS", 0))
+        self.answers["complete"] = lambda: (self.bitcoin.peers.clear(), {"signed": True})[1]
+        self.steps = [self.pay_out, lambda: self.zenon.advance(30)]
+        self.assertEqual(self.program().run()["status"], "claimed")
+        self.assertEqual(self.reasons("NODES_ALONE"), ["Too few peers confirm the Bitcoin node's chain"])
+
     def test_no_answer_of_the_counterparty_keeps_it_from_its_refund(self):
         broken = (b"", b"not json\n", b"5\n", b"[1]\n", b'{"result": 5}\n', b'{"result": {}}\n', b'{"result": null}\n',
                   b'{"error": "swap_closed"}\n', b'{"error": {"a": 1}}\n')

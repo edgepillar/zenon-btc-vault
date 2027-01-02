@@ -21,7 +21,9 @@ import sys
 import threading
 import time
 
-from lane_a.timing import TAPROOT_DUST_SATS, DisclosureBudget, RefundBudget, ZenonLockObservation, require_by_now
+from lane_a.timing import (
+    TAPROOT_DUST_SATS, DisclosureBudget, NotYet, RefundBudget, ZenonLockObservation, require_by_now,
+)
 from regtest import COIN, BitcoinRPC, RegtestError, RPCError, require, vault_address
 from regtest_taproot import REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
 
@@ -37,6 +39,8 @@ MAX_WALLET_LINE = 8_192
 BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180
 # How far a party's clock may be from the newest Momentum of its Zenon node, in seconds.
 ZENON_LAG_SECONDS = 120
+# For how many seconds a party's nodes may lack their networks before its operator hears of it.
+LONELY_SECONDS = 600
 # What both parties wait for first. With a low fee that can take hours.
 NO_BLOCK = "No block holds the funding yet"
 
@@ -533,6 +537,49 @@ def require_in_step(rpc, wanted):
     ahead, equal = sum(blocks > 0 for blocks in lead), sum(-REFUND_DELAY <= blocks <= 0 for blocks in lead)
     require_by_now(ahead == 0 or ahead < equal, "The Bitcoin node lacks the latest blocks")
     require_by_now(equal >= wanted, "Too few peers confirm the Bitcoin node's chain")
+
+
+class Lookout:
+    """Tells a party's operator that its nodes have lost their networks. From the signature on each party has to see in
+    time what the other one sends, and nothing else would show that it cannot."""
+
+    def __init__(self, party, rpc, zenon, peers, lag):
+        self._party, self._rpc, self._zenon, self._peers, self._lag = party, rpc, zenon, peers, lag
+        # When to look next, since when the nodes lack something, and whether the operator knows.
+        self._next, self._since, self._told = 0, None, False
+
+    def before(self, step):
+        """The same step of the program, with a look at the networks first."""
+        def both():
+            self.look()
+            return step()
+        return both
+
+    def look(self):
+        now = time.monotonic()
+        if now < self._next:
+            return
+        self._next, reason = now + 60, self._lack()
+        if reason is None:
+            if self._told:
+                log(self._party, "NODES_BACK")
+            self._since, self._told = None, False
+            return
+        self._since = now if self._since is None else self._since
+        if not self._told and now - self._since >= LONELY_SECONDS:
+            log(self._party, "NODES_ALONE", reason=reason)
+            self._told = True
+
+    def _lack(self):
+        """What keeps the nodes from their networks, or None. A Bitcoin node that is down has its own line in the log."""
+        try:
+            require_in_step(self._rpc, self._peers)
+            require_right_time(self._zenon.timestamp(), self._lag)
+        except (WalletUnavailable, NotYet) as error:
+            return str(error)
+        except (OSError, RegtestError):
+            return None
+        return None
 
 
 def confirmed_output(rpc, outpoint):

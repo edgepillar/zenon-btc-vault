@@ -27,7 +27,7 @@ from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing,
-    Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key,
+    Lookout, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key,
     confirmed_output, connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet,
     payout_policy, payout_transaction, replace_private, require_in_step, require_key, require_right_time,
     taproot_script, transaction_id, version_to_send,
@@ -268,7 +268,8 @@ class Depositor:
 
     def settle(self):
         """Claims the ZNN when the payout appears, or takes the BTC back at maturity."""
-        return self.patience.until(self.look, (OSError, RegtestError))
+        lookout = Lookout("depositor", self.rpc, self.zenon, self.bitcoin_peers, self.zenon_lag)
+        return self.patience.until(lookout.before(self.look), (OSError, RegtestError))
 
     def refunded(self):
         """The refund that a block holds, and that block, or None."""
