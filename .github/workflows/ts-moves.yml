@@ -1,0 +1,45 @@
+name: Play many random worlds of the owner's programs
+
+on:
+  push:
+    branches: [claude/ts-moves]
+
+permissions:
+  contents: read
+
+jobs:
+  worlds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          bash research/zeno-multi-asset-vault/check-relayer.sh "$RUNNER_TEMP/programs" > check.log 2>&1 || { tail -n 30 check.log; exit 1; }
+          cd "$RUNNER_TEMP/programs/devnet"
+          # Two kinds at once, each process with seeds of its own.
+          play() {
+            first=$(($1 + PART * $2))
+            if FIRST=$first WORLDS=$2 npm exec --offline -- tsx --test --test-name-pattern="$4" \
+              "flows/$3" > "$3-$1.log" 2>&1; then echo "PASS $2 worlds of $3 from $first"; return; fi
+            echo "FAILED $3"; grep -m 3 -A 14 "world [0-9]" "$3-$1.log"; return 1
+          }
+          failed=0 pids=
+          play 70000001 100000 light-account.test.ts "in random networks" & pids="$pids $!"
+          play 80000001 100000 light-account.test.ts "in random networks" & pids="$pids $!"
+          play 90000001 100000 light-account.test.ts "in random networks" & pids="$pids $!"
+          play 10000001 50000 light-deploy.test.ts "in random domains" & pids="$pids $!"
+          for each in $pids; do wait "$each" || failed=1; done
+          exit $failed
