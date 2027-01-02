@@ -40,6 +40,7 @@ from regtest_fee_paths import sign_fee_child, submit_release_package
 from regtest_taproot import REFUND_DELAY
 
 WALLET = "counterparty"
+REFUNDED = "The depositor's refund has taken the vault"
 
 
 class Counterparty:
@@ -286,7 +287,7 @@ class Counterparty:
             self.spent_at = self.spent_at or self.watch.tip
             require_by_now(self.watch.tip - self.spent_at + 1 >= self.terms.disclosure.funding_confirmations,
                            "The depositor's refund is not buried yet")
-            return self.reclaim("The depositor's refund has taken the vault")
+            return self.reclaim(REFUNDED)
         self.spent_at = None
         lock = self.lock_state()
         if lock == "expired":
@@ -390,29 +391,17 @@ class Counterparty:
                 # the Zenon chain has dropped the lock, and the ZNN never left this wallet.
                 return {"status": "lost" if self.record.get("sent") else "never_locked", "ptlc_id": ptlc_id}
         outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "reason": reason}
-        if outcome["status"] == "reclaimed" and self.record.get("sent"):
-            outcome.update(self.sent_payout())
+        if outcome["status"] == "reclaimed" and self.record.get("sent") and reason != REFUNDED:
+            # No refund is buried, so a block can still take the payout, and this party then gets the BTC as well. The
+            # operators have to settle that.
+            outcome["payout"] = transaction_id(
+                payout_transaction(self.record["outpoint"], self.terms.vault_sats, self.record["payout_script"]))
         log("counterparty", outcome["status"].upper(), **outcome)
         return outcome
 
     def find_lock(self):
         """The lock on this swap's point, or None once it is as sure that there is none as a lock has to be."""
         return self.zenon.find_lock(self.record["point"], self.terms.refund.lock_confirmations)
-
-    def sent_payout(self):
-        """The payout, unless something else has spent the vault. Nodes can still have it, and then this party gets the
-        BTC as well. The operators have to settle that."""
-        outpoint = self.record["outpoint"]
-        payout = transaction_id(payout_transaction(outpoint, self.terms.vault_sats, self.record["payout_script"]))
-        try:
-            watch = ChainWatch(self.rpc, self.record["funded_at"])
-            if self.rpc.call("gettxout", outpoint["txid"], outpoint["vout"], False) is None and \
-                    watch.find(payout) is None and not watch.pruned:
-                return {}
-        except (OSError, RegtestError):
-            # While the Bitcoin node is down, nobody knows.
-            pass
-        return {"payout": payout}
 
     def swap(self):
         self.patience.until(lambda: self.record.get("outpoint"))

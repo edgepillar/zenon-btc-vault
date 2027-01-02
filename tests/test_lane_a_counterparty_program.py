@@ -711,8 +711,16 @@ class PayoutTests(CounterpartyTestCase):
 
         def node_goes_down():
             self.enter(patch.object(self.bitcoin, "gettxout", side_effect=OSError("down")))
+
+        def longer_chain():
+            # It lacks the vault, which has no more been spent than before.
+            self.bitcoin.reorganize(2, [], [], [])
+
+        def young_refund():
+            self.bitcoin.mine("refund-1")
         for before, during, payout in ((None, None, PAYOUT_TXID), (refund, None, None),
-                                       (None, node_goes_down, PAYOUT_TXID)):
+                                       (None, node_goes_down, PAYOUT_TXID), (longer_chain, None, PAYOUT_TXID),
+                                       (None, young_refund, PAYOUT_TXID)):
             with self.subTest(before=before, during=during):
                 self.again()
                 self.bitcoin.mine()

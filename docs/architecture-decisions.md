@@ -543,7 +543,8 @@ Then the depositor loses the vault. The counterparty has its ZNN back and little
 of the vault, unless it can mine a block itself. An honest counterparty can end
 there too, if the whole vault does not pay for a place until the lock has
 expired. Its outcome then names the payout, and the operators have to settle
-that.
+that. It leaves the payout out only once the depositor's refund has taken the
+vault and is buried.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
 These rules need a depositor that stays. One that is away until the last hours
