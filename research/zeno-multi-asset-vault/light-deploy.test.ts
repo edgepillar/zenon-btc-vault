@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test, type TestContext } from "node:test"
-import { chainId, contractId } from "zeno-client"
+import { chainId, contractId, sha3 } from "zeno-client"
 import { AccountBlockTemplate, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
-import { deploy, deploying, parseDeployConfig, poor, type DeployIO, type LightDeployConfig } from "./light-deploy.js"
+import { deploy, deploying, parseDeployConfig, poor, readModule, type DeployIO, type LightDeployConfig } from "./light-deploy.js"
 import { draws, seeds } from "./random-draws.js"
 import { AccountPublisher, type AccountNode } from "./spv-account.js"
 import { ConfigError, settle, VaultClient } from "./spv-client.js"
@@ -96,6 +98,41 @@ test("sends nothing if it is only asked for the costs or the account holds too l
   assert.equal(await run(50, undefined, true), undefined)
   await assert.rejects(run(50), /holds 149 of the 150 units of ZNN/)
   assert.deepEqual(world.sent, [])
+})
+
+test("deploys no other module than the agreed one", async () => {
+  const files = await mkdtemp(join(tmpdir(), "light-deploy-"))
+  try {
+    const [path, wasm] = [join(files, "vault.wasm"), Buffer.from("a module")]
+    await writeFile(path, wasm)
+    const codeHash = Buffer.from(sha3(wasm)).toString("hex")
+    assert.deepEqual(Buffer.from(await readModule(path, codeHash)), wasm)
+    await assert.rejects(readModule(path, "01".repeat(32)), (error) =>
+      error instanceof ConfigError && error.message.endsWith(`vault.wasm has the hash ${codeHash}, not the agreed one`))
+  } finally {
+    await rm(files, { recursive: true })
+  }
+})
+
+test("says so if Settlement has taken the purchase and the storage is not bought", async () => {
+  const [sent, lines]: [unknown[], [string, object][]] = [[], []]
+  const buy = async (status: string) => {
+    const client = {
+      zenon: { embedded: { settlement: { buyStorage: (...call: unknown[]) => call } } },
+      publish: async (call: unknown[]) => (sent.push(call), Hash.parse("0a".repeat(32))), accepted: async (hash: Hash) => hash,
+      receipt: async () => ({ receipt: { status, gasUsed: 9n } }),
+    } as unknown as VaultClient
+    const order = {
+      domainId: 1, network: "example", address: ADDRESS, payload: PAYLOAD, codeHash: "code",
+      prices: { znnPerByteOfPayload: 1n, znnPerByteOfState: 3n },
+    }
+    await deploying(client, async () => client, order, (what, value) => lines.push([what, value])).buy("ab".repeat(32), 50)
+  }
+  await buy("SUCCESS")
+  assert.deepEqual(lines.splice(0).map(([what]) => what), ["SENT"])
+  await assert.rejects(buy("OUT_OF_GAS"), /^Error: The storage is not bought$/)
+  assert.deepEqual(lines[1], ["FAILED", { what: "purchase", status: "OUT_OF_GAS", gasUsed: 9 }])
+  assert.deepEqual(sent, Array(2).fill([1, Hash.parse("ab".repeat(32)), 50n, 150n]))
 })
 
 const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)

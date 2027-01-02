@@ -17,7 +17,7 @@
 import { readFile } from "node:fs/promises"
 import { chainId, contractId, parseInterface, prepareDeploy, sha3, WASM_DEPLOYER } from "zeno-client"
 import { EMPTY_ADDRESS, Hash, settlement, ZNN_ZTS, type Address } from "znn-typescript-sdk"
-import { HEAD_KEY, OwnCalls, checkModule } from "./light-owner.js"
+import { checkModule, checkNetwork, HEAD_KEY, OwnCalls } from "./light-owner.js"
 import {
   checkCommon, ConfigError, isInteger, isText, loadKey, message, retried, STAYS, TimedOut, VaultClient, type KeyConfig, type ZenonConfig,
 } from "./spv-client.js"
@@ -111,6 +111,15 @@ export async function deploy(io: DeployIO, storage: number, named?: string, only
 }
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+
+// The module's bytes, which have to be those that the parties have agreed on.
+export async function readModule(path: string, codeHash: string): Promise<Uint8Array> {
+  const wasm = await readFile(path)
+  const found = hex(sha3(wasm))
+  if (found !== codeHash) throw new ConfigError(`${path} has the hash ${found}, not the agreed one`)
+  return wasm
+}
+
 const shown = (value: object) => JSON.stringify(value, (_, each: unknown) => typeof each === "bigint" ? each.toString() : each)
 const say = (what: string, value: object) => console.log(`LIGHT_DEPLOY_${what}`, shown(value))
 const WAIT_MS = 10_000
@@ -205,8 +214,7 @@ export function deploying(
 async function main(configPath: string, only: boolean): Promise<void> {
   const config = parseDeployConfig(await readFile(configPath, "utf8"))
   const { zenon, vault, network, storage } = config
-  const wasm = await readFile(vault.module)
-  if (hex(sha3(wasm)) !== vault.codeHash) throw new ConfigError(`${vault.module} has the hash ${hex(sha3(wasm))}, not the agreed one`)
+  const wasm = await readModule(vault.module, vault.codeHash)
   const iface = parseInterface(JSON.parse(await readFile(vault.interface, "utf8")))
   const key = await loadKey(config.key)
   const connect = async (contract: string) =>
@@ -215,7 +223,7 @@ async function main(configPath: string, only: boolean): Promise<void> {
   const client = await connect(vault.contract ?? WASM_DEPLOYER.toString())
   // A node that lags would show less ZNN than the account has, and no deployment of an earlier run.
   await client.momentum()
-  if (await client.chain() !== chainId(network).toString()) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
+  await checkNetwork(client, network)
   const { interfaceEncodings } = (await client.source("latest")).contracts
   const forGood = { upgradePolicy: settlement.UpgradePolicy.IMMUTABLE, owner: EMPTY_ADDRESS }
   const payload = prepareDeploy(wasm, forGood, iface, { interfaceEncodings })

@@ -95,11 +95,16 @@ export function checkLightOwner(config: LightOwnerConfig, fail: (message: string
   if (config.quiet !== undefined && !isInteger(config.quiet, 1)) fail("needs a number of Momentums without an input")
 }
 
-// The chain ID of the domain's network. The module has to be the one that the caller has reviewed, and nobody may be able
-// to change it.
-export async function checkModule(client: VaultClient, network: string, contract: string, codeHash: string): Promise<string> {
+// The chain ID of the domain's network, which the gateway has to name too.
+export async function checkNetwork(client: Pick<VaultClient, "chain">, network: string): Promise<string> {
   const chain = chainId(network).toString()
   if (await client.chain() !== chain) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
+  return chain
+}
+
+// The same. The module has to be the one that the caller has reviewed, and nobody may be able to change it.
+export async function checkModule(client: VaultClient, network: string, contract: string, codeHash: string): Promise<string> {
+  const chain = await checkNetwork(client, network)
   const module = await client.module()
   if (module.codeHash !== codeHash || !module.immutable) {
     throw new ConfigError(`The contract ${contract} has another module, or one that its owner can change`)

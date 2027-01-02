@@ -115,6 +115,11 @@ export function around(
   return findings
 }
 
+// What the comparison with the node's chain has to know besides the vault's values. Where the configuration leaves a limit out, the
+// comparison says nothing of it.
+export const compared = ({ behind, silent, room, age }: LightStatusConfig["limits"], momentum: number, txid?: string) =>
+  ({ momentum, behind, silent, room: room ?? 0, age: age ?? null, txid: txid ?? null })
+
 async function main(configPath: string): Promise<void> {
   const { config, iface } = await prepare(configPath, parseStatusConfig)
   const { zenon, vault: { contract, codeHash }, bitcoin: { rpcPort, cookie }, limits, repository, txid, knownChange } = config
@@ -125,10 +130,7 @@ async function main(configPath: string): Promise<void> {
   const seen = await surroundings(client, batch)
   const survey = await decided<Survey>(values, async (known) => await python(repository, [
     "vault_evidence.light_status", "--rpc-port", String(rpcPort), "--cookie", cookie,
-  ], JSON.stringify({
-    values: known, momentum: seen.momentum, behind: limits.behind, silent: limits.silent, room: limits.room ?? 0, age: limits.age ?? null,
-    txid: txid ?? null,
-  })),
+  ], JSON.stringify({ values: known, ...compared(limits, seen.momentum, txid) })),
   async (missing) => await batch.leaf(`0x${missing}`))
   client.close()
   const findings = { ...around(seen, limits, codeHash, knownChange), ...survey.findings }
