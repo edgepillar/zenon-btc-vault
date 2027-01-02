@@ -1118,6 +1118,11 @@ those two, and all 300 with mainnet's sizes.
 [2027-01-01 spent budget manifest](manifests/evidence-archive-manifest-2027-01-01-spent-budget.json) ·
 [2027-01-01 spent budget checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-01-spent-budget)
 
+A one-hundred-and-eleventh supplement holds the log of the light vault's devnet
+run at `2964961`, after pull request 504.
+[2027-01-02 devnet manifest](manifests/evidence-archive-manifest-2027-01-02-devnet.json) ·
+[2027-01-02 devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-devnet)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
