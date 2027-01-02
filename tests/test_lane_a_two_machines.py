@@ -129,7 +129,7 @@ class GuideTests(unittest.TestCase):
         optional = dict.fromkeys(("poll_seconds", "bitcoin_peers"))
         for party, other, guide, role in zip(parties, parties[::-1], guides, ("peer", "listen")):
             party.bitcoin = SimpleNamespace(rpc_port=1, cookie="cookie")
-            party.configure(Regtest(), other, zenon_wallet=["wallet"], **{role: ["127.0.0.1", 1]})
+            party.configure(Regtest(real_momentums=True), other, zenon_wallet=["wallet"], **{role: ["127.0.0.1", 1]})
             self.assertEqual(self.written(party.operator, "config.json"), {**names(guide), **optional}, party.name)
 
     def test_the_nodes_have_the_settings_of_the_recorded_swaps(self):
