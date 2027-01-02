@@ -80,8 +80,11 @@ class ReleaseTests(unittest.TestCase):
     def test_waits_while_the_node_may_have_lost_its_network(self):
         # A refund may fit the network's next block although the node still counts four blocks before one.
         self.assertEqual(step(Node(101, minutes=179)).step, "release")
-        # A miner's clock can be ahead.
+        # A miner's clock can be ahead, but by two hours at most. Otherwise this machine's own is late.
         self.assertEqual(step(Node(101, minutes=-90)).step, "release")
+        late = step(Node(101, minutes=-130))
+        self.assertEqual(late.step, "wait")
+        self.assertIn("130 minutes ahead of this machine's clock", late.reason)
         for minutes in (180, 9_000):
             found = step(Node(101, minutes=minutes))
             self.assertEqual(found.step, "wait")
