@@ -27,10 +27,11 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, open_listener, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing, Patience,
-    SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
-    connect, current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
-    replace_private, require_in_step, require_key, require_right_time, transaction_id, version_to_send,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, ZENON_LAG_SECONDS, ChainWatch, KeyMissing, Lookout,
+    Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key,
+    confirmed_output, connect, current_funding, failure, first_fee, hexadecimal, log, open_wallet, payout_policy,
+    payout_transaction, replace_private, require_in_step, require_key, require_right_time, transaction_id,
+    version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -249,7 +250,8 @@ class Counterparty:
     def pay_out(self):
         """Sends the payout and sees it confirmed, or takes the ZNN back."""
         self.watch = ChainWatch(self.rpc, self.record["funded_at"])
-        return self.patience.until(self.push, (OSError, RegtestError))
+        lookout = Lookout("counterparty", self.rpc, self.zenon, self.bitcoin_peers, self.zenon_lag)
+        return self.patience.until(lookout.before(self.push), (OSError, RegtestError))
 
     def lock_state(self):
         """Whether the lock is open, expired or gone, or unknown while the Zenon node is down: once the payout is out,

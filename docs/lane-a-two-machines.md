@@ -303,6 +303,12 @@ locked nothing yet. If the depositor does not sign or the payout does not come,
 the depositor's log ends with `REFUND_SENT` and `REFUNDED`, and the
 counterparty's with `WAITING_TO_RECLAIM` and, half a day later, `RECLAIMED`.
 
+`NODES_ALONE` after the signature means that for ten minutes one of the party's
+nodes has had no peers, has been behind its network, or for Zenon has been down.
+Act on it at once: the counterparty has a few blocks for its payout, and the
+depositor has to see that before the lock expires. Connect or restart the node.
+The program goes on by itself, and logs `NODES_BACK` then.
+
 ## If a program or a machine stops
 
 Start the nodes again, and then the program with `--resume`. It goes on from
