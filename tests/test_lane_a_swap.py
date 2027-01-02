@@ -16,7 +16,7 @@ from lane_a.swap import (
     require_in_step, require_key, taproot_script, transaction_id,
 )
 from lane_a.timing import NotYet
-from regtest import RegtestError
+from regtest import RegtestError, RPCError
 from tests.lane_a_fakes import OUTPOINT, PTLC_ID, TERMS, FakeBitcoin, FakeZenon
 
 
@@ -327,6 +327,19 @@ class LookoutTests(unittest.TestCase):
 
 
 class OpenWalletTests(unittest.TestCase):
+    def test_a_wallet_that_somebody_opens_meanwhile_is_open(self):
+        for opened in (True, False):
+            with self.subTest(opened=opened):
+                rpc, lists = Mock(), iter(([], ["depositor"] if opened else []))
+                rpc.call.side_effect = lambda method, *_: {
+                    "listwallets": lambda: next(lists), "listwalletdir": lambda: {"wallets": [{"name": "depositor"}]},
+                    "loadwallet": Mock(side_effect=RPCError("loadwallet", -35 if opened else -4))}[method]()
+                if opened:
+                    open_wallet(rpc, "depositor")
+                else:
+                    with self.assertRaisesRegex(RegtestError, "-4"):
+                        open_wallet(rpc, "depositor")
+
     def test_the_node_opens_the_wallet_at_each_start_from_then_on(self):
         for present, known, blank, opened in (
             (["depositor"], ["depositor"], False, None), ([], ["other", "depositor"], False, ("loadwallet", True)),

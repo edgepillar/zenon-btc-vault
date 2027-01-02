@@ -508,7 +508,12 @@ def open_wallet(rpc, name, *, blank=False, make=True):
     if name in rpc.call("listwallets"):
         return
     if any(wallet["name"] == name for wallet in rpc.call("listwalletdir")["wallets"]):
-        rpc.call("loadwallet", name, True)
+        try:
+            rpc.call("loadwallet", name, True)
+        except RegtestError:
+            # Somebody else can have opened it meanwhile, such as an operator who has just restored it.
+            if name not in rpc.call("listwallets"):
+                raise
     elif make:
         rpc.call("createwallet", name, False, blank, None, None, None, True)
 
