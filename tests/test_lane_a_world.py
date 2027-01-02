@@ -58,6 +58,8 @@ def disturb(world, party, faults):
         party.crash(seconds, with_nodes=fault == "machine")
     elif fault == "bitcoin":
         party.lose_bitcoin(seconds)
+    elif fault == "network":
+        party.node.cut_off(seconds)
     elif fault == "zenon":
         party.lose_zenon(seconds)
     elif fault == "disk":
@@ -94,7 +96,7 @@ def die_at_any_step(world, party):
         world.last_moments.add(world.random.randrange(1, world.random.choice([600, 2_000, 6_000])))
 
 
-OWN_FAULTS = ["program", "machine", "bitcoin", "zenon", "disk"]
+OWN_FAULTS = ["program", "machine", "bitcoin", "network", "zenon", "disk"]
 
 
 class HonestTests(WorldTestCase):

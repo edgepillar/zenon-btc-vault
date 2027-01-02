@@ -130,11 +130,26 @@ def payout(child, fee, size=FEE_CHILD_VSIZE):
     return Spend((PAYOUT_TXID, child), (0, fee), (PAYOUT_VSIZE, size))
 
 
+def find_in(blocks, txid):
+    """The height of the block that holds a transaction, or None."""
+    return next((height for height, block in enumerate(blocks[FIRST_BLOCKS:], FIRST_BLOCKS) if txid in block["tx"]),
+                None)
+
+
+def spender_in(blocks):
+    """The transaction that has spent the vault in a block."""
+    return next((txid for block in blocks[FIRST_BLOCKS:] for txid in block["tx"]
+                 if txid == PAYOUT_TXID or txid.startswith("refund")), None)
+
+
 class BitcoinNode:
-    """The chain that all nodes share, and a mempool of its own with at most one transaction that spends the vault."""
+    """The chain that all nodes share, and a mempool of its own with at most one transaction that spends the vault. A
+    node that has lost its network still shows the chain of that time."""
 
     def __init__(self, world, name):
         self.world, self.name, self.peers, self.up = world, name, [], True
+        # The blocks that it has since it was cut off from the network, and when that was.
+        self.kept, self.cut_at = None, None
         self.told = set()
         # The height from which each of its two fee estimators tells a rate. It has run for long.
         self.tells_from = {"block_policy": 0, "mempool_policy": 0}
@@ -154,11 +169,43 @@ class BitcoinNode:
 
     def forget(self):
         """Its mempool is empty, and its peers take it for a node that they have not met."""
-        self.spend, self.funding, self.deltas, self.refused, self.told = None, False, {}, set(), set()
+        self.spend, self.funding, self.deltas, self.refused = None, False, {}, set()
+        self.meet_again()
+
+    def meet_again(self):
+        self.told = set()
         # Since when it has kept what it heard. Peers tell a node about a transaction only once.
         self.knows_since = self.world.now
         for peer in self.peers:
             peer.told = {entry for entry in peer.told if entry[0] != self.name}
+
+    def cut_off(self, seconds):
+        """It runs on without a connection, and hears of nothing until it has one again."""
+        if self.kept is None:
+            self.kept, self.cut_at = list(self.world.blocks), self.world.now
+            self.world.at(seconds, self.rejoin)
+
+    def rejoin(self):
+        self.kept = None
+        self.refused.clear()
+        self.funding = self.funding and self.funded_at() is None
+        if self.funded_at() is None or self.spender() is not None:
+            self.spend = None
+        self.meet_again()
+
+    @property
+    def blocks(self):
+        return self.world.blocks if self.kept is None else self.kept
+
+    @property
+    def height(self):
+        return len(self.blocks) - 1
+
+    def funded_at(self):
+        return find_in(self.blocks, OUTPOINT["txid"])
+
+    def spender(self):
+        return spender_in(self.blocks)
 
     def recover(self):
         self.up, self.knows_since = True, self.world.now
@@ -172,13 +219,12 @@ class BitcoinNode:
         return sum(fees), max(fees[0] / spend.sizes[0], sum(fees) / sum(spend.sizes))
 
     def refusal(self, spend):
-        world = self.world
-        if world.funded_at() is None or world.spender() is not None:
+        if self.funded_at() is None or self.spender() is not None:
             return "missing inputs"
-        if spend.is_refund and world.height + 1 < world.funded_at() + REFUND_DELAY:
+        if spend.is_refund and self.height + 1 < self.funded_at() + REFUND_DELAY:
             return "non-BIP68-final"
         fee, rate = self.measure(spend)
-        if rate < max(RELAY_FEERATE, world.floor):
+        if rate < max(RELAY_FEERATE, self.world.floor):
             return "mempool min fee not met"
         if self.spend is not None and self.spend.txids != spend.txids:
             known_fee, known_rate = self.measure(self.spend)
@@ -189,7 +235,7 @@ class BitcoinNode:
     def offer(self, item):
         """From its own program, which can also send again what the node has."""
         if item == "funding":
-            self.funding = self.world.funded_at() is None
+            self.funding = self.funded_at() is None
         else:
             self.world.spends[item.txids] = item
             # What it has already it only tells its peers again.
@@ -201,10 +247,10 @@ class BitcoinNode:
 
     def hear(self, item):
         """From a peer. What it has refused once it does not look at again before the next block."""
-        if not self.up or item in self.refused:
+        if not self.up or self.kept is not None or item in self.refused:
             return
         if item == "funding":
-            known, self.funding = self.funding, self.world.funded_at() is None
+            known, self.funding = self.funding, self.funded_at() is None
         else:
             known = self.spend == item
             if self.refusal(item) is not None:
@@ -215,8 +261,8 @@ class BitcoinNode:
             self.tell(item)
 
     def tell(self, item):
-        for peer in self.peers:
-            if peer.up and (peer.name, item) not in self.told:
+        for peer in self.peers if self.kept is None else ():
+            if peer.up and peer.kept is None and (peer.name, item) not in self.told:
                 self.told.add((peer.name, item))
                 peer.told.add((self.name, item))
                 self.world.at(self.world.random.uniform(0.2, 6), partial(peer.hear, item))
@@ -244,32 +290,35 @@ class BitcoinNode:
         self.world.surprise()
 
     def getblockcount(self):
-        return self.world.height
+        return self.height
 
     def getblockhash(self, height):
-        return GENESIS if height == 0 else self.world.blocks[height]["hash"]
+        return GENESIS if height == 0 else self.blocks[height]["hash"]
 
     def getbestblockhash(self):
-        return self.world.blocks[-1]["hash"]
+        return self.blocks[-1]["hash"]
 
     def getpeerinfo(self):
-        return [{"inbound": False, "lastrecv": self.world.clock(), "synced_headers": self.world.height}
+        """It notices only late that its connections are dead."""
+        silent = 0 if self.kept is None else self.world.now - self.cut_at
+        return [{"inbound": False, "lastrecv": self.world.clock() - silent, "synced_headers": self.height}
                 for peer in self.peers if peer.up]
 
     def getblockheader(self, name):
         """A node also knows the blocks that a longer chain has dropped."""
         height, block = self.world.known[name]
-        confirmations = -1 if name in self.world.stale else self.world.height - height + 1
+        ours = height <= self.height and self.blocks[height] is block
+        confirmations = self.height - height + 1 if ours else -1
         return {**block, "height": height, "confirmations": confirmations}
 
     def getblock(self, name, verbosity):
         return self.world.known[name][1]
 
     def gettxout(self, txid, vout, with_mempool):
-        height = self.world.funded_at()
-        if height is None or self.world.spender() is not None or with_mempool and self.spend is not None:
+        height = self.funded_at()
+        if height is None or self.spender() is not None or with_mempool and self.spend is not None:
             return None
-        return {"bestblock": self.getbestblockhash(), "confirmations": self.world.height - height + 1,
+        return {"bestblock": self.getbestblockhash(), "confirmations": self.height - height + 1,
                 "value": Decimal(TERMS.vault_sats) / 100_000_000, "scriptPubKey": {"hex": VAULT_SCRIPT}}
 
     def getmempoolentry(self, txid):
@@ -562,7 +611,7 @@ class World:
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
         self.plan_changes(seed)
-        self.blocks, self.known, self.stale, self.made = [], {}, set(), 0
+        self.blocks, self.known, self.made = [], {}, 0
         # The highest tip while no block held the payout.
         self.waited_until = 0
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
@@ -667,16 +716,10 @@ class World:
         return None if spender is None else "counterparty" if spender == PAYOUT_TXID else "depositor"
 
     def spender(self):
-        """The transaction that has spent the vault in a block."""
-        for block in self.blocks[FIRST_BLOCKS:]:
-            for txid in block["tx"]:
-                if txid == PAYOUT_TXID or txid.startswith("refund"):
-                    return txid
-        return None
+        return spender_in(self.blocks)
 
     def find(self, txid):
-        return next((height for height, block in enumerate(self.blocks[FIRST_BLOCKS:], FIRST_BLOCKS)
-                     if txid in block["tx"]), None)
+        return find_in(self.blocks, txid)
 
     @property
     def price(self):
@@ -714,10 +757,13 @@ class World:
                 txids.append(spend.txids[0])
         return txids
 
+    def connected(self):
+        return [node for node in self.nodes.values() if node.kept is None]
+
     def mine(self, again=True):
         self.past_prices.append(self.price)
         self.add_block(self.template(self.nodes[self.random.choice("abc")]))
-        for node in self.nodes.values():
+        for node in self.connected():
             node.refused.clear()
             node.funding = node.funding and self.funded_at() is None
             if self.spender() is not None:
@@ -778,9 +824,8 @@ class World:
         if self.height < FIRST_BLOCKS:
             return
         block = self.blocks.pop()
-        self.stale.add(block["hash"])
         spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(block["tx"])), None)
-        for node in self.nodes.values():
+        for node in self.connected():
             node.funding = node.funding or OUTPOINT["txid"] in block["tx"]
             node.spend = node.spend or spend
         for _ in range(2):
