@@ -87,9 +87,13 @@ def decide(record, node, terms, txid, depth, blocks, age=AGE):
             return Step("refused", "The vault's record differs from what the parties have agreed on")
         if record.state == REGISTERED:
             raise Wait("The depositor has not authorized the payout")
-        silent = silence(node.newest(), age)
+        newest = node.newest()
+        silent = silence(newest, age)
         if silent is not None:
             raise Wait(silent)
+        if newest["confirmations"] != 1:
+            # Then fewer blocks may be left than the height says that the node gave first.
+            raise Wait("The node's chain has changed in the middle of this look at it")
         return Step("release", f"The payout is authorized, and only it fits the next {left} blocks", before)
     except Wait as wait:
         return Step("wait", str(wait))

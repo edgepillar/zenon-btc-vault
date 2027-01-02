@@ -359,6 +359,10 @@ class NodeTests(unittest.TestCase):
         self.assertEqual((found.txid, carried), (refunding.txid, coinbase))
         proofs = [node.prove(refunding.txid, 108, 100, *how) for how in ((False,), (True,), (True, True))]
         self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
+        # Another branch takes the place of the block once the node has named its height.
+        with mock.patch("vault_evidence.light_owner.find", return_value=(refunding.txid, 107)), \
+                self.assertRaisesRegex(LookupError, "not in the loaded blocks"):
+            node.find([refunding.txid])
 
     def test_the_mempool_holds_a_transaction_or_not(self):
         held = MAIN[107].transactions[1]

@@ -4,7 +4,8 @@ The contract runs in an executor, where no call gets more than 2 million gas. `v
 from a node that lags now and then, and from a proven state that can lie some minutes behind. The loop around it is the
 relayer's own, `light-relayer.ts` in a process of Node.js, which is killed and started again now and then. In some
 worlds another relayer helps, which now and then is down. Meanwhile a miner keeps a branch with a forged refund of the
-deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. Where the state lies
+deposit and shows it whenever it leads, Settlement pauses, and strangers relay what they like. In half of the worlds
+another branch takes the place of the node's last blocks now and then, also in the middle of a relayer's decision. Where the state lies
 behind, the domain's executor is down now and then, and Settlement alone takes the calls. In half of the worlds a day's
 gas is soon spent, and an answer to the miner's branch must not wait for more. The forger may be paid only if, during
 the contract's whole delay, the public chain never led for longer than the relayer needs to answer. In the end the
@@ -129,6 +130,28 @@ class LightVault(Vault):
         return super().call(*call, **more)
 
 
+class Public(Branch):
+    """The chain that the nodes follow. They also know the blocks that a heavier branch has dropped."""
+
+    def __init__(self, blocks):
+        super().__init__(blocks)
+        self.dropped = {}
+
+    def turn(self, depth, roots):
+        """A heavier branch takes the place of the last blocks. One of its own blocks has the refund that they had."""
+        height, blocks = self.tip - depth, self.blocks[self.tip - depth + 1:]
+        self.dropped.update({block.hash: (height + 1 + at, block) for at, block in enumerate(blocks)})
+        del self.blocks[height + 1:]
+        refund, self.refund = (None, self.refund) if self.refund is None or self.refund[0] <= height else (
+            self.refund[1], None)
+        for number in range(depth + 1):
+            if refund is not None and number == depth - 1:
+                self.refund = self.tip + 1, refund
+                self.mine(refund[0])
+            else:
+                self.mine(next(roots))
+
+
 class Node:
     """The relayer's node, which has the public chain up to a height."""
 
@@ -150,9 +173,14 @@ class Node:
         if method == "getblockchaininfo":
             return {"warnings": []}
         assert method == "getblockheader", method
-        height = self.chain.height_of(bytes.fromhex(params[0])[::-1])
+        block_hash = bytes.fromhex(params[0])[::-1]
+        if block_hash in self.chain.dropped:
+            height, block = self.chain.dropped[block_hash]
+        else:
+            height = self.chain.height_of(block_hash)
+            block = self.chain.block(height)
         if params[1:] == (False,):
-            return self.header(height).hex()
+            return block.header.hex()
         return {"chainwork": f"{self.chain.work(height):064x}"}
 
 
@@ -534,12 +562,29 @@ class Relayer(Program):
         arguments += [] if spare is None else ["--spare", spare]
         arguments += [] if sent is None else ["--sent", *sent]
         arguments += [] if cap is None else ["--cap", cap]
-        node = Node(self.world.public, self.seen)
+        node = Turning(self.world, self.seen)
         asked = {"momentum": momentum, "values": values}
         answer = self.ask(light_relayer, arguments, asked, BitcoinRPC=lambda *_: node)
         if answer.get("method"):
             self.world.note(f"the relayer decides to {answer['kind']}: {answer['reason']}")
         return answer
+
+
+class Turning(Node):
+    """The node of a relayer's decision, in the middle of which the chain can change."""
+
+    def __init__(self, world, height):
+        super().__init__(world.public, height)
+        self.world = world
+
+    def call(self, method, *params):
+        world = self.world
+        if world.between is not None:
+            world.between -= 1
+            if world.between < 0:
+                world.between = None
+                world.turn()
+        return super().call(method, *params)
 
 
 def lengthened(refund, length):
@@ -610,7 +655,11 @@ class World(Domain):
         storage = rules.most_room + BESIDE if self.scarce else 1 << 20
         super().__init__(lambda: LightVault(program, directory, storage), late)
         self.vault.expect(self.fixture)
-        self.public, self.private = Branch(self.fixture.blocks[:]), None
+        self.public, self.private = Public(self.fixture.blocks[:]), None
+        # How often a heavier branch takes the place of the public chain's last blocks, in half of the worlds, how often
+        # it has, and at which question of a relayer's next decision it does.
+        self.nature = Random(f"nature {seed}")
+        self.turning, self.turns, self.between = self.nature.choice([0, 1 / 400]), 0, None
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2), rules,
                                sizes.limits)
         # The guarantee rests on the one relayer that is always up.
@@ -709,6 +758,16 @@ class World(Domain):
         for relayer in filter(None, (self.relayer, self.helper)):
             relayer.look()
 
+    def turn(self):
+        """A heavier branch has other blocks in the place of the public chain's last ones."""
+        depth = self.nature.choice([1, 1, 1, 2, 3])
+        self.turns += 1
+        self.note(f"a heavier branch drops the last {depth} blocks of {self.public.tip}")
+        self.public.turn(depth, iter(lambda: self.nature.randbytes(32), None))
+        for relayer in filter(None, (self.relayer, self.helper)):
+            if relayer.process is not None:
+                relayer.given.clear()
+
     def attack(self):
         """The miner shows the branch whenever it leads, and the forger tries it."""
         client, branch = self.vault.client(), self.private
@@ -784,6 +843,11 @@ class World(Domain):
         random = self.random
         self.vault.momentum += 1
         self.blocks()
+        if self.nature.random() < self.turning / self.sizes.scale:
+            if self.nature.random() < 0.5:
+                self.turn()
+            else:
+                self.between = self.nature.randrange(self.nature.choice([8, 30]))
         self.stand()
         if self.pause:
             self.pause -= 1
@@ -926,10 +990,12 @@ class World(Domain):
             refund = root, witness, None
         self.public.refund = (self.public.tip + 1, refund)
         self.public.mine(refund[0])
-        height, (_, witness, _) = self.public.refund
+
+        def node():
+            height, (_, witness, _) = self.public.refund
+            return OwnerNode(self.public, height, height.to_bytes(4, "big") + witness, coinbase)
         # The owner's node holds the refund once the public chain does. Its program is killed now and then.
-        proof = height.to_bytes(4, "big") + witness
-        self.owner = Owner(self, "refund", lambda: OwnerNode(self.public, height, proof, coinbase), {
+        self.owner = Owner(self, "refund", node, {
             "owner": OWNER.hex(), "deposit": {"txid": self.vault.txid[::-1].hex(), "refunds": [refund[0].hex()]}},
             self.sizes.refund)
         self.owner.start()
@@ -1002,7 +1068,8 @@ def main():
         gas, helper = world.relayer.gas, world.helper
         spent = f"{world.first // 10**6} M gas a day spent {alerts['budget']} times, " if world.thrifty else ""
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
-              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, {spent}"
+              f"{world.pauses} pauses, {world.outages} outages, {world.public.tip} blocks, "
+              f"{world.turns} times other ones, {spent}"
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
               f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas, default=0) / 1e6:.2f} M at most, "
               f"{world.relayer.lost} of them lost, "
