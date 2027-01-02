@@ -1164,6 +1164,20 @@ on since then.
 [2027-01-02 cut off nodes manifest](manifests/evidence-archive-manifest-2027-01-02-cut-off-nodes.json) ·
 [2027-01-02 cut off nodes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-cut-off-nodes)
 
+A one-hundred-and-fifteenth added four logs. In the first, Momentums also passed
+between two questions that a program asks its node. Of 3.6 million worlds in
+which two programs share an account none failed. Nine of twelve jobs with
+deployments stopped at a world in which the vault was deployed twice, after
+54,606 worlds in these nine together, and three ran into their time limit. The
+program had taken a refusal of Settlement's as final one Momentum after it, and
+a longer chain then had Settlement accept the same call. It waits for six since
+then. In the second log others also paid the account of the two programs, and
+4.32 million worlds passed. The third has 390,000 more deployments, and none was
+made twice. The fourth is the vault's devnet run at `e8c188f`, in which the
+depositor's programs end only on a record that stays.
+[2027-01-02 deployed twice manifest](manifests/evidence-archive-manifest-2027-01-02-deployed-twice.json) ·
+[2027-01-02 deployed twice checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2027-01-02-deployed-twice)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
