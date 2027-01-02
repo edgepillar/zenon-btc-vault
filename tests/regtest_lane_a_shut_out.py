@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 from lane_a.depositor import Depositor
 from lane_a.swap import LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, SwapRecord
+from lane_a.timing import NotYet
 from regtest import BitcoinRPC, RegtestError, bitcoin_amount, fund_vault, require, synthetic_wif
 from regtest_fee_paths import sign_fee_child, submit_release_package
 from regtest_taproot import (
@@ -129,10 +130,11 @@ def check_the_depositors_view(own, others, directory, outpoints, vault, payout, 
     wait_until(lambda: not own.call("getpeerinfo"), time.monotonic() + 20, 0.1, "The depositor's node kept its peer")
 
     first = refunding(own, outpoints[0], vault, directory / "first")
+    first.payout_txid = payout_txid
     own.call("sendrawtransaction", first.sign_refund(REFUND_FEE - 100), 0)
     require(not takes(own, payout, child, TERMS.last_fee), "The node took the payout in the refund's place")
     print(f"PASS: a node with a refund of {REFUND_FEE - 100:,} sats refused a payout that pays {TERMS.last_fee:,}")
-    first.send_refund()
+    first.send_refund(shown=False)
     submit_release_package(others, payout, child, TERMS.last_fee)
 
     own.call("setnetworkactive", True)
@@ -143,13 +145,22 @@ def check_the_depositors_view(own, others, directory, outpoints, vault, payout, 
         return payout_txid in own.call("getrawmempool")
     wait_until(arrives, time.monotonic() + 40, 0.5, "The payout did not reach the depositor's node")
     print("PASS: beside the program's refund the depositor's node took that payout from its peer")
+    # It has come after the program has looked for it, and before the refund goes out.
+    try:
+        first.send_refund(shown=False)
+    except NotYet:
+        require(payout_txid in own.call("getrawmempool"), "The node has lost the payout")
+    else:
+        raise RegtestError("The program sent its refund in the place of a payout that it had not seen")
+    print("PASS: the program left a payout alone that had just come")
     # While the ZNN are out of reach, the refund is all that the depositor has.
-    first.send_refund()
+    first.send_refund(shown=True)
     require(payout_txid not in own.call("getrawmempool"), "The node kept the payout")
     print("PASS: its node took the refund back when the program sent it again")
 
     second = refunding(own, outpoints[1], vault, directory / "second")
-    second.send_refund()
+    second.payout_txid = payout_txid
+    second.send_refund(shown=False)
     txid = second.record["refunds"][-1]["txid"]
     require(own.call("getmempoolentry", txid)["fees"]["modified"] == 0, "The node counts the refund's fee")
     wait_until(lambda: txid in others.call("getrawmempool"), time.monotonic() + 40, 0.1, "The refund did not go out")

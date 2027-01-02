@@ -28,8 +28,8 @@ from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, NO_BLOCK, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, KeyMissing, Patience,
     SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output,
-    connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction,
-    replace_private, require_in_step, require_key, taproot_script, transaction_id, version_to_send,
+    connect, current_funding, failure, fee_delta, first_fee, hexadecimal, log, open_wallet, payout_policy,
+    payout_transaction, replace_private, require_in_step, require_key, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -404,6 +404,8 @@ class Depositor:
         return min(max(2 * last, expected), limit)
 
     def send_refund(self, shown):
+        """Gives the refund to the node, unless this look has missed the payout. With `shown` it has seen that, and the
+        ZNN are out of reach."""
         # Recorded before it is sent, so that a restart still recognizes it in a block.
         refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee, record=self.record.update)
         txid, counted, before = refund["txid"], -refund["fee"], fee_delta(self.rpc, refund["txid"])
@@ -430,10 +432,10 @@ class Depositor:
         for answer in answers:
             if isinstance(answer, RegtestError):
                 raise answer
-        if refund["txid"] != self.logged_refund:
+        if txid != self.logged_refund:
             # A node whose mempool is full drops it again and again.
-            self.logged_refund = refund["txid"]
-            log("depositor", "REFUND_SENT", txid=refund["txid"], fee=refund["fee"])
+            self.logged_refund = txid
+            log("depositor", "REFUND_SENT", txid=txid, fee=refund["fee"])
 
     def run(self):
         self.meet()

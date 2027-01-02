@@ -345,6 +345,18 @@ class OwnNodeTests(unittest.TestCase):
                     node.call("getblockcount")
             answers.append((200, '{"result": 7}'))
             self.assertEqual(node.call("getblockcount"), 7)
+            # The same holds for several calls in one request, where each has an answer of its own.
+            for status, body, error in (
+                (401, "", OSError), (200, '[{"result": 7}, {"error": {"code": -28}}]', OSError),
+                (200, '[{"result": 7}, {"res', OSError), (200, '[{"result": 7}]', RegtestError),
+                (200, '{"error": {"code": -32600}}', RegtestError),
+            ):
+                with self.subTest(status=status, body=body), self.assertRaises(error):
+                    answers.append((status, body))
+                    node.batch(("getblockcount",), ("getblockhash", 7))
+            answers.append((200, '[{"error": {"code": -8}}, {"result": 7}]'))
+            refused, known = node.batch(("getblockhash", 9), ("getblockcount",))
+            self.assertEqual((str(refused), known), ("getblockhash: RPC error -8", 7))
             server.shutdown()
 
     def test_a_wallet_that_the_node_has_not_opened_is_opened_first(self):
