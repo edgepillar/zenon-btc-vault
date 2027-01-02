@@ -1,11 +1,11 @@
 // Two programs of one account at the same time: for two deposits, as the vault's page allows, or for the same one, as when a copy of
 // the owner's files runs on a second machine. What decides whether a deposit goes out is the programs' own code: the loop, the rule
 // against a second deposit, the client and the publisher. Below lie a node for both or one for each, the network and a domain that a
-// seed draws.
+// seed draws. In some worlds others pay the account, and a third program takes that in.
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
 import {
-  AccountBlockTemplate, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS, type TokenStandard,
+  AccountBlockTemplate, EMPTY_HASH, Hash, HashHeight, KeyStore, QSR_ZTS, SETTLEMENT_ADDRESS, ZNN_ZTS, type TokenStandard,
 } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import { OwnCalls } from "./light-owner.js"
@@ -14,6 +14,7 @@ import { AccountPublisher, type AccountNode } from "./spv-account.js"
 import { awaited, settle, VaultClient } from "./spv-client.js"
 import { follow } from "./spv-owner.js"
 import { RevertedCall } from "./spv-relayer.js"
+import { receiveAll, worth, type Payment } from "./vault-receive.js"
 
 const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
 const BASE = 100_000
@@ -22,8 +23,9 @@ const LONG = 20_000
 
 // What Settlement has received: a send of the account, which it may refuse, or another one's input.
 interface Input { send?: AccountBlockTemplate; refused: boolean; reverts: boolean }
-// A Momentum with the account's blocks in it, what Settlement receives with it, and how many inputs its newest batch holds by then.
-interface Momentum { id: string; blocks: AccountBlockTemplate[]; inputs: Input[]; batch: number }
+// A Momentum with the account's blocks in it, the payments to the account, what Settlement receives with it, and how many inputs its
+// newest batch holds by then.
+interface Momentum { id: string; blocks: AccountBlockTemplate[]; payments: Payment[]; inputs: Input[]; batch: number }
 
 // A longer chain can replace the last Momentums. Then the node lets go of each block that names one of those, and keeps the others for
 // a later one. Other nodes may still have every version of a block that ever went out, and any of them can land, or come to a node
@@ -35,24 +37,30 @@ async function world(t: TestContext, seed: number) {
   // How often a Momentum comes while a program waits for an answer.
   const between = chance(0.5) ? 0.1 : 0
   const deposits = chance(0.3) ? ["the deposit", "the deposit"] : ["deposit 1", "deposit 2"]
-  const seen = { killed: 0, forks: 0, strays: 0, again: -new Set(deposits).size, twice: "" }
+  const pays = chance(0.5) ? 0.05 : 0
+  const seen = { killed: 0, forks: 0, strays: 0, again: -new Set(deposits).size, took: 0, twice: "" }
   let [named, spent, down, price] = [0, 0, 0, BASE]
   const id = () => (named += 1).toString(16).padStart(64, "0")
-  const chain: Momentum[] = Array.from({ length: 10 }, () => ({ id: id(), blocks: [], inputs: [], batch: 0 }))
+  const chain: Momentum[] = Array.from({ length: 10 }, () => ({ id: id(), blocks: [], payments: [], inputs: [], batch: 0 }))
   // The blocks that no Momentum has yet, as each node has them.
   type Pool = Map<number, AccountBlockTemplate>
   const pools: Pool[] = Array.from({ length: chance(0.5) ? 2 : 1 }, () => new Map())
   const known: AccountBlockTemplate[] = []
   const last = <T>(of: T[]): T | undefined => of[of.length - 1]
   const taken = () => chain.flatMap(({ blocks }) => blocks)
+  const calls = () => taken().filter(({ toAddress }) => toAddress.toString() === SETTLEMENT_ADDRESS.toString())
+  const paid = () => chain.flatMap(({ payments }) => payments)
   const accepted = () => chain.flatMap(({ inputs }) => inputs).filter(({ refused }) => !refused)
   const batch = () => last(chain)?.batch ?? 0
   const pending = (pool: Pool) => [...pool.values()].sort((a, b) => Number(a.height) - Number(b.height))
   const same = (a: { toString(): string }, b: { toString(): string }) => a.toString() === b.toString()
-  // Whether the block can come right after another one on this chain.
+  const receives = ({ blockType }: AccountBlockTemplate) => blockType === 3
+  // Whether the block can come right after another one on this chain. What it receives has to be there, and not received yet.
   const fits = (block: AccountBlockTemplate, before?: AccountBlockTemplate) =>
     Number(block.height) === Number(before?.height ?? 0) + 1 && same(block.previousHash, before?.hash ?? EMPTY_HASH) &&
-    chain[Number(block.momentumAcknowledged.height)]?.id === block.momentumAcknowledged.hash.toString()
+    chain[Number(block.momentumAcknowledged.height)]?.id === block.momentumAcknowledged.hash.toString() &&
+    (!receives(block) || paid().some(({ hash }) => same(hash, block.fromBlockHash)) &&
+      !taken().some((each) => receives(each) && same(each.fromBlockHash, block.fromBlockHash)))
   const tidy = () => {
     for (const pool of pools) {
       let before = last(taken())
@@ -65,14 +73,15 @@ async function world(t: TestContext, seed: number) {
   const fork = () => {
     const gone = chain.splice(chain.length - 1 - below(3))
     for (const pool of pools) for (const block of gone.flatMap(({ blocks }) => blocks)) pool.set(Number(block.height), block)
-    for (const _ of gone) chain.push({ id: id(), blocks: [], inputs: [], batch: batch() })
+    // The payments come again.
+    for (const { payments } of gone) chain.push({ id: id(), blocks: [], payments, inputs: [], batch: batch() })
     tidy()
     seen.forks += 1
   }
   const pass = () => {
     if (chance(forks)) fork()
     price = Math.min(4 * BASE, Math.max(BASE, Math.round(price * (chance(0.5) ? 1.1 : 0.9))))
-    const next: Momentum = { id: id(), blocks: [], inputs: [], batch: batch() }
+    const next: Momentum = { id: id(), blocks: [], payments: [], inputs: [], batch: batch() }
     const before = last(taken())
     const mine = pending(pools[below(pools.length)] as Pool)[0]
     const stray = chance(strays) ? known.filter((block) => block !== mine && fits(block, before)) : []
@@ -82,8 +91,12 @@ async function world(t: TestContext, seed: number) {
       if (block !== mine) seen.strays += 1
     }
     if (chance(0.3)) next.inputs.push({ refused: false, reverts: false })
+    if (chance(pays)) {
+      const tokenStandard = chance(0.1) ? "zts1other" : chance(0.5) ? ZNN_ZTS : QSR_ZTS
+      next.payments.push({ hash: Hash.parse(id()), address: "z1other", amount: chance(0.1) ? 5n : 10n ** 9n, tokenStandard })
+    }
     // Settlement receives an account's blocks in their order, each in a later Momentum.
-    const send = taken()[chain.flatMap(({ inputs }) => inputs).filter((input) => input.send !== undefined).length]
+    const send = calls()[chain.flatMap(({ inputs }) => inputs).filter((input) => input.send !== undefined).length]
     if (send !== undefined && chance(0.7)) next.inputs.push({ send, refused: chance(faults / 3), reverts: chance(faults) })
     if (chance(0.01)) down = chain.length + 80
     if (chain.length >= down && chance(0.4)) next.batch = Math.min(accepted().length, next.batch + 4)
@@ -112,8 +125,8 @@ async function world(t: TestContext, seed: number) {
     setImmediate(done)
   })
 
-  // One run of a deposit's program. `die` ends it, and then nothing that it has asked for comes back.
-  const start = async (deposit: string, pool: Pool, die: () => void) => {
+  // What one run of a program sees of its node. `die` ends it, and then nothing that it has asked for comes back.
+  const seeing = (pool: Pool, die: () => void) => {
     let dead = false
     const answer = async <T>(value: () => T): Promise<T> => {
       if (!dead && chance(kills)) {
@@ -148,13 +161,24 @@ async function world(t: TestContext, seed: number) {
         const other = pool.get(height)
         const left = plasma - pending(pool).reduce((sum, each) => sum + each.fusedPlasma, 0) + (other?.fusedPlasma ?? 0)
         if (!fits(block, pool.get(height - 1) ?? last(taken())) || block.fusedPlasma > left ||
-          other !== undefined && block.fusedPlasma <= other.fusedPlasma) throw new Error("The node refuses the block")
+          other !== undefined && block.fusedPlasma <= other.fusedPlasma ||
+          receives(block) && pending(pool).some((each) =>
+            each !== other && receives(each) && same(each.fromBlockHash, block.fromBlockHash))) {
+          throw new Error("The node refuses the block")
+        }
         pool.set(height, block)
         known.push(block)
         tidy()
-        seen.again += other?.data.toString() === block.data.toString() ? 0 : 1
+        seen.again += receives(block) || other?.data.toString() === block.data.toString() ? 0 : 1
       }),
     }
+    return { answer, node }
+  }
+  const still = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  // One run of a deposit's program.
+  const start = async (deposit: string, pool: Pool, die: () => void) => {
+    const { answer, node } = seeing(pool, die)
     const receive = ({ hash }: AccountBlockTemplate) => {
       const found = chain.find(({ inputs }) => inputs.some(({ send }) => send !== undefined && same(send.hash, hash)))
       const input = found?.inputs.find(({ send }) => send !== undefined && same(send.hash, hash))
@@ -213,33 +237,72 @@ async function world(t: TestContext, seed: number) {
       },
       wait: async (ms) => {
         assert.ok(chain.length < LONG, `world ${seed}: ${deposit} never ends`)
-        await new Promise<void>((resolve) => setTimeout(resolve, ms))
+        await still(ms)
       },
       log: () => {},
     }, 60_000)
   }
-  await Promise.all(deposits.map(async (deposit, at) => {
-    const pool = pools[at % pools.length] as Pool
+  // Runs a program again until nobody has killed it.
+  const run = async (program: (die: () => void) => Promise<unknown>) => {
     for (let done = false; !done;) {
       let die = () => {}
       const killed = new Promise<boolean>((resolve) => { die = () => resolve(false) })
-      done = await Promise.race([start(deposit, pool, () => die()).then(() => true), killed])
+      done = await Promise.race([program(() => die()).then(() => true), killed])
       if (!done) seen.killed += 1
     }
-  }))
+  }
+  const waits = () => paid().filter((payment) => worth(payment) && !taken().some((each) =>
+    receives(each) && same(each.fromBlockHash, payment.hash)))
+  // One run of the program that takes payments in. One that ends by itself has left none of those that it could see at its start.
+  const receiving = async (pool: Pool, die: () => void) => {
+    const { answer, node } = seeing(pool, die)
+    const [before, forks] = [waits(), seen.forks]
+    const ledger = {
+      getUnreceivedBlocksByAddress: async (_address: object, page = 0) => await answer(() => {
+        const all = paid().filter(({ hash }) => !taken().some((each) => receives(each) && same(each.fromBlockHash, hash)))
+        return { list: all.slice(50 * page, 50 * page + 50), count: all.length, more: false }
+      }),
+      getAccountInfoByAddress: async () => await answer(() => null),
+    } as unknown as Parameters<typeof receiveAll>[0]
+    const publisher = new AccountPublisher(node, key, settle)
+    const ended = await receiveAll(ledger, key.getAddress(), publisher, (line) => {
+      if (line === "RECEIVED") seen.took += 1
+    }).then(() => true, () => false)
+    if (ended && forks === seen.forks) {
+      const left = before.filter((payment) => waits().includes(payment))
+      assert.deepEqual(left, [], `world ${seed}: the program leaves ${left.length} payments`)
+    }
+  }
+  let open = deposits.length
+  await Promise.all([...deposits.map(async (deposit, at) => {
+    await run(async (die) => await start(deposit, pools[at % pools.length] as Pool, die))
+    open -= 1
+  }), ...pays > 0 ? [(async () => {
+    while (open > 0) {
+      for (let some = 1 + below(60); some > 0; some -= 1) await still(10_000)
+      await run(async (die) => await receiving(pools[0] as Pool, die))
+    }
+  })()] : []])
+  // Left alone, the program takes all that waits before long.
+  for (let tries = 0; waits().length > 0 && pays > 0; tries += 1) {
+    assert.ok(tries < 100, `world ${seed}: ${waits().length} payments still wait`)
+    await still(10_000)
+    await run(async (die) => await receiving(pools[0] as Pool, die))
+  }
   return seen
 }
 
 test("in random networks two programs of one account never pay a deposit twice", async (t) => {
-  const all = { killed: 0, forks: 0, strays: 0, again: 0 }
+  const all = { killed: 0, forks: 0, strays: 0, again: 0, took: 0 }
   for (const seed of seeds(150)) {
-    const { killed, forks, strays, again, twice } = await world(t, seed)
+    const { killed, forks, strays, again, took, twice } = await world(t, seed)
     t.mock.reset()
     assert.equal(twice, "", `world ${seed}: ${twice}`)
     all.killed += killed
     all.forks += forks
     all.strays += strays
     all.again += again
+    all.took += took
   }
-  assert.ok(all.killed > 30 && all.forks > 100 && all.strays > 5 && all.again > 50, JSON.stringify(all))
+  assert.ok(all.killed > 30 && all.forks > 100 && all.strays > 5 && all.again > 50 && all.took > 50, JSON.stringify(all))
 })
