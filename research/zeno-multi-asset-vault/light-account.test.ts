@@ -32,6 +32,8 @@ async function world(t: TestContext, seed: number) {
   const { chance, below } = draws(seed)
   const [lost, kills, faults, busy] = [chance(0.5) ? 0.03 : 0, chance(0.5) ? 0.01 : 0, chance(0.5) ? 0.3 : 0, chance(0.5) ? 0.7 : 0.2]
   const [forks, strays, plasma] = [chance(0.7) ? 0.15 : 0, chance(0.7) ? 0.6 : 0, BASE * (2 + below(9))]
+  // How often a Momentum comes while a program waits for an answer.
+  const between = chance(0.5) ? 0.1 : 0
   const deposits = chance(0.3) ? ["the deposit", "the deposit"] : ["deposit 1", "deposit 2"]
   const seen = { killed: 0, forks: 0, strays: 0, again: -new Set(deposits).size, twice: "" }
   let [named, spent, down, price] = [0, 0, 0, BASE]
@@ -119,6 +121,7 @@ async function world(t: TestContext, seed: number) {
         die()
       }
       if (dead) return await new Promise<never>(() => {})
+      if (chance(between)) pass()
       const found = value()
       if (chance(lost)) throw new Error("Connection closed before the node replied")
       return found

@@ -428,6 +428,32 @@ test("publishes right after the block that the look for the account's last call 
   ])
 })
 
+test("takes a module as not handed over only once Settlement's refusal is there to stay", async (t) => {
+  const [finalize, receive] = ["0a", "0b"].map((byte) => Hash.parse(byte.repeat(32)))
+  let now = 0
+  t.mock.method(Date, "now", () => now)
+  t.mock.method(globalThis, "setTimeout", (go: () => void, ms: number) => { now += ms; queueMicrotask(go) })
+  // Settlement refuses the finalize. `until` then, a longer chain receives it once more, and there Settlement accepts it.
+  const found = async (until: number) => {
+    now = 0
+    const client = clientOf({
+      options: { zenon: { domainId: 1 } }, signer: { key: { address: "z1me" }, publisher: { finish: async () => {} } },
+      zenon: { ledger: {
+        getAccountBlocksByPage: async () => ({ list: [{ hash: finalize, toAddress: SETTLEMENT_ADDRESS, data: Buffer.from("finalize") }] }),
+        getAccountBlockByHash: async (hash: Hash) => {
+          if (hash.toString() === finalize.toString()) return { pairedAccountBlock: { hash: receive } }
+          const numConfirmations = 1 + Math.floor((now < until ? now : now - until) / 10_000)
+          return { confirmationDetail: { numConfirmations }, data: Buffer.from(now < until ? "00" : "0000000000000001", "hex") }
+        },
+      }, embedded: { settlement: { chunkedInputFinalize: () => ({ data: Buffer.from("finalize") }) } } },
+    })
+    return (await client.handedOver(new Uint8Array(20_000)))?.toString()
+  }
+  assert.equal(await found(20_000), finalize.toString())
+  assert.equal(await found(600_000), undefined)
+  assert.ok(now >= 50_000 && now < 60_000, `${now}`)
+})
+
 test("waits for Settlement's receive on whichever chain leads, and not for a send that this one has lost", async (t) => {
   const [send, first, second] = ["0a", "0b", "0c"].map((byte) => Hash.parse(byte.repeat(32)))
   let now = 0
